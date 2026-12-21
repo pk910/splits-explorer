@@ -599,9 +599,12 @@ type Directory struct {
 	Streams []*Directory_StreamInfo `protobuf:"bytes,1,rep,name=streams,proto3" json:"streams,omitempty"`
 	// Generation of the large state object (key .../s/{gen}) plus one.
 	// Zero means the state lives in the head.
-	LargeState    uint32 `protobuf:"varint,2,opt,name=large_state,json=largeState,proto3" json:"large_state,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	LargeState uint32 `protobuf:"varint,2,opt,name=large_state,json=largeState,proto3" json:"large_state,omitempty"`
+	// Number of large state objects ever written for this account. The next
+	// one gets this number as its generation, so a key is never reused.
+	StateGenerations uint32 `protobuf:"varint,3,opt,name=state_generations,json=stateGenerations,proto3" json:"state_generations,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *Directory) Reset() {
@@ -644,6 +647,13 @@ func (x *Directory) GetStreams() []*Directory_StreamInfo {
 func (x *Directory) GetLargeState() uint32 {
 	if x != nil {
 		return x.LargeState
+	}
+	return 0
+}
+
+func (x *Directory) GetStateGenerations() uint32 {
+	if x != nil {
+		return x.StateGenerations
 	}
 	return 0
 }
@@ -3490,11 +3500,12 @@ var File_spx_v1_records_proto protoreflect.FileDescriptor
 
 const file_spx_v1_records_proto_rawDesc = "" +
 	"\n" +
-	"\x14spx/v1/records.proto\x12\x06spx.v1\"\xd6\x01\n" +
+	"\x14spx/v1/records.proto\x12\x06spx.v1\"\x83\x02\n" +
 	"\tDirectory\x126\n" +
 	"\astreams\x18\x01 \x03(\v2\x1c.spx.v1.Directory.StreamInfoR\astreams\x12\x1f\n" +
 	"\vlarge_state\x18\x02 \x01(\rR\n" +
-	"largeState\x1ap\n" +
+	"largeState\x12+\n" +
+	"\x11state_generations\x18\x03 \x01(\rR\x10stateGenerations\x1ap\n" +
 	"\n" +
 	"StreamInfo\x12\x16\n" +
 	"\x06stream\x18\x01 \x01(\rR\x06stream\x12#\n" +
