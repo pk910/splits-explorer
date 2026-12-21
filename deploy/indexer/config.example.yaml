@@ -1,0 +1,30 @@
+# Example configuration of splits-indexer. Nothing secret belongs in this
+# file: keys and endpoint URLs are read from the two env files.
+store:
+  type: s3
+  # KEY=value lines: S3_ENDPOINT, S3_REGION, S3_BUCKET, S3_ACCESS_KEY, S3_SECRET_KEY
+  envFile: /etc/splits-indexer/s3.env
+  prefix: ""
+  # Required for OVHcloud Object Storage: signed requests for v1/manifest are
+  # rejected in the virtual-host form.
+  pathStyle: true
+  writesPerSecond: 200   # OVH allows 300 PUT/s per bucket
+cacheDir: /var/lib/splits-indexer/cache
+cacheMaxBytes: 2147483648
+# RPC_<CHAIN>=url[,url] lines, for example RPC_MAINNET, RPC_ARBITRUM_ONE
+rpcEnvFile: /etc/splits-indexer/rpc.env
+chains:
+  mainnet: { requestsPerSecond: 2 }
+  base: { requestsPerSecond: 2 }
+  optimism: { requestsPerSecond: 2 }
+  arbitrum-one: { requestsPerSecond: 2 }
+  matic: { requestsPerSecond: 2 }
+  zora: { requestsPerSecond: 2 }
+  bsc: { requestsPerSecond: 2 }
+  xdai: { requestsPerSecond: 2 }
+  sepolia: { requestsPerSecond: 2 }
+  base-sepolia: { requestsPerSecond: 2 }
+pollInterval: 60s
+maxBatchBlocks: 50000
+maxBatchLogs: 5000
+writeConcurrency: 32

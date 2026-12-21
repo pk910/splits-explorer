@@ -1,0 +1,25 @@
+# systemd unit of splits-indexer, for a host that runs the binary directly.
+# Install as /etc/systemd/system/splits-indexer.service.
+[Unit]
+Description=Splits Explorer indexer
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/splits-indexer run --config /etc/splits-indexer/config.yaml
+# The indexer exits non-zero when a chain cannot commit for longer than
+# stallTimeout; restarting is the remedy. SIGTERM finishes the commit in
+# progress.
+Restart=always
+RestartSec=10
+TimeoutStopSec=120
+User=splits-indexer
+Group=splits-indexer
+StateDirectory=splits-indexer
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
