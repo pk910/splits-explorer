@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 
 import { SupportedChainId } from '~/constants/chains'
-import { loadSnapshot } from '~/subgraph'
-import { describeAge } from '~/utils/indexedAge'
+import { loadCursor } from '~/spx/account'
+import { blockTimeSeconds, describeAge } from '~/utils/indexedAge'
 
 // How far a chain is indexed, read from the chain's cursor in the data
 // store. Undefined while loading, or if the store has no data for the chain.
@@ -24,16 +24,23 @@ export type IndexedThrough = {
 export function useIndexedThrough(
   chainId?: SupportedChainId,
 ): IndexedThrough | undefined {
-  // dataUpdatedAt: when the cursor was read, which is "now" for the age.
-  const { data, dataUpdatedAt } = useQuery({
-    queryKey: ['snapshot'],
-    queryFn: loadSnapshot,
+  // Only the cursor of the chain that is shown is read: one small object,
+  // not the cursors of all chains. dataUpdatedAt is when it was read, which
+  // is "now" for the age.
+  const { data: cursor, dataUpdatedAt } = useQuery({
+    queryKey: ['cursor', chainId],
+    queryFn: () => (chainId ? loadCursor(chainId) : null),
+    enabled: !!chainId,
     // The indexer moves the cursor as blocks become final.
     staleTime: 60_000,
   })
 
-  const snapshot = chainId ? data?.[chainId] : undefined
-  if (!snapshot) return
+  if (!cursor) return
+  const snapshot = {
+    latestBlock: cursor.block,
+    latestTimestamp: blockTimeSeconds(cursor.blockTime) ?? 0,
+    frozen: cursor.frozen,
+  }
 
   const block = `block ${snapshot.latestBlock.toLocaleString()}`
   // The time is the block's own. A store whose cursor does not have it yet
