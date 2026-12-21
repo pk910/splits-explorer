@@ -1,0 +1,587 @@
+package rpc
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/sirupsen/logrus"
+)
+
+// Client talks to the nodes of one chain.
+type Client interface {
+	// Start prepares the client. It does not talk to the endpoints.
+	Start(ctx context.Context) error
+	// Stop closes idle connections.
+	Stop() error
+
+	// Do sends calls, in batches where there are several. It returns an
+	// error only if the calls could not be made at all; the outcome of each
+	// call is in its Err field.
+	Do(ctx context.Context, calls ...*Call) error
+
+	// ChainID returns eth_chainId.
+	ChainID(ctx context.Context) (uint64, error)
+	// BlockByNumber returns the header fields of a block, or ErrNotFound.
+	BlockByNumber(ctx context.Context, number uint64) (*Block, error)
+	// BlockByTag returns the block a tag points at, or ErrNotFound.
+	BlockByTag(ctx context.Context, tag BlockTag) (*Block, error)
+	// BlocksByNumber returns the blocks of the given numbers, in the same
+	// order, fetched in batches. A block the node does not know is an
+	// error wrapping ErrNotFound.
+	BlocksByNumber(ctx context.Context, numbers []uint64) ([]*Block, error)
+	// Logs returns eth_getLogs. Errors that say the query was too wide
+	// match ErrRangeTooLarge or ErrTooManyResults.
+	Logs(ctx context.Context, filter *LogFilter) ([]Log, error)
+	// TransactionByHash returns a transaction, or ErrNotFound.
+	TransactionByHash(ctx context.Context, hash []byte) (*Transaction, error)
+	// TransactionReceipt returns a receipt, or ErrNotFound.
+	TransactionReceipt(ctx context.Context, hash []byte) (*Receipt, error)
+	// CallContract runs eth_call at the latest block and returns the return
+	// data. A revert matches ErrReverted.
+	CallContract(ctx context.Context, to, data []byte) ([]byte, error)
+}
+
+// Call is one JSON-RPC call.
+type Call struct {
+	Method string
+	Params []any
+	// Result is what the answer's result is decoded into; nil discards it.
+	Result any
+	// Err is the outcome: nil, an *Error of the node, or a decoding error.
+	Err error
+	// null is set when the node answered with a JSON null result.
+	null bool
+}
+
+const (
+	maxResponseBytes = 1 << 30
+	// An endpoint that failed is left alone for coolDownBase, twice as long
+	// after every further failure in a row, at most coolDownMax. Measured
+	// on 2026-12-21: Infura answers over its rate with status 429 and no
+	// Retry-After header, and is back within a second.
+	coolDownBase  = time.Second
+	coolDownMax   = 2 * time.Minute
+	maxRetryAfter = 30 * time.Second
+	// maxWait bounds how long a request waits for a failed endpoint to be
+	// usable again before it tries it anyway.
+	maxWait = 15 * time.Second
+)
+
+// endpoint is one node with its own rate limit and health.
+type endpoint struct {
+	index   int
+	url     string
+	limiter *limiter
+
+	mu sync.Mutex
+	// failures counts consecutive failures; until is when the endpoint may
+	// be used again.
+	failures int
+	until    time.Time
+}
+
+// wait returns how long the endpoint is still put aside.
+func (e *endpoint) wait(now time.Time) time.Duration {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	return max(e.until.Sub(now), 0)
+}
+
+func (e *endpoint) succeeded() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	e.failures = 0
+	e.until = time.Time{}
+}
+
+// failed puts the endpoint aside for a while, longer after each failure in
+// a row, or for as long as the node asked.
+func (e *endpoint) failed(now time.Time, base, retryAfter time.Duration) time.Duration {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	pause := base << min(e.failures, 8)
+	pause = min(pause, coolDownMax)
+
+	if retryAfter > 0 {
+		pause = min(retryAfter, maxRetryAfter)
+	}
+
+	e.failures++
+	e.until = now.Add(pause)
+
+	return pause
+}
+
+type client struct {
+	log       logrus.FieldLogger
+	cfg       Config
+	http      *http.Client
+	endpoints []*endpoint
+	// coolDown is coolDownBase; tests shorten it.
+	coolDown time.Duration
+}
+
+var _ Client = (*client)(nil)
+
+// NewClient returns a client for the configured endpoints.
+func NewClient(log logrus.FieldLogger, cfg *Config) (Client, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+
+	resolved := cfg.withDefaults()
+
+	created := &client{
+		log: log.WithField("package", "rpc"),
+		cfg: resolved,
+		http: &http.Client{
+			Timeout: resolved.Timeout,
+			Transport: &http.Transport{
+				Proxy:                 http.ProxyFromEnvironment,
+				DialContext:           (&net.Dialer{Timeout: 15 * time.Second}).DialContext,
+				MaxIdleConns:          16,
+				MaxIdleConnsPerHost:   8,
+				IdleConnTimeout:       90 * time.Second,
+				TLSHandshakeTimeout:   15 * time.Second,
+				ResponseHeaderTimeout: resolved.Timeout,
+			},
+		},
+		endpoints: make([]*endpoint, 0, len(resolved.Endpoints)),
+		coolDown:  coolDownBase,
+	}
+
+	for i, configured := range resolved.Endpoints {
+		created.endpoints = append(created.endpoints, &endpoint{
+			index:   i,
+			url:     configured.URL(),
+			limiter: newLimiter(resolved.RequestsPerSecond),
+		})
+	}
+
+	return created, nil
+}
+
+func (c *client) Start(_ context.Context) error {
+	c.log.WithFields(logrus.Fields{
+		"endpoints":         len(c.endpoints),
+		"requestsPerSecond": c.cfg.RequestsPerSecond,
+	}).Debug("rpc client ready")
+
+	return nil
+}
+
+func (c *client) Stop() error {
+	c.http.CloseIdleConnections()
+
+	return nil
+}
+
+// Do sends the calls in chunks of at most MaxBatchSize.
+func (c *client) Do(ctx context.Context, calls ...*Call) error {
+	for start := 0; start < len(calls); start += c.cfg.MaxBatchSize {
+		end := min(start+c.cfg.MaxBatchSize, len(calls))
+
+		if err := c.send(ctx, calls[start:end]); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// send makes one HTTP request succeed: it walks the endpoints in order of
+// preference and leaves out those that failed recently. When all of them
+// are put aside it waits for the first to come back. That wait is the
+// back-off: it doubles with every failure in a row.
+func (c *client) send(ctx context.Context, calls []*Call) error {
+	var last error
+
+	for attempt := range c.cfg.MaxAttempts {
+		targets, wait := c.candidates()
+		if wait > 0 {
+			if err := sleep(ctx, wait); err != nil {
+				return err
+			}
+		}
+
+		for _, target := range targets {
+			err := c.exchange(ctx, target, calls)
+			if err == nil {
+				target.succeeded()
+
+				return nil
+			}
+
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+
+			last = err
+
+			var retryAfter time.Duration
+
+			var transport *transportError
+			if errors.As(err, &transport) {
+				retryAfter = time.Duration(transport.retryAfter) * time.Second
+			}
+
+			pause := target.failed(time.Now(), c.coolDown, retryAfter)
+
+			c.log.WithFields(logrus.Fields{
+				"endpoint": target.index,
+				"method":   calls[0].Method,
+				"calls":    len(calls),
+				"attempt":  attempt + 1,
+				"pause":    pause.String(),
+			}).WithError(err).Warn("rpc endpoint failed")
+		}
+	}
+
+	return fmt.Errorf("%w: %s after %d attempts: %w", ErrUnavailable, calls[0].Method, c.cfg.MaxAttempts, last)
+}
+
+// candidates lists the endpoints to try now, preferred first, without
+// those that failed recently. If that leaves none, it returns all of them
+// and how long to wait before the first may be used again, with a little
+// extra so that parallel callers do not come back together.
+func (c *client) candidates() (targets []*endpoint, wait time.Duration) {
+	now := time.Now()
+	usable := make([]*endpoint, 0, len(c.endpoints))
+	shortest := time.Duration(-1)
+
+	for _, candidate := range c.endpoints {
+		remaining := candidate.wait(now)
+		if remaining == 0 {
+			usable = append(usable, candidate)
+
+			continue
+		}
+
+		if shortest < 0 || remaining < shortest {
+			shortest = remaining
+		}
+	}
+
+	if len(usable) > 0 {
+		return usable, 0
+	}
+
+	shortest = min(shortest, maxWait)
+
+	return c.endpoints, shortest + time.Duration(rand.Int64N(int64(shortest)/4+1))
+}
+
+func sleep(ctx context.Context, pause time.Duration) error {
+	timer := time.NewTimer(pause)
+	defer timer.Stop()
+
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// wireRequest and wireResponse are the JSON-RPC 2.0 envelopes.
+type wireRequest struct {
+	Version string `json:"jsonrpc"`
+	ID      int    `json:"id"`
+	Method  string `json:"method"`
+	Params  []any  `json:"params"`
+}
+
+type wireError struct {
+	Code    int             `json:"code"`
+	Message string          `json:"message"`
+	Data    json.RawMessage `json:"data"`
+}
+
+type wireResponse struct {
+	ID     json.RawMessage `json:"id"`
+	Result json.RawMessage `json:"result"`
+	Error  *wireError      `json:"error"`
+}
+
+// exchange posts the calls to one endpoint and fills in their outcome. It
+// returns an error if the endpoint did not give a usable answer to every
+// call, including answers that say "ask again" (rate limits, a lagging
+// node); the calls are then untouched and can be sent elsewhere.
+func (c *client) exchange(ctx context.Context, target *endpoint, calls []*Call) error {
+	if err := target.limiter.Wait(ctx, len(calls)); err != nil {
+		return err
+	}
+
+	body, err := encodeCalls(calls)
+	if err != nil {
+		return err
+	}
+
+	raw, err := c.post(ctx, target, body)
+	if err != nil {
+		return err
+	}
+
+	responses, err := decodeResponses(target.index, raw, len(calls))
+	if err != nil {
+		return err
+	}
+
+	// Look at every answer before any call is touched: one "ask again"
+	// sends the whole request to the next endpoint.
+	failures := make([]*Error, len(calls))
+
+	for i, response := range responses {
+		if response.Error == nil {
+			continue
+		}
+
+		failure := newError(calls[i].Method, response.Error.Code, response.Error.Message, response.Error.Data)
+		if failure.kind == kindRetry {
+			return &transportError{endpoint: target.index, reason: failure.Error()}
+		}
+
+		failures[i] = failure
+	}
+
+	for i, response := range responses {
+		call := calls[i]
+		call.Err, call.null = nil, false
+
+		switch {
+		case failures[i] != nil:
+			call.Err = failures[i]
+		case isNull(response.Result):
+			call.null = true
+		case call.Result != nil:
+			if err := json.Unmarshal(response.Result, call.Result); err != nil {
+				call.Err = fmt.Errorf("rpc: %s: decode result: %w", call.Method, err)
+			}
+		}
+	}
+
+	return nil
+}
+
+func isNull(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+
+	return len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null"))
+}
+
+func encodeCalls(calls []*Call) ([]byte, error) {
+	requests := make([]wireRequest, 0, len(calls))
+
+	for i, call := range calls {
+		params := call.Params
+		if params == nil {
+			params = []any{}
+		}
+
+		requests = append(requests, wireRequest{Version: "2.0", ID: i + 1, Method: call.Method, Params: params})
+	}
+
+	var (
+		body []byte
+		err  error
+	)
+
+	// A single call goes out as an object: not every node accepts batches.
+	if len(requests) == 1 {
+		body, err = json.Marshal(requests[0])
+	} else {
+		body, err = json.Marshal(requests)
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("rpc: encode request: %w", err)
+	}
+
+	return body, nil
+}
+
+// post sends a body and returns the answer's body. Its errors name the
+// endpoint by index and never carry the URL: the error of net/http is
+// unwrapped to its cause, which has none.
+func (c *client) post(ctx context.Context, target *endpoint, body []byte) ([]byte, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, target.url, bytes.NewReader(body))
+	if err != nil {
+		return nil, &transportError{endpoint: target.index, reason: "cannot build the request"}
+	}
+
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "application/json")
+
+	response, err := c.http.Do(request)
+	if err != nil {
+		return nil, &transportError{endpoint: target.index, reason: causeOf(err)}
+	}
+
+	defer func() { _ = response.Body.Close() }()
+
+	raw, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
+	if err != nil {
+		return nil, &transportError{endpoint: target.index, reason: "read answer: " + causeOf(err)}
+	}
+
+	if len(raw) > maxResponseBytes {
+		return nil, &transportError{endpoint: target.index, reason: "answer is too large"}
+	}
+
+	// Nodes answer JSON-RPC errors with status 200, some with 4xx or 5xx
+	// and a JSON-RPC body. A body that is JSON-RPC is always looked at;
+	// anything else with a bad status is the endpoint's failure.
+	if response.StatusCode != http.StatusOK && !looksLikeJSONRPC(raw) {
+		retryAfter, _ := strconv.Atoi(response.Header.Get("Retry-After"))
+
+		return nil, &transportError{
+			endpoint:   target.index,
+			status:     response.StatusCode,
+			reason:     http.StatusText(response.StatusCode),
+			retryAfter: max(retryAfter, 0),
+		}
+	}
+
+	if response.StatusCode == http.StatusTooManyRequests {
+		retryAfter, _ := strconv.Atoi(response.Header.Get("Retry-After"))
+
+		return nil, &transportError{
+			endpoint:   target.index,
+			status:     response.StatusCode,
+			reason:     "rate limited",
+			retryAfter: max(retryAfter, 0),
+		}
+	}
+
+	return raw, nil
+}
+
+// causeOf describes a transport error without the request URL.
+func causeOf(err error) string {
+	var urlError *url.Error
+	if errors.As(err, &urlError) {
+		err = urlError.Err
+	}
+
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, context.Canceled):
+		return "cancelled"
+	}
+
+	var netError net.Error
+	if errors.As(err, &netError) && netError.Timeout() {
+		return "timeout"
+	}
+
+	// A name lookup error names the host, which can hold a key.
+	var dnsError *net.DNSError
+	if errors.As(err, &dnsError) {
+		return "name lookup failed"
+	}
+
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		return errno.Error()
+	}
+
+	var opError *net.OpError
+	if errors.As(err, &opError) {
+		return opError.Op + " failed"
+	}
+
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return "connection closed"
+	}
+
+	return "request failed"
+}
+
+func looksLikeJSONRPC(raw []byte) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || (trimmed[0] != '{' && trimmed[0] != '[') {
+		return false
+	}
+
+	return bytes.Contains(trimmed, []byte(`"jsonrpc"`))
+}
+
+// decodeResponses matches the answers to the calls by id and returns them
+// in call order.
+func decodeResponses(index int, raw []byte, count int) ([]wireResponse, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil, &transportError{endpoint: index, reason: "empty answer"}
+	}
+
+	var answers []wireResponse
+
+	if trimmed[0] == '[' {
+		if err := json.Unmarshal(trimmed, &answers); err != nil {
+			return nil, &transportError{endpoint: index, reason: "answer is not JSON-RPC"}
+		}
+	} else {
+		var single wireResponse
+		if err := json.Unmarshal(trimmed, &single); err != nil {
+			return nil, &transportError{endpoint: index, reason: "answer is not JSON-RPC"}
+		}
+
+		// One error object for a whole batch: the node refused the batch.
+		if count > 1 {
+			reason := "one answer for a batch"
+			if single.Error != nil {
+				reason = fmt.Sprintf("batch refused: error %d: %s", single.Error.Code, single.Error.Message)
+			}
+
+			return nil, &transportError{endpoint: index, reason: reason}
+		}
+
+		// A node that cannot parse the request answers with a null id.
+		if isNull(single.ID) {
+			single.ID = json.RawMessage("1")
+		}
+
+		answers = []wireResponse{single}
+	}
+
+	ordered := make([]wireResponse, count)
+	seen := make([]bool, count)
+
+	for i := range answers {
+		var id int
+		if err := json.Unmarshal(answers[i].ID, &id); err != nil || id < 1 || id > count || seen[id-1] {
+			return nil, &transportError{endpoint: index, reason: "answer with an unexpected id"}
+		}
+
+		if answers[i].Error == nil && answers[i].Result == nil {
+			return nil, &transportError{endpoint: index, reason: "answer without result"}
+		}
+
+		ordered[id-1] = answers[i]
+		seen[id-1] = true
+	}
+
+	for _, ok := range seen {
+		if !ok {
+			return nil, &transportError{endpoint: index, reason: "answer is missing calls"}
+		}
+	}
+
+	return ordered, nil
+}
