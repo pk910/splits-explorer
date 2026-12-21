@@ -40,6 +40,17 @@ func NewState() *State {
 	return &State{records: make(map[string]*spxpb.StateRecord, 4)}
 }
 
+// clone returns a state with the same records. The records themselves are
+// shared.
+func (s *State) clone() *State {
+	out := &State{records: make(map[string]*spxpb.StateRecord, len(s.records))}
+	for key, rec := range s.records {
+		out.records[key] = rec
+	}
+
+	return out
+}
+
 func amountKey(kind spxpb.TokenAmountKind, contract, token []byte) string {
 	key := make([]byte, 0, 4+len(contract)+len(token))
 	key = append(key, recTokenAmount, byte(kind), byte(len(contract)), byte(len(token)))
@@ -196,6 +207,36 @@ func (s *State) BasicContract() *spxpb.BasicContract {
 	return s.get(recBasicContract).GetBasicContract()
 }
 
+// Contracts returns the contract records of the account as they are stored:
+// split, waterfall, vesting, liquid split, swapper and pass-through wallet.
+func (s *State) Contracts() []*spxpb.StateRecord {
+	out := make([]*spxpb.StateRecord, 0, 1)
+
+	for _, kind := range []byte{
+		recSplit, recWaterfall, recVesting, recLiquidSplit, recSwapper, recPassThroughWallet,
+	} {
+		if rec := s.get(kind); rec != nil {
+			out = append(out, rec)
+		}
+	}
+
+	return out
+}
+
+// Oracle returns the oracle record of the address as it is stored, or nil.
+// An address that holds a real oracle and an unknown one is a real oracle:
+// the unknown record only says that a swapper named the address before a
+// factory created the oracle.
+func (s *State) Oracle() *spxpb.StateRecord {
+	for _, kind := range []byte{recUniV3Oracle, recChainlinkOracle, recUnknownOracle} {
+		if rec := s.get(kind); rec != nil {
+			return rec
+		}
+	}
+
+	return nil
+}
+
 // Type returns the account type, or the unspecified value if the account has
 // no account record.
 func (s *State) Type() spxpb.AccountType { return s.Account().GetType() }
@@ -221,10 +262,21 @@ func (s *State) Amount(kind spxpb.TokenAmountKind, contract, token []byte) (*big
 	return SignedAmount(rec.GetTokenAmount()), true
 }
 
+// TokenAmount returns the record of one token amount, or nil.
+func (s *State) TokenAmount(kind spxpb.TokenAmountKind, contract, token []byte) *spxpb.TokenAmount {
+	return s.records[amountKey(kind, contract, token)].GetTokenAmount()
+}
+
 // RecipientAmount returns what one address earned from and withdrew from
 // this contract account in one token, or nil.
 func (s *State) RecipientAmount(recipient, token []byte) *spxpb.RecipientAmount {
 	return s.records[recipientAmountKey(recipient, token)].GetRecipientAmount()
+}
+
+// RecipientAmountKey returns the state key of one recipient amount record,
+// for File.Delete.
+func RecipientAmountKey(recipient, token []byte) *spxpb.StateKey {
+	return &spxpb.StateKey{Record: recRecipientAmount, Recipient: recipient, Token: token}
 }
 
 // RecipientAmounts returns all recipient amount records, by recipient and

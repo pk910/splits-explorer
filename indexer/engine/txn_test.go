@@ -69,7 +69,7 @@ func TestTxnAccount(t *testing.T) {
 
 	// Nothing reaches the store before the batch is committed.
 	before := dump(t, st)
-	batch, err := txn.Batch(1, 101, 110)
+	batch, err := txn.Batch(t.Context(), 1, 101, 110)
 	require.NoError(t, err)
 	requireSameStore(t, before, dump(t, st))
 
@@ -87,7 +87,7 @@ func TestTxnAccount(t *testing.T) {
 	_, err = txn.Token(ctx, goodCoin)
 	require.Error(t, err)
 	require.Error(t, txn.Track(chain.NewContract{Address: wallet}, spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2, 1))
-	_, err = txn.Batch(1, 101, 110)
+	_, err = txn.Batch(t.Context(), 1, 101, 110)
 	require.Error(t, err)
 }
 
@@ -112,7 +112,7 @@ func TestTxnBatchIsDeterministic(t *testing.T) {
 		_, err := txn.Token(ctx, goodCoin)
 		require.NoError(t, err)
 
-		batch, err := txn.Batch(1, 101, 110)
+		batch, err := txn.Batch(t.Context(), 1, 101, 110)
 		require.NoError(t, err)
 
 		return batch
@@ -150,7 +150,7 @@ func TestTxnEmptyBatch(t *testing.T) {
 	require.NoError(t, txn.Track(chain.NewContract{Address: oracle, Kind: chain.KindUnknown},
 		spxpb.AccountType_ACCOUNT_TYPE_UNSPECIFIED, 105))
 
-	batch, err := txn.Batch(1, 101, 110)
+	batch, err := txn.Batch(t.Context(), 1, 101, 110)
 	require.NoError(t, err)
 	assert.Empty(t, batch.Mutations)
 	assert.False(t, txn.RegistryChanged())
@@ -223,7 +223,7 @@ func TestTxnTrack(t *testing.T) {
 		spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2, 108))
 
 	// The batch carries the registry change.
-	batch, err := txn.Batch(1, 101, 110)
+	batch, err := txn.Batch(t.Context(), 1, 101, 110)
 	require.NoError(t, err)
 	require.Len(t, batch.Mutations, 1)
 	assert.Equal(t, spx.ContractsKey(testChainID), batch.Mutations[0].Key)
@@ -337,7 +337,7 @@ func TestTxnToken(t *testing.T) {
 			assert.Equal(t, 2, caller.calls)
 			assert.True(t, txn.RegistryChanged())
 
-			batch, err := txn.Batch(1, 1, 2)
+			batch, err := txn.Batch(t.Context(), 1, 1, 2)
 			require.NoError(t, err)
 			require.Len(t, batch.Mutations, 1)
 			assert.Equal(t, spx.TokensKey(testChainID), batch.Mutations[0].Key)
@@ -560,7 +560,7 @@ func TestTxnFeedEntries(t *testing.T) {
 	emit(contract, spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2, 10, "earlier")
 	emit(user, spxpb.AccountType_ACCOUNT_TYPE_USER, 15, "of a user")
 
-	_, err := txn.Batch(1, 101, 110)
+	_, err := txn.Batch(t.Context(), 1, 101, 110)
 	require.NoError(t, err)
 
 	entries := txn.FeedEntries()
@@ -569,4 +569,64 @@ func TestTxnFeedEntries(t *testing.T) {
 	assert.Equal(t, "later", entries[1].GetRawId())
 	assert.Equal(t, contract, entries[0].GetContract())
 	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2, entries[0].GetAccountType())
+}
+
+// TestTxnBatchWritesCopies checks that ending a batch brings the copies up
+// to date: a split set by a handler gives its recipient and its controller
+// their relations, and the split the account types of both.
+func TestTxnBatchWritesCopies(t *testing.T) {
+	ctx := context.Background()
+	st := newStore(t)
+
+	txn, _ := newTestTxn(t, st, &fakeCaller{})
+	split, recipient, controller := addr(0x51), addr(0xa1), addr(0xc1)
+
+	for _, user := range [][]byte{recipient, controller} {
+		file, err := txn.Account(ctx, user)
+		require.NoError(t, err)
+		file.SetAccount(&spxpb.Account{Type: spxpb.AccountType_ACCOUNT_TYPE_USER, CreatedBlock: 101})
+	}
+
+	require.NoError(t, txn.Track(chain.NewContract{Address: split},
+		spxpb.AccountType_ACCOUNT_TYPE_SPLIT, 101))
+
+	file, err := txn.Account(ctx, split)
+	require.NoError(t, err)
+	file.SetAccount(&spxpb.Account{Type: spxpb.AccountType_ACCOUNT_TYPE_SPLIT, CreatedBlock: 101})
+	file.SetSplit(&spxpb.Split{
+		Controller: controller, PendingController: make([]byte, 20), ChangedBlock: 101,
+		Recipients: []*spxpb.Recipient{{Account: recipient, Ownership: []byte{1}, SinceBlock: 101}},
+	})
+
+	batch, err := txn.Batch(ctx, 1, 101, 110)
+	require.NoError(t, err)
+
+	for _, m := range batch.Mutations {
+		require.NoError(t, journal.Apply(ctx, st, m, batch.Number))
+	}
+
+	loaded, written := txn.Accounts()
+	// The zero address is the pending controller: read for its type, not
+	// written.
+	assert.Equal(t, 4, loaded)
+	assert.Equal(t, 3, written)
+
+	for holder, role := range map[string]spxpb.Role{
+		string(recipient):  spxpb.Role_ROLE_RECIPIENT,
+		string(controller): spxpb.Role_ROLE_CONTROLLER,
+	} {
+		snap, err := account.Read(ctx, st, testChainID, []byte(holder))
+		require.NoError(t, err)
+		require.Len(t, snap.Relations, 1)
+		assert.Equal(t, role, snap.Relations[0].GetRole())
+		assert.Equal(t, split, snap.Relations[0].GetContract())
+		assert.Equal(t, uint64(101), snap.Relations[0].GetSinceBlock())
+		assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_SPLIT, snap.Relations[0].GetContractType())
+	}
+
+	snap, err := account.Read(ctx, st, testChainID, split)
+	require.NoError(t, err)
+	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_USER, snap.State.Split().GetControllerType())
+	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_USER,
+		snap.State.Split().GetRecipients()[0].GetAccountType())
 }

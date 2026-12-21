@@ -91,6 +91,24 @@ func newMainnetEnv(t *testing.T) *mainnetEnv {
 	env.chain.sources[string(testWalletFactory)] = chain.SourcePassThroughWalletFactory
 	env.chain.sources[string(testRecoup)] = chain.SourceRecoup
 
+	// seedLiquidSplit stores a liquid split that names ethSplit before that
+	// split exists. A scenario that then creates ethSplit under another
+	// controller has a liquid split whose payout split it does not control.
+	// On a chain a liquid split creates its payout split itself, as the
+	// split's controller, so a split can find its liquid split there; in
+	// this state it cannot.
+	env.unreachable = func() bool {
+		if !env.exists(ethSplit) || !env.exists(ethLiquid) {
+			return false
+		}
+
+		split := env.snapshot(ethSplit).State.Split()
+		liquid := env.snapshot(ethLiquid).State.LiquidSplit()
+
+		return split != nil && bytes.Equal(liquid.GetSplit(), ethSplit) &&
+			!bytes.Equal(split.GetController(), ethLiquid)
+	}
+
 	return &mainnetEnv{
 		testEnv:      env,
 		transactions: make(map[string]*chain.Transaction, 4),

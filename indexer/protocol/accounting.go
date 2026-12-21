@@ -511,23 +511,38 @@ func splitRowEqual(a, b *spxpb.Split) bool {
 		a.GetRecipientsUnknown() == b.GetRecipientsUnknown()
 }
 
-// saveSplit is split.save(): it stores the split record and keeps the
-// reverse lookups in step, CONTROLLER on the controller's (owner's) address
-// and PENDING_CONTROLLER on the pending controller's. The zero address means
-// "none" and gets no relation.
+// saveSplit is split.save(): it stores the split record.
 //
 // previous is the split as it was loaded, nil for a new split. Like
 // graph-node, which writes no new version of an entity that did not change,
 // saveSplit does nothing if neither the split's own columns nor its
-// recipients changed. The relations carry the block of the last change of
-// the split's own columns in since_block: that is the lower bound of the
-// row's block_range in the Postgres dump, which the importer stores there.
+// recipients changed. changed_block is the block of the last change of the
+// split's own columns: that is the lower bound of the row's block_range in
+// the Postgres dump, which the importer stores there. The CONTROLLER and
+// PENDING_CONTROLLER relations take their since_block from it.
+//
+// Relations and the copies inside the record are not written here: they
+// follow from the record and are derived when the batch ends
+// (copies.Finish).
 func (r *logRun) saveSplit(
 	ctx context.Context,
 	address []byte,
 	previous, next *spxpb.Split,
 ) error {
 	rowChanged := previous == nil || !splitRowEqual(previous, next)
+
+	if rowChanged {
+		next.ChangedBlock = r.log.Block
+	} else {
+		next.ChangedBlock = previous.GetChangedBlock()
+	}
+
+	// Which liquid split a split belongs to is not the split's to change; a
+	// record built anew keeps it.
+	if previous != nil {
+		next.LiquidSplit = previous.GetLiquidSplit()
+	}
+
 	if !rowChanged && proto.Equal(previous, next) {
 		return nil
 	}
@@ -539,53 +554,12 @@ func (r *logRun) saveSplit(
 
 	file.SetSplit(next)
 
-	if !rowChanged {
-		return nil
-	}
-
-	roles := []struct {
-		role     spxpb.Role
-		old, new []byte
-	}{
-		{spxpb.Role_ROLE_CONTROLLER, previous.GetController(), next.GetController()},
-		{
-			spxpb.Role_ROLE_PENDING_CONTROLLER,
-			previous.GetPendingController(), next.GetPendingController(),
-		},
-	}
-
-	for _, change := range roles {
-		hadOld := !isZeroAddress(change.old)
-		hasNew := !isZeroAddress(change.new)
-
-		if hadOld && (!hasNew || !bytes.Equal(change.old, change.new)) {
-			holder, err := r.file(ctx, change.old)
-			if err != nil {
-				return err
-			}
-
-			holder.RemoveRelation(change.role, address, 0, r.log.Block)
-		}
-
-		if hasNew {
-			holder, err := r.file(ctx, change.new)
-			if err != nil {
-				return err
-			}
-
-			holder.AddRelation(&spxpb.Relation{
-				Role: change.role, Contract: address, SinceBlock: r.log.Block,
-			})
-		}
-	}
-
 	return nil
 }
 
 // setRecipients replaces the recipients of a split with accounts and
-// allocations (index i is recipient idx i) and keeps the RECIPIENT relations
-// on the recipients' addresses in step. It is the recipient loop the create
-// and update handlers of v1 and v2 share:
+// allocations (index i is recipient idx i). It is the recipient loop the
+// create and update handlers of v1 and v2 share:
 //
 //   - every new recipient is saved under the id "{split}-{account}-{idx}";
 //     before is called for each, ahead of the save;
@@ -594,11 +568,11 @@ func (r *logRun) saveSplit(
 //     reported through removed, in the order of loadRecipients.
 //
 // A recipient that is saved again with the same allocation is left alone, so
-// its relation keeps the block it was last changed in (graph-node writes no
-// new version of an unchanged entity; the importer takes since_block from
-// the row's block_range).
+// it keeps the block it was last changed in as its since_block (graph-node
+// writes no new version of an unchanged entity; the importer takes
+// since_block from the row's block_range). The RECIPIENT relations take
+// their since_block from the entries.
 func (r *logRun) setRecipients(
-	ctx context.Context,
 	address []byte,
 	split *spxpb.Split,
 	accounts [][]byte,
@@ -628,30 +602,21 @@ func (r *logRun) setRecipients(
 		}
 
 		recipient := &spxpb.Recipient{
-			Account:   append([]byte(nil), accountAddress...),
-			Idx:       uint32(i),
-			Ownership: account.AmountBytes(allocations[i]),
+			Account:    append([]byte(nil), accountAddress...),
+			Idx:        uint32(i),
+			Ownership:  account.AmountBytes(allocations[i]),
+			SinceBlock: r.log.Block,
 		}
 		id := recipientID(address, recipient)
 
+		// An unchanged entry stays as it is stored.
+		previous, existed := oldByID[id]
+		if existed && bytes.Equal(previous.GetOwnership(), recipient.GetOwnership()) {
+			recipient = previous
+		}
+
 		next = append(next, recipient)
 		nextIDs[id] = struct{}{}
-
-		previous, existed := oldByID[id]
-		if !existed || !bytes.Equal(previous.GetOwnership(), recipient.GetOwnership()) {
-			file, err := r.file(ctx, accountAddress)
-			if err != nil {
-				return err
-			}
-
-			file.AddRelation(&spxpb.Relation{
-				Role:       spxpb.Role_ROLE_RECIPIENT,
-				Contract:   address,
-				SinceBlock: r.log.Block,
-				Idx:        recipient.GetIdx(),
-				Ownership:  recipient.GetOwnership(),
-			})
-		}
 
 		if !existed && hooks.added != nil {
 			hooks.added(recipient)
@@ -666,13 +631,6 @@ func (r *logRun) setRecipients(
 		if hooks.removed != nil {
 			hooks.removed(recipient)
 		}
-
-		file, err := r.file(ctx, recipient.GetAccount())
-		if err != nil {
-			return err
-		}
-
-		file.RemoveRelation(spxpb.Role_ROLE_RECIPIENT, address, recipient.GetIdx(), r.log.Block)
 	}
 
 	split.Recipients = next
@@ -980,6 +938,13 @@ func (r *logRun) saveControlTransferEvents(split []byte, typ string, fromUser, t
 		jointID(prefixFromUser, id, hexAddress(fromUser)), fromUser)
 	from.event.UpstreamAccount = split
 	from.upstreamID = id
+
+	// Each of the two user events names the other user. Without an event
+	// for the receiving user there is no other party.
+	if !isZeroAddress(toUser) {
+		from.event.Counterparty = append([]byte(nil), toUser...)
+	}
+
 	r.events.save(from)
 
 	if isZeroAddress(toUser) {
@@ -990,5 +955,6 @@ func (r *logRun) saveControlTransferEvents(split []byte, typ string, fromUser, t
 		jointID(prefixToUser, id, hexAddress(toUser)), toUser)
 	to.event.UpstreamAccount = split
 	to.upstreamID = id
+	to.event.Counterparty = append([]byte(nil), fromUser...)
 	r.events.save(to)
 }

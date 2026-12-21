@@ -85,9 +85,9 @@ func walletRowEqual(a, b *spxpb.PassThroughWallet) bool {
 
 // savePassThroughWallet is passThroughWallet.save() together with the saves
 // of the wallet's swap balances and their outputs, which live inside its
-// record, in the importer's order. It keeps the reverse lookups in step:
-// OWNER on the owner's address and PASS_THROUGH on the pass-through
-// account's. See saveSwapper for when the relations are written.
+// record, in the importer's order. changed_block moves when the wallet's own
+// columns change; the OWNER and PASS_THROUGH relations take their
+// since_block from it (see saveSwapper).
 func (r *logRun) savePassThroughWallet(
 	ctx context.Context,
 	address []byte,
@@ -106,6 +106,12 @@ func (r *logRun) savePassThroughWallet(
 		})
 	}
 
+	if rowChanged {
+		next.ChangedBlock = r.log.Block
+	} else {
+		next.ChangedBlock = previous.GetChangedBlock()
+	}
+
 	if !rowChanged && proto.Equal(previous, next) {
 		return nil
 	}
@@ -119,17 +125,7 @@ func (r *logRun) savePassThroughWallet(
 		Record: &spxpb.StateRecord_PassThroughWallet{PassThroughWallet: next},
 	})
 
-	if !rowChanged {
-		return nil
-	}
-
-	return r.moveRelations(ctx, address, previous != nil, []heldRole{
-		{role: spxpb.Role_ROLE_OWNER, old: previous.GetOwner(), new: next.GetOwner()},
-		{
-			role: spxpb.Role_ROLE_PASS_THROUGH, old: previous.GetPassThroughAccount(),
-			new: next.GetPassThroughAccount(), zeroCounts: true,
-		},
-	})
+	return nil
 }
 
 // handleCreatePassThroughWallet is handleCreatePassThroughWallet of

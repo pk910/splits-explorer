@@ -130,7 +130,7 @@ func handleSplitCreated(variant splitCreatedVariant) applyFunc {
 
 		r.saveSetSplitEvent(splitAddress, "create")
 
-		err = r.setRecipients(ctx, splitAddress, split, params.recipients, params.allocations,
+		err = r.setRecipients(splitAddress, split, params.recipients, params.allocations,
 			recipientHooks{
 				before: func(accountAddress []byte) error {
 					return r.createAndUpdateAccount(ctx, accountAddress)
@@ -180,7 +180,7 @@ func handleSplitUpdated(ctx context.Context, r *logRun, args abi.Args) error {
 		return err
 	}
 
-	err = r.setRecipients(ctx, splitAddress, split, params.recipients, params.allocations,
+	err = r.setRecipients(splitAddress, split, params.recipients, params.allocations,
 		recipientHooks{
 			before: func(accountAddress []byte) error {
 				return r.createAccount(ctx, accountAddress, spxpb.AccountType_ACCOUNT_TYPE_USER)

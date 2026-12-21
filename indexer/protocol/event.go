@@ -199,6 +199,18 @@ func (s *eventSet) flush(ctx context.Context, txn Txn) error {
 			continue
 		}
 
+		// A derived event says what kind of account it derives from, as that
+		// account is now, so that a line about the event needs no other
+		// object. It is set before the copies below are made.
+		if upstream := e.event.GetUpstreamAccount(); len(upstream) > 0 {
+			file, err := txn.Account(ctx, upstream)
+			if err != nil {
+				return fmt.Errorf("protocol: event %s: %w", e.id, err)
+			}
+
+			e.event.UpstreamAccountType = file.State().Type()
+		}
+
 		ordered = append(ordered, e)
 
 		if e.upstreamID != "" {

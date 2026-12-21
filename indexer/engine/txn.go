@@ -12,6 +12,7 @@ import (
 
 	"github.com/pk910/splits-explorer/indexer/account"
 	"github.com/pk910/splits-explorer/indexer/chain"
+	"github.com/pk910/splits-explorer/indexer/copies"
 	"github.com/pk910/splits-explorer/indexer/feed"
 	"github.com/pk910/splits-explorer/indexer/journal"
 	"github.com/pk910/splits-explorer/indexer/protocol"
@@ -68,12 +69,15 @@ type Txn struct {
 
 	registryChanged bool
 	finished        bool
+	// written is the number of account files the batch changed.
+	written int
 }
 
 var (
 	_ protocol.Txn                    = (*Txn)(nil)
 	_ protocol.TransactionLogReader   = (*Txn)(nil)
 	_ protocol.TransactionInputReader = (*Txn)(nil)
+	_ copies.Files                    = (*Txn)(nil)
 )
 
 var errTxnFinished = errors.New("engine: batch view used after Batch")
@@ -131,6 +135,30 @@ func (t *Txn) Account(ctx context.Context, address []byte) (*account.File, error
 	t.files[string(address)] = file
 
 	return file, nil
+}
+
+// Loaded returns the account files the batch has loaded so far.
+func (t *Txn) Loaded() []*account.File {
+	out := make([]*account.File, 0, len(t.files))
+	for _, file := range t.files {
+		out = append(out, file)
+	}
+
+	return out
+}
+
+// Contracts returns the address of every contract account in the registry,
+// those tracked in this batch included.
+func (t *Txn) Contracts() [][]byte {
+	out := make([][]byte, 0, t.params.Registry.ContractCount())
+
+	t.params.Registry.EachContract(func(contract *spxpb.Contract) {
+		if contract.GetType() != spxpb.AccountType_ACCOUNT_TYPE_UNSPECIFIED {
+			out = append(out, contract.GetAddress())
+		}
+	})
+
+	return out
 }
 
 // Tracked returns the kind of a followed contract: one from the registry or
@@ -312,6 +340,10 @@ func (t *Txn) FeedEntries() []*spxpb.FeedEntry {
 	return t.feedEntries
 }
 
+// Accounts returns the number of account files the batch loaded and, after
+// Batch, the number of them it changed.
+func (t *Txn) Accounts() (loaded, written int) { return len(t.files), t.written }
+
 // RegistryChanged reports whether the batch added contracts or tokens to the
 // registry it was given.
 func (t *Txn) RegistryChanged() bool { return t.registryChanged }
@@ -320,10 +352,18 @@ func (t *Txn) RegistryChanged() bool { return t.registryChanged }
 // mutations of every changed account, in the order of their addresses, then
 // those of the registry. The result has no mutations if nothing changed.
 //
+// Before the files are committed, the copies that other accounts carry of
+// what the batch changed are brought up to date (copies.Finish); that loads
+// the files of the related addresses.
+//
 // The view cannot be used afterwards.
-func (t *Txn) Batch(number, fromBlock, toBlock uint64) (*journal.Batch, error) {
+func (t *Txn) Batch(ctx context.Context, number, fromBlock, toBlock uint64) (*journal.Batch, error) {
 	if t.finished {
 		return nil, errTxnFinished
+	}
+
+	if err := copies.Finish(ctx, t); err != nil {
+		return nil, fmt.Errorf("engine: %w", err)
 	}
 
 	t.finished = true
@@ -346,6 +386,7 @@ func (t *Txn) Batch(number, fromBlock, toBlock uint64) (*journal.Batch, error) {
 	}
 
 	slices.Sort(addresses)
+	t.written = len(addresses)
 
 	for _, address := range addresses {
 		if err := t.collectFeed([]byte(address), t.files[address]); err != nil {

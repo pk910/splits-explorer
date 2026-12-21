@@ -302,7 +302,7 @@ func (r *logRun) createSplitByCall(
 		return err
 	}
 
-	err = r.setRecipients(ctx, splitAddress, split, accounts, allocations, recipientHooks{
+	err = r.setRecipients(splitAddress, split, accounts, allocations, recipientHooks{
 		before: func(accountAddress []byte) error {
 			return r.createAccount(ctx, accountAddress, spxpb.AccountType_ACCOUNT_TYPE_USER)
 		},
@@ -400,7 +400,7 @@ func (r *logRun) updateSplitByCall(
 	if terms == nil {
 		split.RecipientsUnknown = true
 
-		err := r.setRecipients(ctx, splitAddress, split, nil, nil, recipientHooks{})
+		err := r.setRecipients(splitAddress, split, nil, nil, recipientHooks{})
 		if err != nil {
 			return err
 		}
@@ -432,7 +432,7 @@ func (r *logRun) updateSplitByCall(
 		}
 	}
 
-	err = r.setRecipients(ctx, splitAddress, split, terms.accounts, terms.allocations, hooks)
+	err = r.setRecipients(splitAddress, split, terms.accounts, terms.allocations, hooks)
 	if err != nil {
 		return err
 	}

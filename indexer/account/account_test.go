@@ -734,3 +734,117 @@ func TestEventsAreStoredInChainOrder(t *testing.T) {
 
 	assert.Equal(t, []string{"a", "d", "e", "b", "c", "f"}, got)
 }
+
+func TestFileBaseAndPendingState(t *testing.T) {
+	st := newStore(t)
+
+	file := load(t, st, DefaultLimits())
+	file.SetAccount(&spxpb.Account{Type: spxpb.AccountType_ACCOUNT_TYPE_USER, LatestBlock: 1})
+	assert.Nil(t, file.Base().Account(), "a new account had no state")
+	commit(t, st, file, 1)
+
+	file = load(t, st, DefaultLimits())
+	stored := file.State().Account()
+
+	// The same key set three times, another key once and removed again.
+	file.SetAccount(&spxpb.Account{Type: spxpb.AccountType_ACCOUNT_TYPE_USER, LatestBlock: 2})
+	file.SetAccount(&spxpb.Account{Type: spxpb.AccountType_ACCOUNT_TYPE_SPLIT, LatestBlock: 3})
+	file.SetAmount(spxpb.TokenAmountKind_TOKEN_AMOUNT_KIND_BALANCE, addr(1), addr(2), big.NewInt(5))
+	file.Set(&spxpb.StateRecord{Record: &spxpb.StateRecord_RecipientAmount{
+		RecipientAmount: &spxpb.RecipientAmount{Recipient: addr(3), Token: addr(2), Earned: []byte{1}},
+	}})
+	file.Delete(RecipientAmountKey(addr(3), addr(2)))
+
+	assert.Same(t, stored, file.Base().Account(), "the base is what the store holds")
+	assert.Equal(t, uint64(3), file.State().Account().GetLatestBlock())
+	assert.Len(t, file.PendingState(), 5)
+	assert.Nil(t, file.State().RecipientAmount(addr(3), addr(2)))
+
+	// What is written holds the last record of each key only.
+	kept := lastPerKey(file.PendingState())
+	require.Len(t, kept, 3)
+	assert.Equal(t, uint64(3), kept[0].GetAccount().GetLatestBlock())
+	assert.NotNil(t, kept[1].GetTokenAmount())
+	assert.NotNil(t, kept[2].GetDelete())
+
+	commit(t, st, file, 2)
+
+	state := read(t, st).State
+	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_SPLIT, state.Type())
+	assert.Empty(t, state.RecipientAmounts())
+	assert.Equal(t, 2, state.Len())
+}
+
+func TestFileRelationsWithSealedChunks(t *testing.T) {
+	st := newStore(t)
+	limits := DefaultLimits()
+	limits.RelationsPerChunk = 4
+
+	// Ten relations: two sealed chunks of four and two in the head.
+	file := load(t, st, limits)
+	for i := range 10 {
+		file.AddRelation(relation(uint32(i)))
+	}
+
+	commit(t, st, file, 1)
+	require.Equal(t, uint32(2), read(t, st).RelationChunks())
+
+	file = load(t, st, limits)
+	file.RemoveRelation(spxpb.Role_ROLE_RECIPIENT, addr(1), 0, 9)
+	file.AddRelation(relation(20))
+
+	changed := relation(2)
+	changed.Ownership = []byte{7}
+	file.AddRelation(changed)
+
+	tests := []struct {
+		name     string
+		contract uint32
+		want     []byte
+	}{
+		{name: "sealed", contract: 0, want: []byte{1}},
+		{name: "sealed and removed in the batch", contract: 1},
+		{name: "sealed and changed in the batch", contract: 2, want: []byte{7}},
+		{name: "in the head", contract: 9, want: []byte{1}},
+		{name: "added in the batch", contract: 20, want: []byte{1}},
+		{name: "unknown", contract: 30},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			rel, err := file.Relation(t.Context(), spxpb.Role_ROLE_RECIPIENT, addr(test.contract), 0)
+			require.NoError(t, err)
+			assert.Equal(t, test.want, rel.GetOwnership())
+		})
+	}
+
+	all, err := file.Relations(t.Context())
+	require.NoError(t, err)
+	assert.Len(t, all, 10)
+	assert.False(t, relationSet(all)[fmt.Sprintf("1/%x/0", addr(1))])
+	assert.True(t, relationSet(all)[fmt.Sprintf("1/%x/0", addr(20))])
+
+	// A file that is not in the store has nothing sealed to read.
+	fresh := New(testChain, addr(0xbb), limits)
+	fresh.AddRelation(relation(1))
+
+	all, err = fresh.Relations(t.Context())
+	require.NoError(t, err)
+	assert.Len(t, all, 1)
+}
+
+func TestFilePendingUpstreams(t *testing.T) {
+	file := New(testChain, testAddress, DefaultLimits())
+	assert.Empty(t, file.PendingUpstreams())
+
+	for _, item := range []struct {
+		upstream  []byte
+		timestamp uint64
+	}{{addr(1), 50}, {addr(1), 70}, {addr(1), 60}, {addr(2), 10}, {nil, 99}} {
+		derived := event(1)
+		derived.UpstreamAccount, derived.Timestamp = item.upstream, item.timestamp
+		require.NoError(t, file.Emit(derived))
+	}
+
+	assert.Equal(t, map[string]uint64{string(addr(1)): 70, string(addr(2)): 10}, file.PendingUpstreams())
+}

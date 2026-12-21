@@ -241,56 +241,6 @@ func cloneRecord[T proto.Message](record T) (T, error) {
 	return clone, nil
 }
 
-// heldRole is one reverse lookup of a contract's record: the address that
-// has a role in the contract before and after a change.
-type heldRole struct {
-	role     spxpb.Role
-	old, new []byte
-	// zeroCounts says that the zero address holds the role like any other
-	// address. The importer writes BENEFICIARY and PASS_THROUGH for every
-	// row and OWNER only for an owner that is not the zero address.
-	zeroCounts bool
-}
-
-// moveRelations keeps the reverse lookups of a contract in step with its
-// record after a change of the record's own columns. Every role is written
-// again with the block of the change in since_block: that is the lower bound
-// of the row's block_range in the Postgres dump, which the importer stores
-// there for all relations of the row.
-func (r *logRun) moveRelations(
-	ctx context.Context,
-	contract []byte,
-	existed bool,
-	roles []heldRole,
-) error {
-	for _, change := range roles {
-		hadOld := existed && (change.zeroCounts || !isZeroAddress(change.old))
-		hasNew := change.zeroCounts || !isZeroAddress(change.new)
-
-		if hadOld && (!hasNew || !bytes.Equal(change.old, change.new)) {
-			holder, err := r.file(ctx, change.old)
-			if err != nil {
-				return err
-			}
-
-			holder.RemoveRelation(change.role, contract, 0, r.log.Block)
-		}
-
-		if hasNew {
-			holder, err := r.file(ctx, change.new)
-			if err != nil {
-				return err
-			}
-
-			holder.AddRelation(&spxpb.Relation{
-				Role: change.role, Contract: contract, SinceBlock: r.log.Block,
-			})
-		}
-	}
-
-	return nil
-}
-
 // swapperRecord is Swapper.load.
 func (r *logRun) swapperRecord(ctx context.Context, address []byte) (*spxpb.Swapper, error) {
 	file, err := r.file(ctx, address)
@@ -335,14 +285,13 @@ func swapperRowEqual(a, b *spxpb.Swapper) bool {
 }
 
 // saveSwapper is swapper.save() together with the saves of the swapper's
-// pair overrides and swap balances, which live inside its record. It keeps
-// the reverse lookups in step: OWNER on the owner's address and BENEFICIARY
-// on the beneficiary's.
+// pair overrides and swap balances, which live inside its record.
 //
 // previous is the swapper as it was loaded, nil for a new one. Like
 // graph-node, which writes no new version of an entity that did not change,
-// saveSwapper leaves the relations alone unless the swapper's own columns
-// changed (see saveSplit). The child rows are kept in the importer's order.
+// saveSwapper moves changed_block only if the swapper's own columns changed
+// (see saveSplit); the OWNER, BENEFICIARY and ORACLE relations take their
+// since_block from it. The child rows are kept in the importer's order.
 func (r *logRun) saveSwapper(
 	ctx context.Context,
 	address []byte,
@@ -369,6 +318,12 @@ func (r *logRun) saveSwapper(
 		return pairLess(a.GetInputToken(), a.GetOutputToken(), b.GetInputToken(), b.GetOutputToken())
 	})
 
+	if rowChanged {
+		next.ChangedBlock = r.log.Block
+	} else {
+		next.ChangedBlock = previous.GetChangedBlock()
+	}
+
 	if !rowChanged && proto.Equal(previous, next) {
 		return nil
 	}
@@ -380,17 +335,7 @@ func (r *logRun) saveSwapper(
 
 	file.Set(&spxpb.StateRecord{Record: &spxpb.StateRecord_Swapper{Swapper: next}})
 
-	if !rowChanged {
-		return nil
-	}
-
-	return r.moveRelations(ctx, address, previous != nil, []heldRole{
-		{role: spxpb.Role_ROLE_OWNER, old: previous.GetOwner(), new: next.GetOwner()},
-		{
-			role: spxpb.Role_ROLE_BENEFICIARY, old: previous.GetBeneficiary(),
-			new: next.GetBeneficiary(), zeroCounts: true,
-		},
-	})
+	return nil
 }
 
 // createOracleIfMissing is createOracleIfMissing of swapper.mapping.ts: an

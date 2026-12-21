@@ -421,17 +421,26 @@ func cloneLiquidSplit(liquidSplit *spxpb.LiquidSplit) (*spxpb.LiquidSplit, error
 	return clone, nil
 }
 
-// saveLiquidSplit stores a liquid split and keeps the HOLDER relations on
-// the holders' addresses in step with its holders.
+// liquidSplitRowEqual compares the columns of the LiquidSplit entity itself;
+// holders are entities of their own.
+func liquidSplitRowEqual(a, b *spxpb.LiquidSplit) bool {
+	return a.GetParent() == b.GetParent() &&
+		bytes.Equal(a.GetDistributorFee(), b.GetDistributorFee()) &&
+		bytes.Equal(a.GetSplit(), b.GetSplit()) &&
+		a.GetFactoryGenerated() == b.GetFactoryGenerated()
+}
+
+// saveLiquidSplit stores a liquid split with its holders.
 //
 // previous is the liquid split as the handler loaded it, nil for a new one.
 // Holders are compared between the two: a holder that is new or has another
-// ownership gets its relation written with the log's block, a holder that is
-// gone has it removed, and a holder that ends the handler as it began is left
-// alone, whatever happened in between. That is the row's history in the
-// Postgres dump: graph-node writes a new version of a Holder entity only if
-// the entity differs from the stored one, and the importer puts the lower
-// bound of the open row's block_range into since_block.
+// ownership takes the log's block as its since_block, and a holder that ends
+// the handler as it began keeps its block, whatever happened in between.
+// That is the row's history in the Postgres dump: graph-node writes a new
+// version of a Holder entity only if the entity differs from the stored one,
+// and the importer puts the lower bound of the open row's block_range into
+// since_block. The HOLDER relations take their since_block from the
+// holders; they are derived when the batch ends (copies.Finish).
 func (r *logRun) saveLiquidSplit(
 	ctx context.Context,
 	address []byte,
@@ -441,6 +450,28 @@ func (r *logRun) saveLiquidSplit(
 	sort.SliceStable(next.Holders, func(i, j int) bool {
 		return bytes.Compare(next.Holders[i].GetAccount(), next.Holders[j].GetAccount()) < 0
 	})
+
+	if previous == nil || !liquidSplitRowEqual(previous, next) {
+		next.ChangedBlock = r.log.Block
+	}
+
+	// A holder that was removed and added again in between is a new entry
+	// in next; if it ends as it began it is the stored one all the same.
+	for i, holder := range next.GetHolders() {
+		before := findHolder(previous, holder.GetAccount())
+
+		switch {
+		case before == nil || !bytes.Equal(before.GetOwnership(), holder.GetOwnership()):
+			holder.SinceBlock = r.log.Block
+		case !proto.Equal(before, holder):
+			kept, err := cloneRecord(before)
+			if err != nil {
+				return err
+			}
+
+			next.Holders[i] = kept
+		}
+	}
 
 	if previous != nil && proto.Equal(previous, next) {
 		return nil
@@ -452,42 +483,6 @@ func (r *logRun) saveLiquidSplit(
 	}
 
 	file.Set(&spxpb.StateRecord{Record: &spxpb.StateRecord_LiquidSplit{LiquidSplit: next}})
-
-	kept := make(map[string]struct{}, len(next.GetHolders()))
-
-	for _, holder := range next.GetHolders() {
-		kept[string(holder.GetAccount())] = struct{}{}
-
-		before := findHolder(previous, holder.GetAccount())
-		if before != nil && bytes.Equal(before.GetOwnership(), holder.GetOwnership()) {
-			continue
-		}
-
-		holderFile, err := r.file(ctx, holder.GetAccount())
-		if err != nil {
-			return err
-		}
-
-		holderFile.AddRelation(&spxpb.Relation{
-			Role:       spxpb.Role_ROLE_HOLDER,
-			Contract:   address,
-			SinceBlock: r.log.Block,
-			Ownership:  holder.GetOwnership(),
-		})
-	}
-
-	for _, holder := range previous.GetHolders() {
-		if _, ok := kept[string(holder.GetAccount())]; ok {
-			continue
-		}
-
-		holderFile, err := r.file(ctx, holder.GetAccount())
-		if err != nil {
-			return err
-		}
-
-		holderFile.RemoveRelation(spxpb.Role_ROLE_HOLDER, address, 0, r.log.Block)
-	}
 
 	return nil
 }
@@ -965,6 +960,12 @@ func (r *logRun) saveTransferEvents(liquidSplit, from, to []byte, amount *big.In
 			jointID(prefixAdded, id), to)
 		added.event.UpstreamAccount = liquidSplit
 		added.upstreamID = id
+
+		// The other party is the sender; a mint has none.
+		if !isZeroAddress(from) {
+			added.event.Counterparty = append([]byte(nil), from...)
+		}
+
 		r.events.save(added)
 	}
 
@@ -973,6 +974,12 @@ func (r *logRun) saveTransferEvents(liquidSplit, from, to []byte, amount *big.In
 			jointID(prefixRemoved, id), from)
 		removed.event.UpstreamAccount = liquidSplit
 		removed.upstreamID = id
+
+		// The other party is the receiver; a burn has none.
+		if !isZeroAddress(to) {
+			removed.event.Counterparty = append([]byte(nil), to...)
+		}
+
 		r.events.save(removed)
 	}
 }

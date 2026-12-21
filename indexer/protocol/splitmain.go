@@ -79,7 +79,7 @@ func handleCreateSplit(ctx context.Context, r *logRun, args abi.Args) error {
 		Creator:           zeroAddress,
 	}
 
-	err = r.setRecipients(ctx, splitAddress, split, accounts, allocations, recipientHooks{
+	err = r.setRecipients(splitAddress, split, accounts, allocations, recipientHooks{
 		before: func(accountAddress []byte) error {
 			return r.createAccount(ctx, accountAddress, spxpb.AccountType_ACCOUNT_TYPE_USER)
 		},
@@ -169,7 +169,7 @@ func handleUpdateSplit(ctx context.Context, r *logRun, args abi.Args) error {
 		}
 	}
 
-	if err := r.setRecipients(ctx, splitAddress, split, accounts, allocations, hooks); err != nil {
+	if err := r.setRecipients(splitAddress, split, accounts, allocations, hooks); err != nil {
 		return err
 	}
 

@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"math/big"
@@ -42,7 +43,27 @@ func (r *logRun) getVestingModule(ctx context.Context, module []byte) (*spxpb.Ve
 }
 
 // saveVesting stores the record of a vesting module with its streams.
-func (r *logRun) saveVesting(ctx context.Context, module []byte, vesting *spxpb.Vesting) error {
+//
+// previous is the module as it was loaded, nil for a new one. changed_block
+// is the block of the last change of the module's own columns (streams are
+// rows of their own): the lower bound of the row's block_range in the dump.
+// The BENEFICIARY relation takes its since_block from it.
+func (r *logRun) saveVesting(
+	ctx context.Context,
+	module []byte,
+	previous, vesting *spxpb.Vesting,
+) error {
+	rowChanged := previous == nil ||
+		previous.GetParent() != vesting.GetParent() ||
+		!bytes.Equal(previous.GetPeriod(), vesting.GetPeriod()) ||
+		!bytes.Equal(previous.GetBeneficiary(), vesting.GetBeneficiary())
+
+	if rowChanged {
+		vesting.ChangedBlock = r.log.Block
+	} else {
+		vesting.ChangedBlock = previous.GetChangedBlock()
+	}
+
 	file, err := r.file(ctx, module)
 	if err != nil {
 		return err
@@ -102,26 +123,16 @@ func handleCreateVestingModule(ctx context.Context, r *logRun, args abi.Args) er
 	// "new VestingModule(id)". The factory deploys a module per beneficiary
 	// and period once, so there is no earlier module whose streams or
 	// beneficiary would have to be kept in step.
-	err = r.saveVesting(ctx, module, &spxpb.Vesting{
+	// The module's row never changes after this (streams are rows of their
+	// own), so the reverse lookup "modules of a beneficiary" keeps the block
+	// of the creation, like the row's block_range in the dump.
+	err = r.saveVesting(ctx, module, nil, &spxpb.Vesting{
 		Period:      account.AmountBytes(period),
 		Beneficiary: beneficiary,
 	})
 	if err != nil {
 		return err
 	}
-
-	// The reverse lookup "modules of a beneficiary". The module's row never
-	// changes after this (streams are rows of their own), so the relation
-	// keeps the block of the creation, like the row's block_range in the
-	// dump.
-	holder, err := r.file(ctx, beneficiary)
-	if err != nil {
-		return err
-	}
-
-	holder.AddRelation(&spxpb.Relation{
-		Role: spxpb.Role_ROLE_BENEFICIARY, Contract: module, SinceBlock: r.log.Block,
-	})
 
 	r.events.save(r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_CREATE_VESTING_MODULE,
 		jointID(prefixCreateVestingModule, r.txHash, r.logIdx), module))
@@ -196,7 +207,7 @@ func handleCreateVestingStream(ctx context.Context, r *logRun, args abi.Args) er
 		return vesting.Streams[i].GetStreamId() < vesting.Streams[j].GetStreamId()
 	})
 
-	if err := r.saveVesting(ctx, module, vesting); err != nil {
+	if err := r.saveVesting(ctx, module, previous, vesting); err != nil {
 		return err
 	}
 
@@ -267,7 +278,7 @@ func handleReleaseFromVestingStream(ctx context.Context, r *logRun, args abi.Arg
 	claimed := amountOf(released.GetClaimedAmount())
 	released.ClaimedAmount = account.AmountBytes(claimed.Add(claimed, amount))
 
-	if err := r.saveVesting(ctx, module, vesting); err != nil {
+	if err := r.saveVesting(ctx, module, previous, vesting); err != nil {
 		return err
 	}
 

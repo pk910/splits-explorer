@@ -400,7 +400,7 @@ func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 		}
 	}
 
-	batch, err := txn.Batch(r.batch+1, from, to)
+	batch, err := txn.Batch(ctx, r.batch+1, from, to)
 	if err != nil {
 		return 0, err
 	}
@@ -425,9 +425,10 @@ func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 		batch.Mutations = append(batch.Mutations, mutations...)
 	}
 
+	loaded, written := txn.Accounts()
 	fields := logrus.Fields{
 		"from": from, "to": to, "logs": len(logs), "handled": handled,
-		"mutations": len(batch.Mutations),
+		"mutations": len(batch.Mutations), "accounts": loaded, "accounts_written": written,
 	}
 
 	if fetched > len(logs) {

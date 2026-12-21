@@ -291,6 +291,7 @@ func TestDistributeLiquidSplit(t *testing.T) {
 	txn := env.begin()
 	file, err := txn.Account(t.Context(), v1Controller)
 	require.NoError(t, err)
+	file.SetAccount(&spxpb.Account{Type: spxpb.AccountType_ACCOUNT_TYPE_LIQUID_SPLIT, CreatedBlock: 1})
 	file.Set(&spxpb.StateRecord{Record: &spxpb.StateRecord_LiquidSplit{
 		LiquidSplit: &spxpb.LiquidSplit{Split: v1Split},
 	}})

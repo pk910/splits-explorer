@@ -13,13 +13,16 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/pk910/splits-explorer/indexer/abi"
 	"github.com/pk910/splits-explorer/indexer/account"
 	"github.com/pk910/splits-explorer/indexer/chain"
+	"github.com/pk910/splits-explorer/indexer/copies"
 	"github.com/pk910/splits-explorer/indexer/journal"
 	"github.com/pk910/splits-explorer/indexer/spxpb"
 	"github.com/pk910/splits-explorer/indexer/store"
+	"github.com/pk910/splits-explorer/indexer/verify"
 )
 
 // testDir returns a directory for a test's store. /tmp is RAM-backed on the
@@ -120,6 +123,12 @@ type testEnv struct {
 	// calls holds the answers of contract reads, by callKey; a read without
 	// an answer reverts.
 	calls map[string][]byte
+	// writes holds, per committed batch, which accounts were written.
+	writes []batchWrites
+	// unreachable, if set, reports that the store is in a state no chain
+	// leads the handlers to, so that its copies need not equal their
+	// originals. The copies are not checked then.
+	unreachable func() bool
 }
 
 var (
@@ -166,7 +175,10 @@ type testTxn struct {
 	block uint64
 }
 
-var _ Txn = (*testTxn)(nil)
+var (
+	_ Txn          = (*testTxn)(nil)
+	_ copies.Files = (*testTxn)(nil)
+)
 
 func (x *testTxn) Chain() chain.Contracts      { return x.env.chain }
 func (x *testTxn) Policy() account.EventPolicy { return x.env.policy }
@@ -260,9 +272,75 @@ func (e *testEnv) begin() *testTxn {
 	}
 }
 
-// commit writes a batch to the store, as the engine does.
+// Loaded returns the files the batch has loaded so far.
+func (x *testTxn) Loaded() []*account.File {
+	out := make([]*account.File, 0, len(x.files))
+	for _, file := range x.files {
+		out = append(out, file)
+	}
+
+	return out
+}
+
+// Contracts returns the contract accounts of the registry.
+func (x *testTxn) Contracts() [][]byte {
+	out := make([][]byte, 0, len(x.env.registry))
+
+	for address, contract := range x.env.registry {
+		if contract.GetType() != spxpb.AccountType_ACCOUNT_TYPE_UNSPECIFIED {
+			out = append(out, []byte(address))
+		}
+	}
+
+	return out
+}
+
+// batchWrites says which accounts one batch wrote.
+type batchWrites struct {
+	// events are the types of the events the handlers emitted.
+	events map[spxpb.AccountEventType]struct{}
+	// byHandlers are the accounts the handlers changed, byCopies the ones
+	// that were changed once the copies were brought up to date.
+	byHandlers, byCopies []string
+}
+
+func dirtyFiles(files map[string]*account.File) []string {
+	out := make([]string, 0, len(files))
+
+	for address, file := range files {
+		if file.Dirty() {
+			out = append(out, hexAddress([]byte(address)))
+		}
+	}
+
+	sort.Strings(out)
+
+	return out
+}
+
+// commit writes a batch to the store, as the engine does: the copies are
+// brought up to date first.
 func (e *testEnv) commit(txn *testTxn) {
 	e.t.Helper()
+
+	written := batchWrites{
+		events:     make(map[spxpb.AccountEventType]struct{}, 4),
+		byHandlers: dirtyFiles(txn.files),
+	}
+
+	for _, file := range txn.files {
+		for _, encoded := range file.PendingEvents() {
+			event := &spxpb.Event{}
+			require.NoError(e.t, proto.Unmarshal(encoded, event))
+
+			written.events[event.GetType()] = struct{}{}
+		}
+	}
+
+	require.NoError(e.t, copies.Finish(context.Background(), txn))
+
+	written.byCopies = dirtyFiles(txn.files)
+	e.writes = append(e.writes, written)
 
 	addresses := make([]string, 0, len(txn.files))
 	for address := range txn.files {
@@ -279,6 +357,38 @@ func (e *testEnv) commit(txn *testTxn) {
 			require.NoError(e.t, journal.Apply(context.Background(), e.st, m, e.batch))
 		}
 	}
+
+	e.checkCopies()
+}
+
+// checkCopies verifies, as "verify" does for a whole chain, that every copy
+// in the store equals its original. The accounts of the store are the
+// addresses the batches asked for.
+func (e *testEnv) checkCopies() {
+	e.t.Helper()
+
+	if e.unreachable != nil && e.unreachable() {
+		return
+	}
+
+	check := verify.NewCopies()
+
+	for address := range e.touched {
+		if !e.exists([]byte(address)) {
+			continue
+		}
+
+		activity := make(copies.Activity, 2)
+		for _, event := range e.events([]byte(address)) {
+			activity.Note(event)
+		}
+
+		check.Account(e.snapshot([]byte(address)), activity)
+	}
+
+	count, samples := check.Differences(10)
+	require.Zero(e.t, count, "copies that differ from their original:\n%s",
+		strings.Join(samples, "\n"))
 }
 
 // step is one decoded event of a test scenario.

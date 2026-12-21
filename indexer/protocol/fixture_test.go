@@ -561,7 +561,7 @@ func checkState(t *testing.T, env *testEnv, fx *fixture) {
 
 // runFixture runs a fixture's logs, one batch per block, and compares the
 // store with the fixture's rows.
-func runFixture(t *testing.T, fx *fixture, policy account.EventPolicy) {
+func runFixture(t *testing.T, fx *fixture, policy account.EventPolicy) *testEnv {
 	t.Helper()
 
 	env := fixtureEnv(t, fx)
@@ -627,6 +627,92 @@ func runFixture(t *testing.T, fx *fixture, policy account.EventPolicy) {
 		assert.Equal(t, row.Type, contract.GetType().SubgraphName())
 		assert.Equal(t, row.CreatedBlock, contract.GetCreatedBlock())
 	}
+
+	return env
+}
+
+// ordinaryEvents are the events of a contract at work: funds come in, are
+// distributed, swapped, released or withdrawn. Nothing about the contract's
+// configuration changes with them.
+var ordinaryEvents = map[spxpb.AccountEventType]struct{}{
+	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_DISTRIBUTION:                            {},
+	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECEIVE_DISTRIBUTION:                    {},
+	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_DISTRIBUTE_DISTRIBUTION:                 {},
+	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_WITHDRAWAL:                              {},
+	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_TOKEN_WITHDRAWAL:                        {},
+	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RELEASE_VESTING_FUNDS:                   {},
+	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECEIVE_VESTED_FUNDS:                    {},
+	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_WATERFALL_FUNDS:                         {},
+	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECEIVE_WATERFALL_FUNDS:                 {},
+	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECOVER_NON_WATERFALL_FUNDS:             {},
+	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECEIVE_NON_WATERFALL_FUNDS:             {},
+	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_SWAP_FUNDS:                              {},
+	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECEIVE_SWAPPED_FUNDS:                   {},
+	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_PASS_THROUGH_FUNDS:                      {},
+	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECEIVE_PASS_THROUGH_FUNDS:              {},
+	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_OWNER_SWAP_DIVERSIFIER_FUNDS:            {},
+	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECEIVE_OWNER_SWAPPED_DIVERSIFIER_FUNDS: {},
+	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_WAREHOUSE_TRANSFER:                      {},
+	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_WAREHOUSE_SENT_TRANSFER:                 {},
+	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_WAREHOUSE_RECEIVED_TRANSFER:             {},
+	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_WAREHOUSE_WITHDRAW:                      {},
+}
+
+// TestOrdinaryEventsWriteNoOtherAccount replays the fixtures and looks at
+// every batch that holds ordinary events only. A copy in another address's
+// object is updated only by an event that writes to that object anyway, so
+// bringing the copies up to date must not change an account that the
+// handlers of such a batch did not change themselves.
+func TestOrdinaryEventsWriteNoOtherAccount(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join("testdata", "*.json"))
+	require.NoError(t, err)
+
+	envs := make(map[string]*testEnv, len(files))
+
+	for _, file := range files {
+		raw, err := os.ReadFile(file)
+		require.NoError(t, err)
+
+		fx := &fixture{}
+		require.NoError(t, json.Unmarshal(raw, fx), file)
+
+		envs[file] = runFixture(t, fx, account.DefaultEventPolicy())
+	}
+
+	for _, file := range areaFixtureFiles(t) {
+		envs[file] = runAreaFixture(t, loadAreaFixture(t, file), account.DefaultEventPolicy())
+	}
+
+	seen := make(map[spxpb.AccountEventType]int, len(ordinaryEvents))
+	batches := 0
+
+	for file, env := range envs {
+		for _, batch := range env.writes {
+			ordinary := len(batch.events) > 0
+
+			for typ := range batch.events {
+				if _, ok := ordinaryEvents[typ]; !ok {
+					ordinary = false
+				}
+			}
+
+			if !ordinary {
+				continue
+			}
+
+			batches++
+
+			for typ := range batch.events {
+				seen[typ]++
+			}
+
+			assert.Equal(t, batch.byHandlers, batch.byCopies, "%s: accounts written by a batch", file)
+		}
+	}
+
+	// The fixtures hold distributions, withdrawals, swaps and payouts.
+	assert.GreaterOrEqual(t, batches, 20, "batches of ordinary events")
+	assert.GreaterOrEqual(t, len(seen), 8, "kinds of ordinary events")
 }
 
 func TestFixtures(t *testing.T) {

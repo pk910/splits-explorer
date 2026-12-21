@@ -700,7 +700,7 @@ func checkOracles(t *testing.T, env *testEnv, fx *areaFixture) {
 
 // runAreaFixture runs a fixture's logs, one batch per block, and compares
 // the store with the fixture's rows.
-func runAreaFixture(t *testing.T, fx *areaFixture, policy account.EventPolicy) {
+func runAreaFixture(t *testing.T, fx *areaFixture, policy account.EventPolicy) *testEnv {
 	t.Helper()
 
 	env := fixtureEnv(t, &fx.fixture)
@@ -778,6 +778,8 @@ func runAreaFixture(t *testing.T, fx *areaFixture, policy account.EventPolicy) {
 		assert.Equal(t, row.Type, contract.GetType().SubgraphName())
 		assert.Equal(t, row.CreatedBlock, contract.GetCreatedBlock())
 	}
+
+	return env
 }
 
 func areaFixtureFiles(t *testing.T) []string {

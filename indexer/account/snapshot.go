@@ -84,7 +84,7 @@ func Read(ctx context.Context, st store.Store, chainID uint64, address []byte) (
 	for seq := range relInfo.GetSealedChunks() {
 		chunkKey := spx.RelationChunkKey(chainID, address, seq)
 
-		err := snap.chunkRecords(ctx, chunkKey, spx.StreamRel, func(rec []byte) error {
+		err := chunkRecords(ctx, st, chunkKey, spx.StreamRel, func(rec []byte) error {
 			rel := &spxpb.Relation{}
 			if err := proto.Unmarshal(rec, rel); err != nil {
 				return fmt.Errorf("rel record: %w", err)
@@ -113,13 +113,15 @@ func liveRelations(records []*spxpb.Relation) []*spxpb.Relation {
 	return folded
 }
 
-func (s *Snapshot) chunkRecords(
+// chunkRecords calls fn for every record of one stream of a sealed chunk.
+func chunkRecords(
 	ctx context.Context,
+	st store.Store,
 	key string,
 	stream spx.Stream,
 	fn func(rec []byte) error,
 ) error {
-	object, _, err := s.st.Get(ctx, key)
+	object, _, err := st.Get(ctx, key)
 	if err != nil {
 		return fmt.Errorf("account: chunk %s: %w", key, err)
 	}
@@ -163,7 +165,7 @@ func (s *Snapshot) Events(ctx context.Context, fn func(event *spxpb.Event) error
 
 	for seq := range s.EventChunks() {
 		key := spx.EventChunkKey(s.ChainID, s.Address, seq)
-		if err := s.chunkRecords(ctx, key, spx.StreamEvt, decode); err != nil {
+		if err := chunkRecords(ctx, s.st, key, spx.StreamEvt, decode); err != nil {
 			return err
 		}
 	}
@@ -204,7 +206,7 @@ func (s *Snapshot) LatestEvents(ctx context.Context, limit int) ([]*spxpb.Event,
 
 		key := spx.EventChunkKey(s.ChainID, s.Address, uint32(seq))
 
-		err := s.chunkRecords(ctx, key, spx.StreamEvt, func(rec []byte) error {
+		err := chunkRecords(ctx, s.st, key, spx.StreamEvt, func(rec []byte) error {
 			records = append(records, rec)
 
 			return nil

@@ -80,20 +80,16 @@ func waterfallRowEqual(a, b *spxpb.Waterfall) bool {
 }
 
 // saveWaterfall is waterfallModule.save() together with the save() of every
-// tranche: it stores the record and keeps the reverse lookups in step,
-// NON_WATERFALL_RECIPIENT on the non-waterfall recipient's address (the zero
-// address means "none" and gets no relation) and TRANCHE_RECIPIENT on each
-// tranche's recipient.
+// tranche.
 //
 // previous is the waterfall as it was loaded, nil for a new one. Like
 // graph-node, which writes no new version of an entity that did not change,
-// saveWaterfall leaves alone what is unchanged. A relation carries in
-// since_block the block of the last change of the row it comes from, the
-// module's row or the tranche's row: that is the lower bound of the row's
-// block_range in the Postgres dump, which the importer stores there.
-//
-// The recipients are fixed when the module is created, so relations are
-// written and refreshed here, never removed.
+// saveWaterfall leaves alone what is unchanged: changed_block moves with the
+// module's own columns and a tranche's since_block with that tranche. Those
+// are the lower bounds of the rows' block_range in the Postgres dump, which
+// the importer stores there. The NON_WATERFALL_RECIPIENT relation takes its
+// since_block from the module and each TRANCHE_RECIPIENT relation from its
+// tranche; they are derived when the batch ends (copies.Finish).
 func (r *logRun) saveWaterfall(
 	ctx context.Context,
 	module []byte,
@@ -103,44 +99,22 @@ func (r *logRun) saveWaterfall(
 		return nil
 	}
 
+	if previous == nil || !waterfallRowEqual(previous, next) {
+		next.ChangedBlock = r.log.Block
+	}
+
+	for _, tranche := range next.GetTranches() {
+		if previous == nil || !proto.Equal(trancheAt(previous, tranche.GetIdx()), tranche) {
+			tranche.SinceBlock = r.log.Block
+		}
+	}
+
 	file, err := r.file(ctx, module)
 	if err != nil {
 		return err
 	}
 
 	file.Set(&spxpb.StateRecord{Record: &spxpb.StateRecord_Waterfall{Waterfall: next}})
-
-	rowChanged := previous == nil || !waterfallRowEqual(previous, next)
-	if recipient := next.GetNonWaterfallRecipient(); rowChanged && !isZeroAddress(recipient) {
-		holder, err := r.file(ctx, recipient)
-		if err != nil {
-			return err
-		}
-
-		holder.AddRelation(&spxpb.Relation{
-			Role:       spxpb.Role_ROLE_NON_WATERFALL_RECIPIENT,
-			Contract:   module,
-			SinceBlock: r.log.Block,
-		})
-	}
-
-	for _, tranche := range next.GetTranches() {
-		if previous != nil && proto.Equal(trancheAt(previous, tranche.GetIdx()), tranche) {
-			continue
-		}
-
-		holder, err := r.file(ctx, tranche.GetRecipient())
-		if err != nil {
-			return err
-		}
-
-		holder.AddRelation(&spxpb.Relation{
-			Role:       spxpb.Role_ROLE_TRANCHE_RECIPIENT,
-			Contract:   module,
-			SinceBlock: r.log.Block,
-			Idx:        tranche.GetIdx(),
-		})
-	}
 
 	return nil
 }

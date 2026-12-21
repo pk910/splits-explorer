@@ -187,6 +187,16 @@ type File struct {
 	exists bool
 	head   *head
 	state  *State
+	// base is the folded state as it was loaded: what the store holds
+	// while the batch is being built.
+	base *State
+	// st is where sealed relation chunks are read from; nil for a file made
+	// by New, which has none.
+	st store.Store
+	// sealedRel holds the relations of the sealed chunks once Relations has
+	// read them. Sealed chunks never change.
+	sealedRel       []*spxpb.Relation
+	sealedRelLoaded bool
 	// stateInLarge is true if the loaded state lives in a large state object
 	// that no head frame has changed since.
 	stateInLarge bool
@@ -197,6 +207,9 @@ type File struct {
 	// pendPos is the position of each pending event that came through Emit;
 	// it is shorter than pendEvt once EmitEncoded was used.
 	pendPos []eventPos
+	// pendUpstream holds, per upstream account, the highest timestamp of
+	// the pending events that came through Emit.
+	pendUpstream map[string]uint64
 
 	committed bool
 }
@@ -209,12 +222,13 @@ func New(chainID uint64, address []byte, limits Limits) *File {
 		limits:  limits.WithDefaults(),
 		head:    &head{dir: &spxpb.Directory{}},
 		state:   NewState(),
+		base:    NewState(),
 	}
 }
 
 // Load reads an account's head and, if its directory names one, its large
 // state object. A missing head gives an empty account. Sealed chunks are
-// never read.
+// not read here; Relations reads the sealed relation chunks when asked.
 func Load(
 	ctx context.Context,
 	st store.Store,
@@ -254,6 +268,8 @@ func Load(
 
 	file.exists = true
 	file.head = parsed
+	file.base = file.state.clone()
+	file.st = st
 	file.stateInLarge = parsed.dir.GetLargeState() != 0 && len(parsed.state) == 0
 
 	return file, nil
@@ -267,6 +283,109 @@ func (f *File) Exists() bool { return f.exists }
 
 // State returns the folded state, including uncommitted changes.
 func (f *File) State() *State { return f.state }
+
+// Base returns the folded state as it was when the file was loaded, without
+// the changes made through the file. Its records are the stored ones and
+// must not be changed.
+func (f *File) Base() *State { return f.base }
+
+// PendingState returns the state records set through this file that are not
+// committed yet, in the order they were set.
+func (f *File) PendingState() []*spxpb.StateRecord { return f.pendState }
+
+// Relations returns the account's live relations: those of its sealed
+// chunks, of its head and the uncommitted ones, folded. It is the one read
+// that touches sealed relation chunks, and it reads them once per file.
+func (f *File) Relations(ctx context.Context) ([]*spxpb.Relation, error) {
+	if err := f.loadSealedRelations(ctx); err != nil {
+		return nil, err
+	}
+
+	all := make([]*spxpb.Relation, 0, len(f.sealedRel)+len(f.head.rel)+len(f.pendRel))
+	all = append(all, f.sealedRel...)
+	all = append(all, f.head.rel...)
+	all = append(all, f.pendRel...)
+
+	return liveRelations(all), nil
+}
+
+// Relation returns the account's live relation of one key, or nil. It looks
+// at the uncommitted relations and the head; the sealed chunks are read only
+// if the account has any and neither knows the key.
+func (f *File) Relation(
+	ctx context.Context,
+	role spxpb.Role,
+	contract []byte,
+	idx uint32,
+) (*spxpb.Relation, error) {
+	key := relKey(&spxpb.Relation{Role: role, Contract: contract, Idx: idx})
+
+	find := func(list []*spxpb.Relation) (*spxpb.Relation, bool) {
+		for i := len(list) - 1; i >= 0; i-- {
+			if relKey(list[i]) != key {
+				continue
+			}
+
+			if list[i].GetRemoved() {
+				return nil, true
+			}
+
+			return list[i], true
+		}
+
+		return nil, false
+	}
+
+	for _, list := range [][]*spxpb.Relation{f.pendRel, f.head.rel} {
+		if rel, ok := find(list); ok {
+			return rel, nil
+		}
+	}
+
+	if err := f.loadSealedRelations(ctx); err != nil {
+		return nil, err
+	}
+
+	rel, _ := find(f.sealedRel)
+
+	return rel, nil
+}
+
+func (f *File) loadSealedRelations(ctx context.Context) error {
+	info := streamInfo(f.head.dir, spx.StreamRel)
+	if f.sealedRelLoaded || info.GetSealedChunks() == 0 {
+		return nil
+	}
+
+	if f.st == nil {
+		return fmt.Errorf("account: 0x%x has sealed relation chunks and no store to read them from",
+			f.address)
+	}
+
+	sealed := make([]*spxpb.Relation, 0, int(info.GetSealedRecords()))
+
+	for seq := range info.GetSealedChunks() {
+		key := spx.RelationChunkKey(f.chainID, f.address, seq)
+
+		err := chunkRecords(ctx, f.st, key, spx.StreamRel, func(rec []byte) error {
+			rel := &spxpb.Relation{}
+			if err := proto.Unmarshal(rec, rel); err != nil {
+				return fmt.Errorf("rel record: %w", err)
+			}
+
+			sealed = append(sealed, rel)
+
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+
+	f.sealedRel, f.sealedRelLoaded = sealed, true
+
+	return nil
+}
 
 // Dirty reports whether the file holds uncommitted changes.
 func (f *File) Dirty() bool {
@@ -351,6 +470,14 @@ func (f *File) Emit(event *spxpb.Event) error {
 		return fmt.Errorf("account: encode event: %w", err)
 	}
 
+	if upstream := event.GetUpstreamAccount(); len(upstream) > 0 {
+		if f.pendUpstream == nil {
+			f.pendUpstream = make(map[string]uint64, 2)
+		}
+
+		f.pendUpstream[string(upstream)] = max(f.pendUpstream[string(upstream)], event.GetTimestamp())
+	}
+
 	pos := eventPos{block: event.GetBlock(), logIndex: event.GetLogIndex()}
 
 	// Without a position for every pending event there is no order to keep.
@@ -376,6 +503,11 @@ func (f *File) Emit(event *spxpb.Event) error {
 func (f *File) PendingEvents() [][]byte {
 	return f.pendEvt
 }
+
+// PendingUpstreams returns, for every account that an uncommitted event
+// emitted through this file derives from, the highest timestamp of those
+// events. The map must not be changed.
+func (f *File) PendingUpstreams() map[string]uint64 { return f.pendUpstream }
 
 // EmitEncoded appends an event that is already encoded. The caller is
 // responsible for the order.
@@ -440,9 +572,44 @@ func (f *File) Commit(batch uint64) (*Result, error) {
 	return f.rewrite(batch)
 }
 
+// lastPerKey drops the records that a later record of the same key
+// replaces: a reader folds the stream and sees the last one only. A batch
+// sets the same key many times, the account record with every log.
+func lastPerKey(records []*spxpb.StateRecord) []*spxpb.StateRecord {
+	if len(records) < 2 {
+		return records
+	}
+
+	key := func(rec *spxpb.StateRecord) (string, bool) {
+		if del := rec.GetDelete(); del != nil {
+			return stateKeyString(del.GetKey()), true
+		}
+
+		return keyOf(rec)
+	}
+
+	last := make(map[string]int, len(records))
+
+	for i, rec := range records {
+		if k, ok := key(rec); ok {
+			last[k] = i
+		}
+	}
+
+	out := make([]*spxpb.StateRecord, 0, len(last))
+
+	for i, rec := range records {
+		if k, ok := key(rec); !ok || last[k] == i {
+			out = append(out, rec)
+		}
+	}
+
+	return out
+}
+
 // pendingFrames encodes the uncommitted records as up to three frames.
 func (f *File) pendingFrames() (frames []byte, stateFrameSize int, err error) {
-	stateRecords, err := marshalAll(f.pendState)
+	stateRecords, err := marshalAll(lastPerKey(f.pendState))
 	if err != nil {
 		return nil, 0, err
 	}
