@@ -128,7 +128,6 @@ pnpm typecheck
 pnpm eslint
 pnpm prettier
 pnpm test         # the store reader and the loaders, on node
-pnpm parity       # against the original server, see tools/parity/README.md
 pnpm check:wallet # the home page with a fake wallet connected: requests per host,
                   # 429s, whether the activity feed has events (serve out/ first)
 pnpm proto        # regenerates src/spx/records from ../proto (needs protoc)

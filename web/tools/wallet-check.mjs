@@ -145,7 +145,6 @@ const click = (text, selector = 'button') =>
 let connected = false
 let text = ''
 let protocolBalance = ''
-let featured = 0
 try {
   await page.goto(options.url)
   // The app connects an announced wallet that already has an account on its
@@ -168,9 +167,6 @@ try {
     const box = title?.parentElement
     return box ? box.innerText.replace('Protocol Balance', '').replace(/\\s+/g, ' ').trim() : ''
   })()`)
-  featured = await page.eval(
-    `[...document.querySelectorAll('a[href^="/accounts/0x"]')].filter((a) => a.closest('section')).length`,
-  )
 } catch (error) {
   consoleErrors.push(`check failed: ${error.message}`)
 }
@@ -198,7 +194,6 @@ const report = {
   protocolBalance,
   isBalanceShown,
   priceRequests,
-  featuredCards: featured,
   seconds: Number(options.seconds),
   rpcRequests: rpcTotal,
   requestsPerHost: Object.fromEntries(sorted(hosts)),
@@ -216,7 +211,7 @@ if (options.json) {
   console.log(
     `Protocol Balance box: ${isBalanceShown ? 'ok' : 'EMPTY'}: "${protocolBalance}"`,
   )
-  console.log(`price requests: ${priceRequests}, featured cards: ${featured}`)
+  console.log(`price requests: ${priceRequests}`)
   console.log(`RPC requests: ${rpcTotal}`)
   console.log('requests per host:')
   sorted(hosts).forEach(([host, n]) => {

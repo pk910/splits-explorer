@@ -1,5 +1,4 @@
-// Lets node run the TypeScript sources directly, for the unit tests and the
-// parity tool: resolves the "~/" alias of tsconfig.json and import paths
+// Lets node run the TypeScript sources directly, for the unit tests: resolves the "~/" alias of tsconfig.json and import paths
 // written without an extension, compiles TypeScript with the compiler the
 // project already has, and loads schema.graphql as text like the bundler.
 import { existsSync, readFileSync, statSync } from 'node:fs'

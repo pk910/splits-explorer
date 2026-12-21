@@ -20,8 +20,6 @@
     "proto": "protoc --proto_path=../proto --plugin=protoc-gen-es=node_modules/.bin/protoc-gen-es --es_out=src/spx/records --es_opt=target=js+dts ../proto/spx/v1/records.proto",
     "test": "node --test --import ./tools/test-loader.mjs 'src/**/*.test.ts'",
     "serve": "node tools/serve.mjs",
-    "parity": "node --import ./tools/test-loader.mjs tools/parity/parity.ts",
-    "parity:sdk": "node --import ./tools/test-loader.mjs tools/parity/sdk.ts",
     "check:wallet": "node tools/wallet-check.mjs",
     "check:requests": "node tools/request-budget.mjs"
   },
