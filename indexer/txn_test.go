@@ -143,11 +143,11 @@ func TestTxnEmptyBatch(t *testing.T) {
 
 	txn, _ := newTestTxn(t, st, &fakeCaller{})
 
-	// Reading changes nothing, and neither does a contract without an
-	// account type.
+	// Reading changes nothing, and neither does a contract that has neither
+	// an account type nor an oracle type.
 	_, err := txn.Account(ctx, addr(1))
 	require.NoError(t, err)
-	require.NoError(t, txn.Track(chain.NewContract{Address: oracle, Kind: chain.KindChainlinkOracle},
+	require.NoError(t, txn.Track(chain.NewContract{Address: oracle, Kind: chain.KindUnknown},
 		spxpb.AccountType_ACCOUNT_TYPE_UNSPECIFIED, 105))
 
 	batch, err := txn.Batch(1, 101, 110)
@@ -192,7 +192,7 @@ func TestTxnTrack(t *testing.T) {
 	recorded, _ = reg.Contract(wallet)
 	assert.Equal(t, uint64(105), recorded.GetCreatedBlock())
 
-	// An oracle has no account type: followed in this batch, not recorded.
+	// An oracle has no account type: it is recorded by its oracle type.
 	require.NoError(t, txn.Track(chain.NewContract{Address: oracle, Kind: chain.KindUniV3Oracle},
 		spxpb.AccountType_ACCOUNT_TYPE_UNSPECIFIED, 106))
 
@@ -200,8 +200,10 @@ func TestTxnTrack(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, chain.KindUniV3Oracle, kind)
 
-	_, ok = reg.Contract(oracle)
-	assert.False(t, ok)
+	recordedOracle, ok := reg.Contract(oracle)
+	require.True(t, ok)
+	assert.Equal(t, spxpb.OracleType_ORACLE_TYPE_UNISWAP_V3_TWAP, recordedOracle.GetOracle())
+	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_UNSPECIFIED, recordedOracle.GetType())
 
 	// A v1 split is recorded but is not a contract to follow.
 	v1 := addr(0x600)

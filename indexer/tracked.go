@@ -37,6 +37,31 @@ func KindOf(accountType spxpb.AccountType) (kind chain.Kind, ok bool) {
 	}
 }
 
+// KindOfOracle returns the kind under which an oracle is followed. Unknown
+// oracles emit nothing the indexer handles and are not followed.
+func KindOfOracle(oracle spxpb.OracleType) (kind chain.Kind, ok bool) {
+	switch oracle {
+	case spxpb.OracleType_ORACLE_TYPE_UNISWAP_V3_TWAP:
+		return chain.KindUniV3Oracle, true
+	case spxpb.OracleType_ORACLE_TYPE_CHAINLINK:
+		return chain.KindChainlinkOracle, true
+	default:
+		return chain.KindUnknown, false
+	}
+}
+
+// oracleOfKind is the reverse of KindOfOracle.
+func oracleOfKind(kind chain.Kind) spxpb.OracleType {
+	switch kind {
+	case chain.KindUniV3Oracle:
+		return spxpb.OracleType_ORACLE_TYPE_UNISWAP_V3_TWAP
+	case chain.KindChainlinkOracle:
+		return spxpb.OracleType_ORACLE_TYPE_CHAINLINK
+	default:
+		return spxpb.OracleType_ORACLE_TYPE_UNSPECIFIED
+	}
+}
+
 // Tracked is the set of followed contracts of a chain as the contract
 // registry holds it at one point in time. It is immutable.
 type Tracked struct {
@@ -55,6 +80,10 @@ func NewTracked(reg *registry.Registry) *Tracked {
 
 	reg.EachContract(func(contract *spxpb.Contract) {
 		kind, ok := KindOf(contract.GetType())
+		if !ok {
+			kind, ok = KindOfOracle(contract.GetOracle())
+		}
+
 		if !ok {
 			return
 		}

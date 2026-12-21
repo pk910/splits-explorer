@@ -64,7 +64,7 @@ func scenarioLogs() []chain.Log {
 		toyLog(160, 0, 0, opFollowed, wallet, nil),
 		toyLog(160, 1, 0, opFollowed, swapper, nil),
 		toyLog(161, 0, 0, opToken, addr(4), goodCoin),
-		// An oracle: followed in its own batch only.
+		// An oracle: followed from the registry, like the wallet.
 		toyLog(170, 0, 0, opOracle, addr(2), oracle),
 		toyLog(170, 1, 0, opFollowed, oracle, nil),
 		toyLog(185, 0, 0, opFollowed, oracle, nil),
@@ -104,14 +104,14 @@ func TestServiceIndexesTheScenario(t *testing.T) {
 	h := newHarness(t, recording, scenarioConfig(), scenarioLogs(), 250)
 	require.NoError(t, h.run(t))
 
-	assert.Equal(t, &registry.Cursor{Block: 200, Batch: 7, Time: fixedTime}, readCursor(t, st))
+	assert.Equal(t, &registry.Cursor{Block: 200, Batch: 8, Time: fixedTime}, readCursor(t, st))
 
 	// Batch ranges: empty ranges and ranges whose logs change nothing
-	// (111..130, 173..192) leave no journal, and the range 131..140 is split
+	// (111..130, 173..182) leave no journal, and the range 131..140 is split
 	// at a block boundary, which shifts the ranges after it.
 	type span struct{ number, from, to uint64 }
 
-	got := make([]span, 0, 7)
+	got := make([]span, 0, 8)
 	appends, replaces := 0, 0
 
 	for _, batch := range journals(t, st) {
@@ -128,7 +128,7 @@ func TestServiceIndexesTheScenario(t *testing.T) {
 
 	assert.Equal(t, []span{
 		{1, 101, 110}, {2, 131, 132}, {3, 133, 142}, {4, 143, 152}, {5, 153, 162},
-		{6, 163, 172}, {7, 193, 200},
+		{6, 163, 172}, {7, 183, 192}, {8, 193, 200},
 	}, got)
 	assert.Positive(t, appends)
 	assert.Positive(t, replaces)
@@ -163,7 +163,7 @@ func TestServiceIndexesTheScenario(t *testing.T) {
 	assert.Equal(t, int64(1+2+(1+2+3+4)+(1+2+3+4)+1+2), sent.Int64())
 
 	// The wallet was followed in the batch that created it and later from
-	// the registry; the oracle only in its own batch.
+	// the registry, and so was the oracle.
 	events := func(address []byte) []*spxpb.Event {
 		snap, err := account.Read(ctx, st, testChainID, address)
 		require.NoError(t, err)
@@ -181,15 +181,16 @@ func TestServiceIndexesTheScenario(t *testing.T) {
 	assert.Equal(t, "SplitWalletV2", walletEvents[0].GetData()[0].GetValue())
 
 	oracleEvents := events(oracle)
-	require.Len(t, oracleEvents, 1, "the log of block 185 finds the oracle forgotten")
-	assert.Equal(t, uint64(170), oracleEvents[0].GetBlock())
+	require.Len(t, oracleEvents, 2, "the log of block 185 finds the oracle in the registry")
+	assert.Equal(t, uint64(185), oracleEvents[0].GetBlock())
+	assert.Equal(t, uint64(170), oracleEvents[1].GetBlock())
 
 	assert.Len(t, events(swapper), 1)
 
 	// Tokens were looked up once each and stored, reverts included.
 	reg, err := registry.Load(ctx, st, testChainID, 0)
 	require.NoError(t, err)
-	assert.Equal(t, 2, reg.ContractCount())
+	assert.Equal(t, 3, reg.ContractCount(), "the seeded swapper, the wallet and the oracle")
 	assert.Equal(t, 2, reg.TokenCount())
 
 	good, ok := reg.Token(goodCoin)

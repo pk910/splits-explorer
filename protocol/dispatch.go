@@ -97,7 +97,8 @@ func routes() []route {
 		}
 	}
 
-	return []route{
+	rows := make([]route, 0, 96)
+	rows = append(rows, []route{
 		// polygon.mapping.ts
 		splitMain("CreateSplit(address,address[],uint32[],uint32,address)", handleCreateSplit),
 		splitMain("UpdateSplit(address,address[],uint32[],uint32)", handleUpdateSplit),
@@ -149,7 +150,15 @@ func routes() []route {
 		warehouse("NonceInvalidation(address,uint256)", handleWarehouseNonceInvalidation),
 		warehouse("WithdrawConfigUpdated(address,(uint16,bool))",
 			handleWarehouseWithdrawConfigUpdated),
-	}
+	}...)
+
+	// Each of these lives in the file of its mapping, so that the areas can
+	// be built independently.
+	rows = append(rows, moduleRoutes()...)
+	rows = append(rows, liquidSplitRoutes()...)
+	rows = append(rows, swapperRoutes()...)
+
+	return rows
 }
 
 // emitter identifies who emits an event: a fixed contract or a kind of

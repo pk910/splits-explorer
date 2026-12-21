@@ -3324,10 +3324,13 @@ func (x *Event) GetTransactionOverride() []byte {
 
 // Contract is one tracked contract of a chain.
 type Contract struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Address       []byte                 `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
-	Type          AccountType            `protobuf:"varint,2,opt,name=type,proto3,enum=spx.v1.AccountType" json:"type,omitempty"`
-	CreatedBlock  uint64                 `protobuf:"varint,3,opt,name=created_block,json=createdBlock,proto3" json:"created_block,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Address []byte                 `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
+	// Account type; unspecified for contracts that are not accounts.
+	Type         AccountType `protobuf:"varint,2,opt,name=type,proto3,enum=spx.v1.AccountType" json:"type,omitempty"`
+	CreatedBlock uint64      `protobuf:"varint,3,opt,name=created_block,json=createdBlock,proto3" json:"created_block,omitempty"`
+	// Set for oracles, which are followed but have no account type.
+	Oracle        OracleType `protobuf:"varint,4,opt,name=oracle,proto3,enum=spx.v1.OracleType" json:"oracle,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3381,6 +3384,13 @@ func (x *Contract) GetCreatedBlock() uint64 {
 		return x.CreatedBlock
 	}
 	return 0
+}
+
+func (x *Contract) GetOracle() OracleType {
+	if x != nil {
+		return x.Oracle
+	}
+	return OracleType_ORACLE_TYPE_UNSPECIFIED
 }
 
 // Token is the metadata of one token of a chain.
@@ -3742,11 +3752,12 @@ const file_spx_v1_records_proto_rawDesc = "" +
 	"\rswap_balances\x18\x12 \x03(\v2\x1e.spx.v1.SwapDiversifierBalanceR\fswapBalances\x12%\n" +
 	"\x0eno_transaction\x18\x13 \x01(\bR\rnoTransaction\x121\n" +
 	"\x14transaction_override\x18\x14 \x01(\fR\x13transactionOverrideB\v\n" +
-	"\t_raw_data\"r\n" +
+	"\t_raw_data\"\x9e\x01\n" +
 	"\bContract\x12\x18\n" +
 	"\aaddress\x18\x01 \x01(\fR\aaddress\x12'\n" +
 	"\x04type\x18\x02 \x01(\x0e2\x13.spx.v1.AccountTypeR\x04type\x12#\n" +
-	"\rcreated_block\x18\x03 \x01(\x04R\fcreatedBlock\"w\n" +
+	"\rcreated_block\x18\x03 \x01(\x04R\fcreatedBlock\x12*\n" +
+	"\x06oracle\x18\x04 \x01(\x0e2\x12.spx.v1.OracleTypeR\x06oracle\"w\n" +
 	"\x05Token\x12\x18\n" +
 	"\aaddress\x18\x01 \x01(\fR\aaddress\x12\x1b\n" +
 	"\x06symbol\x18\x02 \x01(\tH\x00R\x06symbol\x88\x01\x01\x12\x1f\n" +
@@ -3969,11 +3980,12 @@ var file_spx_v1_records_proto_depIdxs = []int32{
 	40, // 48: spx.v1.Event.children:type_name -> spx.v1.Event
 	39, // 49: spx.v1.Event.swap_balances:type_name -> spx.v1.SwapDiversifierBalance
 	0,  // 50: spx.v1.Contract.type:type_name -> spx.v1.AccountType
-	51, // [51:51] is the sub-list for method output_type
-	51, // [51:51] is the sub-list for method input_type
-	51, // [51:51] is the sub-list for extension type_name
-	51, // [51:51] is the sub-list for extension extendee
-	0,  // [0:51] is the sub-list for field type_name
+	3,  // 51: spx.v1.Contract.oracle:type_name -> spx.v1.OracleType
+	52, // [52:52] is the sub-list for method output_type
+	52, // [52:52] is the sub-list for method input_type
+	52, // [52:52] is the sub-list for extension type_name
+	52, // [52:52] is the sub-list for extension extendee
+	0,  // [0:52] is the sub-list for field type_name
 }
 
 func init() { file_spx_v1_records_proto_init() }

@@ -457,9 +457,13 @@ func (v *verifier) readStore(ctx context.Context, state *chainState, explain row
 	})
 
 	reg.EachContract(func(contract *spxpb.Contract) {
+		kind := contract.GetType().SubgraphName()
+		if kind == "" {
+			kind = contract.GetOracle().SubgraphName()
+		}
+
 		sink(TableContracts, []string{
-			hexAddr(contract.GetAddress()), contract.GetType().SubgraphName(),
-			utoa(contract.GetCreatedBlock()),
+			hexAddr(contract.GetAddress()), kind, utoa(contract.GetCreatedBlock()),
 		})
 	})
 
@@ -781,6 +785,14 @@ func (v *verifier) derived(state *chainState, row *pgdump.Row, lower uint64, par
 			v.expect(state, TableContracts,
 				[]string{id, row.Text("type"), row.Text("created_block")}, nil)
 		}
+	case "uniswap_v3twap_oracles", "chainlink_oracles":
+		// Oracles are followed, so they are in the contract registry too.
+		created, isNull := row.Get("created_block")
+		if isNull {
+			created = "0"
+		}
+
+		v.expect(state, TableContracts, []string{id, row.Text("type"), created}, nil)
 	case "splits":
 		optional(row.Text("controller"), spxpb.Role_ROLE_CONTROLLER, id)
 		optional(row.Text("new_potential_controller"), spxpb.Role_ROLE_PENDING_CONTROLLER, id)

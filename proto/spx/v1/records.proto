@@ -499,8 +499,11 @@ message Event {
 // Contract is one tracked contract of a chain.
 message Contract {
   bytes address = 1;
+  // Account type; unspecified for contracts that are not accounts.
   AccountType type = 2;
   uint64 created_block = 3;
+  // Set for oracles, which are followed but have no account type.
+  OracleType oracle = 4;
 }
 
 // Token is the metadata of one token of a chain.

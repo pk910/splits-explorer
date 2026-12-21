@@ -88,7 +88,7 @@ does not make smaller.
 | 1 | state | `StateRecord` | account heads, large state objects |
 | 2 | rel | `Relation` | account heads, relation chunks |
 | 3 | evt | `Event` | account heads, event chunks |
-| 4 | contracts | `Contract` | contract registry |
+| 4 | contracts | `Contract` | contract registry (contract accounts, and oracles by `oracle`) |
 | 5 | tokens | `Token` | token registry |
 | 6 | journal | `JournalHeader`, `JournalMutation` | journals |
 

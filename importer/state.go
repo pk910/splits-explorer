@@ -758,7 +758,9 @@ func (c *chainImport) loadOracles(ctx context.Context) error {
 
 		c.uniOracles[string(address)] = oracle
 
-		return nil
+		return c.reg.AddContract(&spxpb.Contract{
+			Address: address, CreatedBlock: base.GetCreatedBlock(), Oracle: base.GetType(),
+		})
 	})
 	if err != nil {
 		return err
@@ -812,7 +814,9 @@ func (c *chainImport) loadOracles(ctx context.Context) error {
 
 		c.clOracles[string(address)] = oracle
 
-		return nil
+		return c.reg.AddContract(&spxpb.Contract{
+			Address: address, CreatedBlock: base.GetCreatedBlock(), Oracle: base.GetType(),
+		})
 	})
 	if err != nil {
 		return err

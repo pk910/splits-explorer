@@ -130,10 +130,9 @@ func (t *Txn) Tracked(address []byte) (chain.Kind, bool) {
 
 // Track registers a contract created by the log being handled.
 //
-// The contract registry records an account type per contract. A contract
-// without one (accountType unspecified: the oracles) therefore cannot be
-// written to it: such a contract is followed until the end of this batch
-// and is forgotten afterwards.
+// The contract registry records an account type per contract, or for a
+// contract without one (the oracles) its oracle type. A contract that has
+// neither is followed until the end of this batch only.
 func (t *Txn) Track(contract chain.NewContract, accountType spxpb.AccountType, createdBlock uint64) error {
 	if t.finished {
 		return errTxnFinished
@@ -151,11 +150,15 @@ func (t *Txn) Track(contract chain.NewContract, accountType spxpb.AccountType, c
 		t.added[string(contract.Address)] = contract.Kind
 	}
 
+	oracle := spxpb.OracleType_ORACLE_TYPE_UNSPECIFIED
 	if accountType == spxpb.AccountType_ACCOUNT_TYPE_UNSPECIFIED {
-		return nil
+		if oracle = oracleOfKind(contract.Kind); oracle == spxpb.OracleType_ORACLE_TYPE_UNSPECIFIED {
+			return nil
+		}
 	}
 
-	if known, ok := t.params.Registry.Contract(contract.Address); ok && known.GetType() == accountType {
+	known, ok := t.params.Registry.Contract(contract.Address)
+	if ok && known.GetType() == accountType && known.GetOracle() == oracle {
 		return nil
 	}
 
@@ -163,6 +166,7 @@ func (t *Txn) Track(contract chain.NewContract, accountType spxpb.AccountType, c
 		Address:      slices.Clone(contract.Address),
 		Type:         accountType,
 		CreatedBlock: createdBlock,
+		Oracle:       oracle,
 	})
 	if err != nil {
 		return err

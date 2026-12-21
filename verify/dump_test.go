@@ -627,7 +627,8 @@ func TestImportedAccountContent(t *testing.T) {
 
 	reg, err := registry.Load(ctx, f.st, 100, 0)
 	require.NoError(t, err)
-	assert.Equal(t, 7, reg.ContractCount())
+	// Seven contract accounts and three followed oracles.
+	assert.Equal(t, 10, reg.ContractCount())
 	assert.Equal(t, 2, reg.TokenCount())
 
 	_, _, err = f.st.Get(ctx, spx.ContractsKey(100)+"/000000")
