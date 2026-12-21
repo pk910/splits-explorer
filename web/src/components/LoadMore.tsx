@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 
 import LoadingSpinner from '~/components/LoadingSpinner'
 import Button from '~/components/ui/button'
@@ -25,9 +25,19 @@ const LoadMore = ({
 }): JSX.Element | null => {
   const sentinel = useRef<HTMLDivElement>(null)
 
+  // Nothing further is read before the visitor has scrolled: a short list
+  // has its end on the first screen, and the first screen is one file.
+  const [hasScrolled, setHasScrolled] = useState(false)
+  useEffect(() => {
+    if (hasScrolled) return
+    const onFirstScroll = () => setHasScrolled(true)
+    window.addEventListener('scroll', onFirstScroll, { once: true })
+    return () => window.removeEventListener('scroll', onFirstScroll)
+  }, [hasScrolled])
+
   useEffect(() => {
     const element = sentinel.current
-    if (!element || !hasMore || isLoading || !onScroll) return
+    if (!element || !hasMore || isLoading || !onScroll || !hasScrolled) return
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) loadMore()
@@ -36,7 +46,7 @@ const LoadMore = ({
     )
     observer.observe(element)
     return () => observer.disconnect()
-  }, [hasMore, isLoading, loadMore, onScroll, shown])
+  }, [hasMore, hasScrolled, isLoading, loadMore, onScroll, shown])
 
   if (!hasMore) return null
 
