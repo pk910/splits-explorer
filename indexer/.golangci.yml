@@ -24,7 +24,7 @@ linters:
   exclusions:
     generated: strict
     paths:
-      - spxpb
+      - splitspb
 
 formatters:
   enable:

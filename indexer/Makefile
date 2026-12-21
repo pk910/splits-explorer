@@ -1,7 +1,7 @@
 PROTO_DIR := ../proto
-PROTO_FILES := $(wildcard $(PROTO_DIR)/spx/v1/*.proto) $(wildcard $(PROTO_DIR)/splits/v1/*.proto)
+PROTO_FILES := $(wildcard $(PROTO_DIR)/splits/v1/*.proto)
 
-.PHONY: build test lint check-deps proto fuzz clean
+.PHONY: build test lint check-deps proto clean
 
 # splits-indexer is the running indexer; splits-import is the one-time dump
 # tooling (import, verify dump, golden files) and is not deployed.
@@ -26,9 +26,6 @@ proto:
 	protoc --proto_path=$(PROTO_DIR) \
 		--go_out=. --go_opt=module=github.com/pk910/splits-explorer/indexer \
 		$(PROTO_FILES)
-
-fuzz:
-	go test ./spx -run=^$$ -fuzz=FuzzReader -fuzztime=30s
 
 clean:
 	rm -rf bin
