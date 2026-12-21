@@ -1,0 +1,320 @@
+{
+  "description": "The Chaos liquid split on Ethereum mainnet: its first Transfer makes it a liquid split, then come the first three transfers between holders, with the supercharge balances read from the contract. Left out: the other 999 mints of the first block, and the account row (the dump has the account created in block 14891074, as the controller of the payout split, which SplitMain's handlers write). The dump keeps only the current version of a holder: the first holder is a dump row, the other two changed later and are expected with the values of the recorded reads (balance * 1e6 / 1000).",
+  "chain": "mainnet",
+  "chainId": 1,
+  "features": [
+    "ethereum",
+    "swapper",
+    "splits-v2",
+    "splits-v2-1",
+    "splits-v2-2"
+  ],
+  "contracts": {
+    "SplitMain": "0x2ed6c4b5da6378c7897ac67ba9e43102feb694ee",
+    "LiquidSplitFactory": "0xdecd8b99b7f763e16141450daa5ea414b7994831",
+    "Chaos": "0x8427e46826a520b1264b55f31fcb5ddfdc31e349"
+  },
+  "tracked": {},
+  "logs": [
+    {
+      "address": "0x8427e46826a520b1264b55f31fcb5ddfdc31e349",
+      "topics": [
+        "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+        "0x0000000000000000000000000000000000000000000000000000000000000000",
+        "0x000000000000000000000000ec8bfc8637247cee680444ba1e25fa5e151ba342",
+        "0x0000000000000000000000000000000000000000000000000000000000000000"
+      ],
+      "data": "0x",
+      "blockNumber": 14891112,
+      "timestamp": 1654174830,
+      "transactionHash": "0x2db5d9836af91d3362914b9af91ac7b74b4781bf2602dfa4fc1442dea68d177a",
+      "transactionIndex": 19,
+      "logIndex": 55
+    },
+    {
+      "address": "0x8427e46826a520b1264b55f31fcb5ddfdc31e349",
+      "topics": [
+        "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+        "0x0000000000000000000000004d53c9245be19eadd8ad4262882d86a2bf05a552",
+        "0x0000000000000000000000009a01f7c5f8c7930c29b5255ffe20fac24ca30c62",
+        "0x000000000000000000000000000000000000000000000000000000000000011b"
+      ],
+      "data": "0x",
+      "blockNumber": 14896176,
+      "timestamp": 1654246147,
+      "transactionHash": "0x33fde55a38861b360030d24456b15aae531663236f486e81469710f6526bac54",
+      "transactionIndex": 75,
+      "logIndex": 136
+    },
+    {
+      "address": "0x8427e46826a520b1264b55f31fcb5ddfdc31e349",
+      "topics": [
+        "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+        "0x0000000000000000000000004d53c9245be19eadd8ad4262882d86a2bf05a552",
+        "0x0000000000000000000000009a01f7c5f8c7930c29b5255ffe20fac24ca30c62",
+        "0x0000000000000000000000000000000000000000000000000000000000000122"
+      ],
+      "data": "0x",
+      "blockNumber": 14896196,
+      "timestamp": 1654246388,
+      "transactionHash": "0x467834432a75cce5613a285b908b587af427871148e6717088f89d7c411159d6",
+      "transactionIndex": 86,
+      "logIndex": 199
+    },
+    {
+      "address": "0x8427e46826a520b1264b55f31fcb5ddfdc31e349",
+      "topics": [
+        "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+        "0x0000000000000000000000004d53c9245be19eadd8ad4262882d86a2bf05a552",
+        "0x0000000000000000000000009a01f7c5f8c7930c29b5255ffe20fac24ca30c62",
+        "0x0000000000000000000000000000000000000000000000000000000000000121"
+      ],
+      "data": "0x",
+      "blockNumber": 14896198,
+      "timestamp": 1654246416,
+      "transactionHash": "0xd8288a3ce298ee04752247f29d39ceedfaeae24fe7276e61015ad5fd2d9973cb",
+      "transactionIndex": 132,
+      "logIndex": 158
+    }
+  ],
+  "calls": [
+    {
+      "block": 14891112,
+      "to": "0x8427e46826a520b1264b55f31fcb5ddfdc31e349",
+      "data": "0xdbf32be5",
+      "result": "0x0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "block": 14891112,
+      "to": "0x8427e46826a520b1264b55f31fcb5ddfdc31e349",
+      "data": "0xa12df0e7",
+      "result": "0x0000000000000000000000002bcc9b134f90fb45bd73de3b3af20cde96cc241b"
+    },
+    {
+      "block": 14891112,
+      "to": "0x8427e46826a520b1264b55f31fcb5ddfdc31e349",
+      "data": "0x5cf94d94000000000000000000000000ec8bfc8637247cee680444ba1e25fa5e151ba342",
+      "result": "0x0000000000000000000000000000000000000000000000000000000000000013"
+    },
+    {
+      "block": 14896176,
+      "to": "0x8427e46826a520b1264b55f31fcb5ddfdc31e349",
+      "data": "0x5cf94d940000000000000000000000004d53c9245be19eadd8ad4262882d86a2bf05a552",
+      "result": "0x0000000000000000000000000000000000000000000000000000000000000008"
+    },
+    {
+      "block": 14896176,
+      "to": "0x8427e46826a520b1264b55f31fcb5ddfdc31e349",
+      "data": "0x5cf94d940000000000000000000000009a01f7c5f8c7930c29b5255ffe20fac24ca30c62",
+      "result": "0x0000000000000000000000000000000000000000000000000000000000000001"
+    },
+    {
+      "block": 14896196,
+      "to": "0x8427e46826a520b1264b55f31fcb5ddfdc31e349",
+      "data": "0x5cf94d940000000000000000000000004d53c9245be19eadd8ad4262882d86a2bf05a552",
+      "result": "0x0000000000000000000000000000000000000000000000000000000000000007"
+    },
+    {
+      "block": 14896196,
+      "to": "0x8427e46826a520b1264b55f31fcb5ddfdc31e349",
+      "data": "0x5cf94d940000000000000000000000009a01f7c5f8c7930c29b5255ffe20fac24ca30c62",
+      "result": "0x0000000000000000000000000000000000000000000000000000000000000002"
+    },
+    {
+      "block": 14896198,
+      "to": "0x8427e46826a520b1264b55f31fcb5ddfdc31e349",
+      "data": "0x5cf94d940000000000000000000000004d53c9245be19eadd8ad4262882d86a2bf05a552",
+      "result": "0x0000000000000000000000000000000000000000000000000000000000000006"
+    },
+    {
+      "block": 14896198,
+      "to": "0x8427e46826a520b1264b55f31fcb5ddfdc31e349",
+      "data": "0x5cf94d940000000000000000000000009a01f7c5f8c7930c29b5255ffe20fac24ca30c62",
+      "result": "0x0000000000000000000000000000000000000000000000000000000000000003"
+    }
+  ],
+  "expect": {
+    "events": [
+      {
+        "id": "add-tne-0x2db5d9836af91d3362914b9af91ac7b74b4781bf2602dfa4fc1442dea68d177a-55",
+        "type": "nftAddedEvent",
+        "account": "0xec8bfc8637247cee680444ba1e25fa5e151ba342",
+        "block": 14891112,
+        "timestamp": 1654174830,
+        "logIndex": 55,
+        "upstreamAccount": "0x8427e46826a520b1264b55f31fcb5ddfdc31e349",
+        "upstreamEventId": "tne-0x2db5d9836af91d3362914b9af91ac7b74b4781bf2602dfa4fc1442dea68d177a-55",
+        "transaction": "0x2db5d9836af91d3362914b9af91ac7b74b4781bf2602dfa4fc1442dea68d177a",
+        "data": null
+      },
+      {
+        "id": "clse-0x2db5d9836af91d3362914b9af91ac7b74b4781bf2602dfa4fc1442dea68d177a-55",
+        "type": "createLiquidSplitEvent",
+        "account": "0x8427e46826a520b1264b55f31fcb5ddfdc31e349",
+        "block": 14891112,
+        "timestamp": 1654174830,
+        "logIndex": 55,
+        "upstreamAccount": null,
+        "upstreamEventId": null,
+        "transaction": "0x2db5d9836af91d3362914b9af91ac7b74b4781bf2602dfa4fc1442dea68d177a",
+        "data": null
+      },
+      {
+        "id": "tne-0x2db5d9836af91d3362914b9af91ac7b74b4781bf2602dfa4fc1442dea68d177a-55",
+        "type": "nftTransferEvent",
+        "account": "0x8427e46826a520b1264b55f31fcb5ddfdc31e349",
+        "block": 14891112,
+        "timestamp": 1654174830,
+        "logIndex": 55,
+        "upstreamAccount": null,
+        "upstreamEventId": null,
+        "transaction": "0x2db5d9836af91d3362914b9af91ac7b74b4781bf2602dfa4fc1442dea68d177a",
+        "data": "{\"transferType\":\"mint\",\"amount\":\"1\"}"
+      },
+      {
+        "id": "add-tne-0x33fde55a38861b360030d24456b15aae531663236f486e81469710f6526bac54-136",
+        "type": "nftAddedEvent",
+        "account": "0x9a01f7c5f8c7930c29b5255ffe20fac24ca30c62",
+        "block": 14896176,
+        "timestamp": 1654246147,
+        "logIndex": 136,
+        "upstreamAccount": "0x8427e46826a520b1264b55f31fcb5ddfdc31e349",
+        "upstreamEventId": "tne-0x33fde55a38861b360030d24456b15aae531663236f486e81469710f6526bac54-136",
+        "transaction": "0x33fde55a38861b360030d24456b15aae531663236f486e81469710f6526bac54",
+        "data": null
+      },
+      {
+        "id": "rem-tne-0x33fde55a38861b360030d24456b15aae531663236f486e81469710f6526bac54-136",
+        "type": "nftRemovedEvent",
+        "account": "0x4d53c9245be19eadd8ad4262882d86a2bf05a552",
+        "block": 14896176,
+        "timestamp": 1654246147,
+        "logIndex": 136,
+        "upstreamAccount": "0x8427e46826a520b1264b55f31fcb5ddfdc31e349",
+        "upstreamEventId": "tne-0x33fde55a38861b360030d24456b15aae531663236f486e81469710f6526bac54-136",
+        "transaction": "0x33fde55a38861b360030d24456b15aae531663236f486e81469710f6526bac54",
+        "data": null
+      },
+      {
+        "id": "tne-0x33fde55a38861b360030d24456b15aae531663236f486e81469710f6526bac54-136",
+        "type": "nftTransferEvent",
+        "account": "0x8427e46826a520b1264b55f31fcb5ddfdc31e349",
+        "block": 14896176,
+        "timestamp": 1654246147,
+        "logIndex": 136,
+        "upstreamAccount": null,
+        "upstreamEventId": null,
+        "transaction": "0x33fde55a38861b360030d24456b15aae531663236f486e81469710f6526bac54",
+        "data": "{\"transferType\":\"transfer\",\"amount\":\"1\"}"
+      },
+      {
+        "id": "add-tne-0x467834432a75cce5613a285b908b587af427871148e6717088f89d7c411159d6-199",
+        "type": "nftAddedEvent",
+        "account": "0x9a01f7c5f8c7930c29b5255ffe20fac24ca30c62",
+        "block": 14896196,
+        "timestamp": 1654246388,
+        "logIndex": 199,
+        "upstreamAccount": "0x8427e46826a520b1264b55f31fcb5ddfdc31e349",
+        "upstreamEventId": "tne-0x467834432a75cce5613a285b908b587af427871148e6717088f89d7c411159d6-199",
+        "transaction": "0x467834432a75cce5613a285b908b587af427871148e6717088f89d7c411159d6",
+        "data": null
+      },
+      {
+        "id": "rem-tne-0x467834432a75cce5613a285b908b587af427871148e6717088f89d7c411159d6-199",
+        "type": "nftRemovedEvent",
+        "account": "0x4d53c9245be19eadd8ad4262882d86a2bf05a552",
+        "block": 14896196,
+        "timestamp": 1654246388,
+        "logIndex": 199,
+        "upstreamAccount": "0x8427e46826a520b1264b55f31fcb5ddfdc31e349",
+        "upstreamEventId": "tne-0x467834432a75cce5613a285b908b587af427871148e6717088f89d7c411159d6-199",
+        "transaction": "0x467834432a75cce5613a285b908b587af427871148e6717088f89d7c411159d6",
+        "data": null
+      },
+      {
+        "id": "tne-0x467834432a75cce5613a285b908b587af427871148e6717088f89d7c411159d6-199",
+        "type": "nftTransferEvent",
+        "account": "0x8427e46826a520b1264b55f31fcb5ddfdc31e349",
+        "block": 14896196,
+        "timestamp": 1654246388,
+        "logIndex": 199,
+        "upstreamAccount": null,
+        "upstreamEventId": null,
+        "transaction": "0x467834432a75cce5613a285b908b587af427871148e6717088f89d7c411159d6",
+        "data": "{\"transferType\":\"transfer\",\"amount\":\"1\"}"
+      },
+      {
+        "id": "add-tne-0xd8288a3ce298ee04752247f29d39ceedfaeae24fe7276e61015ad5fd2d9973cb-158",
+        "type": "nftAddedEvent",
+        "account": "0x9a01f7c5f8c7930c29b5255ffe20fac24ca30c62",
+        "block": 14896198,
+        "timestamp": 1654246416,
+        "logIndex": 158,
+        "upstreamAccount": "0x8427e46826a520b1264b55f31fcb5ddfdc31e349",
+        "upstreamEventId": "tne-0xd8288a3ce298ee04752247f29d39ceedfaeae24fe7276e61015ad5fd2d9973cb-158",
+        "transaction": "0xd8288a3ce298ee04752247f29d39ceedfaeae24fe7276e61015ad5fd2d9973cb",
+        "data": null
+      },
+      {
+        "id": "rem-tne-0xd8288a3ce298ee04752247f29d39ceedfaeae24fe7276e61015ad5fd2d9973cb-158",
+        "type": "nftRemovedEvent",
+        "account": "0x4d53c9245be19eadd8ad4262882d86a2bf05a552",
+        "block": 14896198,
+        "timestamp": 1654246416,
+        "logIndex": 158,
+        "upstreamAccount": "0x8427e46826a520b1264b55f31fcb5ddfdc31e349",
+        "upstreamEventId": "tne-0xd8288a3ce298ee04752247f29d39ceedfaeae24fe7276e61015ad5fd2d9973cb-158",
+        "transaction": "0xd8288a3ce298ee04752247f29d39ceedfaeae24fe7276e61015ad5fd2d9973cb",
+        "data": null
+      },
+      {
+        "id": "tne-0xd8288a3ce298ee04752247f29d39ceedfaeae24fe7276e61015ad5fd2d9973cb-158",
+        "type": "nftTransferEvent",
+        "account": "0x8427e46826a520b1264b55f31fcb5ddfdc31e349",
+        "block": 14896198,
+        "timestamp": 1654246416,
+        "logIndex": 158,
+        "upstreamAccount": null,
+        "upstreamEventId": null,
+        "transaction": "0xd8288a3ce298ee04752247f29d39ceedfaeae24fe7276e61015ad5fd2d9973cb",
+        "data": "{\"transferType\":\"transfer\",\"amount\":\"1\"}"
+      }
+    ],
+    "calls": [],
+    "accounts": [],
+    "splits": [],
+    "recipients": [],
+    "amounts": [],
+    "withdrawConfigs": [],
+    "liquidSplits": [
+      {
+        "id": "0x8427e46826a520b1264b55f31fcb5ddfdc31e349",
+        "block": 14891112,
+        "parent": null,
+        "distributorFee": "0",
+        "split": "0x2bcc9b134f90fb45bd73de3b3af20cde96cc241b",
+        "factoryGenerated": false
+      }
+    ],
+    "holders": [
+      {
+        "liquidSplit": "0x8427e46826a520b1264b55f31fcb5ddfdc31e349",
+        "account": "0x4d53c9245be19eadd8ad4262882d86a2bf05a552",
+        "ownership": "6000",
+        "block": 14896198
+      },
+      {
+        "liquidSplit": "0x8427e46826a520b1264b55f31fcb5ddfdc31e349",
+        "account": "0x9a01f7c5f8c7930c29b5255ffe20fac24ca30c62",
+        "ownership": "3000",
+        "block": 14896198
+      },
+      {
+        "liquidSplit": "0x8427e46826a520b1264b55f31fcb5ddfdc31e349",
+        "account": "0xec8bfc8637247cee680444ba1e25fa5e151ba342",
+        "ownership": "19000",
+        "block": 14891112
+      }
+    ]
+  }
+}

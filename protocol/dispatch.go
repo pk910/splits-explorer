@@ -37,6 +37,12 @@ type route struct {
 	// these.
 	creates    chain.Kind
 	createdArg string
+	// anyAddress marks an event that is handled whoever emits it (a data
+	// source without an address in the manifest); source and kind are empty.
+	anyAddress bool
+	// createsEmitter says that the contract the event creates is the one
+	// that emitted the log; createdArg is empty then.
+	createsEmitter bool
 
 	event *abi.Event
 }
@@ -173,13 +179,17 @@ type table struct {
 	byEmitter map[emitter]map[string]*route
 	// followed holds the topics of the events of followed contracts.
 	followed map[string]struct{}
+	// anyAddress holds the rows of events handled whoever emits them, by
+	// topic.
+	anyAddress map[string]*route
 }
 
 // newTable resolves every row's event in its ABI.
 func newTable(rows []route) (*table, error) {
 	out := &table{
-		byEmitter: make(map[emitter]map[string]*route, 16),
-		followed:  make(map[string]struct{}, 16),
+		byEmitter:  make(map[emitter]map[string]*route, 16),
+		followed:   make(map[string]struct{}, 16),
+		anyAddress: make(map[string]*route, 1),
 	}
 	parsed := make(map[string]*abi.ABI, 8)
 
@@ -203,6 +213,16 @@ func newTable(rows []route) (*table, error) {
 		}
 
 		row.event = event
+
+		if row.anyAddress {
+			if _, taken := out.anyAddress[string(event.Topic)]; taken {
+				return nil, fmt.Errorf("protocol: two handlers for %s of any address", row.signature)
+			}
+
+			out.anyAddress[string(event.Topic)] = row
+
+			continue
+		}
 
 		key := emitter{source: row.source, kind: row.kind}
 		if out.byEmitter[key] == nil {
@@ -240,6 +260,38 @@ func (t *table) lookup(contracts chain.Contracts, from emitter, log *chain.Log) 
 	return row
 }
 
+// lookupAnyAddress finds the row for a log whose event is handled whoever
+// emits it. Such a log comes from a contract nobody vouches for, and only its
+// first topic is known to match: a log that does not decode as the row's
+// event (other indexed arguments, short data) is not that event and has no
+// row, where a log of a known contract that does not decode is an error.
+// graph-node skips such logs too.
+func (t *table) lookupAnyAddress(contracts chain.Contracts, log *chain.Log) *route {
+	if len(log.Topics) == 0 {
+		return nil
+	}
+
+	row := t.anyAddress[string(log.Topics[0])]
+	if row == nil || (row.unless != "" && contracts.Feature(row.unless)) {
+		return nil
+	}
+
+	if _, err := row.event.Decode(log.Topics, log.Data); err != nil {
+		return nil
+	}
+
+	return row
+}
+
+// created returns the address of the contract a log of the row creates.
+func (row *route) created(log *chain.Log, args abi.Args) ([]byte, error) {
+	if row.createsEmitter {
+		return log.Address, nil
+	}
+
+	return argAddress(args, row.createdArg)
+}
+
 // emitterOf tells who emitted a log: one of the chain's fixed contracts or a
 // followed contract.
 func emitterOf(txn Txn, log *chain.Log) (emitter, bool) {
@@ -256,8 +308,10 @@ func emitterOf(txn Txn, log *chain.Log) (emitter, bool) {
 
 // Dispatch routes a log to the handler of its event. It finds the emitting
 // contract among the chain's fixed contracts and the followed contracts and
-// picks the handler by the log's first topic. A log nobody handles is not an
-// error: handled is false and nothing changes.
+// picks the handler by the log's first topic. A few events are handled
+// whoever emits them (route.anyAddress); they are tried when the emitter has
+// no handler of its own for the log. A log nobody handles is not an error:
+// handled is false and nothing changes.
 //
 // Logs must come in (block, log index) order. One case needs more than that
 // order: a contract can emit before the log that creates it. Every Splits
@@ -286,19 +340,26 @@ func Dispatch(ctx context.Context, txn Txn, log *chain.Log) (handled bool, err e
 		return false, err
 	}
 
-	from, ok := emitterOf(txn, log)
-	if !ok {
-		if len(log.Topics) > 0 {
+	var row *route
+
+	from, known := emitterOf(txn, log)
+	if known {
+		row = routing.lookup(txn.Chain(), from, log)
+	}
+
+	// An event that is handled whoever emits it: the emitter may be
+	// unknown, a followed contract or a fixed one.
+	if row == nil {
+		row = routing.lookupAnyAddress(txn.Chain(), log)
+	}
+
+	if row == nil {
+		if !known && len(log.Topics) > 0 {
 			if _, followed := routing.followed[string(log.Topics[0])]; followed {
 				keepForLater(txn, log)
 			}
 		}
 
-		return false, nil
-	}
-
-	row := routing.lookup(txn.Chain(), from, log)
-	if row == nil {
 		return false, nil
 	}
 
@@ -311,7 +372,7 @@ func Dispatch(ctx context.Context, txn Txn, log *chain.Log) (handled bool, err e
 		return true, nil
 	}
 
-	created, err := argAddress(args, row.createdArg)
+	created, err := row.created(log, args)
 	if err != nil {
 		return false, err
 	}
@@ -431,19 +492,28 @@ type discoverer struct {
 
 var _ chain.Discoverer = (*discoverer)(nil)
 
-// Discover returns the contracts a log of a fixed contract creates.
+// Discover returns the contracts a log creates: a log of a fixed contract,
+// or a log of any contract with an event that is handled whoever emits it.
+// For the latter the answer is the emitter itself, whether or not the handler
+// will accept it (it reads the store, which the discoverer cannot): the
+// fetcher may then follow a contract the handlers never track, and Dispatch
+// leaves that contract's logs alone.
 func (d *discoverer) Discover(log *chain.Log) ([]chain.NewContract, error) {
-	source, ok := d.contracts.Source(log.Address)
-	if !ok {
-		return nil, nil
-	}
-
 	routing, err := defaultTable()
 	if err != nil {
 		return nil, err
 	}
 
-	row := routing.lookup(d.contracts, emitter{source: source}, log)
+	var row *route
+
+	if source, ok := d.contracts.Source(log.Address); ok {
+		row = routing.lookup(d.contracts, emitter{source: source}, log)
+	}
+
+	if row == nil {
+		row = routing.lookupAnyAddress(d.contracts, log)
+	}
+
 	if row == nil || row.creates == chain.KindUnknown {
 		return nil, nil
 	}
@@ -454,7 +524,7 @@ func (d *discoverer) Discover(log *chain.Log) ([]chain.NewContract, error) {
 			row.event.Name, log.Block, log.LogIndex, err)
 	}
 
-	address, err := argAddress(args, row.createdArg)
+	address, err := row.created(log, args)
 	if err != nil {
 		return nil, err
 	}

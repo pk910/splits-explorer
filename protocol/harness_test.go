@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -116,6 +117,9 @@ type testEnv struct {
 	// touched holds every address a batch asked for.
 	touched map[string]struct{}
 	batch   uint64
+	// calls holds the answers of contract reads, by callKey; a read without
+	// an answer reverts.
+	calls map[string][]byte
 }
 
 var (
@@ -145,6 +149,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		registry: make(map[string]*spxpb.Contract, 4),
 		tokens:   make(map[string]*spxpb.Token, 4),
 		touched:  make(map[string]struct{}, 16),
+		calls:    make(map[string][]byte, 4),
 	}
 }
 
@@ -156,6 +161,9 @@ type testTxn struct {
 	scratch map[string]*TxScratch
 	// tokenReads counts the tokens the batch asked for.
 	tokenReads []string
+	// block selects the answers of contract reads recorded for a block;
+	// answers recorded for block 0 serve every block.
+	block uint64
 }
 
 var _ Txn = (*testTxn)(nil)
@@ -226,8 +234,19 @@ func (x *testTxn) Tx(hash []byte) *TxScratch {
 	return x.scratch[string(hash)]
 }
 
-func (x *testTxn) Call(context.Context, []byte, []byte) ([]byte, error) {
+func (x *testTxn) Call(_ context.Context, to, data []byte) ([]byte, error) {
+	for _, block := range []uint64{x.block, 0} {
+		if answer, ok := x.env.calls[callKey(block, to, data)]; ok {
+			return answer, nil
+		}
+	}
+
 	return nil, chain.ErrReverted
+}
+
+// callKey is the key of a contract read's answer in testEnv.calls.
+func callKey(block uint64, to, data []byte) string {
+	return strconv.FormatUint(block, 10) + " " + hexAddress(to) + " " + hex.EncodeToString(data)
 }
 
 // begin starts a batch.

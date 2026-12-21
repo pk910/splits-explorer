@@ -35,7 +35,10 @@ type fixture struct {
 	// Tracked are contracts followed before the first log, by kind name.
 	Tracked map[string]string `json:"tracked"`
 	Logs    []fixtureLog      `json:"logs"`
-	Expect  fixtureExpect     `json:"expect"`
+	// Calls are the answers of the contract reads the handlers make,
+	// recorded at the block of the event (as the subgraph read them).
+	Calls  []fixtureCall `json:"calls"`
+	Expect fixtureExpect `json:"expect"`
 }
 
 type fixtureLog struct {
@@ -64,6 +67,10 @@ type fixtureExpect struct {
 	// token_distributions that only the fixture's logs can have changed.
 	Amounts         []amountRow         `json:"amounts"`
 	WithdrawConfigs []withdrawConfigRow `json:"withdrawConfigs"`
+	// LiquidSplits and Holders are the rows of the scenario's liquid split
+	// (liquidsplit_test.go).
+	LiquidSplits []liquidSplitRow `json:"liquidSplits"`
+	Holders      []holderRow      `json:"holders"`
 }
 
 type eventRow struct {
@@ -183,6 +190,13 @@ func fixtureEnv(t *testing.T, fx *fixture) *testEnv {
 
 	for address, kind := range fx.Tracked {
 		env.tracked[string(unhex(t, address))] = kindByName(t, kind)
+	}
+
+	for _, call := range fx.Calls {
+		if !call.Reverted {
+			key := callKey(call.Block, unhex(t, call.To), unhex(t, call.Data))
+			env.calls[key] = unhex(t, call.Result)
+		}
 	}
 
 	return env
@@ -558,6 +572,7 @@ func runFixture(t *testing.T, fx *fixture, policy account.EventPolicy) {
 
 	for _, logs := range fixtureBlocks(t, fx) {
 		txn := env.begin()
+		txn.block = logs[0].Block
 
 		// The discoverer names exactly the contracts the handlers start
 		// to follow.
@@ -597,6 +612,7 @@ func runFixture(t *testing.T, fx *fixture, policy account.EventPolicy) {
 
 	checkEvents(t, env, fx)
 	checkState(t, env, fx)
+	checkLiquidSplits(t, env, fx)
 
 	// The contract registry holds the scenario's split as the importer
 	// would file it: every account that is not a user, with its type and

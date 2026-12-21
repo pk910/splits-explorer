@@ -88,10 +88,6 @@ func topicOf(address []byte) []byte {
 	return topic
 }
 
-func word(amount int64) []byte {
-	return big.NewInt(amount).FillBytes(make([]byte, 32))
-}
-
 func transferLog(token, from, to []byte, amount int64) chain.Log {
 	return chain.Log{
 		Address: token, Topics: [][]byte{topicTransfer, topicOf(from), topicOf(to)},

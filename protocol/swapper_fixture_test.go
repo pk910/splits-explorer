@@ -35,11 +35,11 @@ type areaFixture struct {
 	// Receipts holds all logs of a transaction, by transaction hash.
 	Receipts map[string][]fixtureLog `json:"receipts"`
 	// EthCalls are the recorded contract reads. A nil result is a revert.
-	EthCalls []fixtureCall `json:"ethCalls"`
-	Expect   areaExpect    `json:"expect"`
+	EthCalls []areaFixtureCall `json:"ethCalls"`
+	Expect   areaExpect        `json:"expect"`
 }
 
-type fixtureCall struct {
+type areaFixtureCall struct {
 	To     string  `json:"to"`
 	Data   string  `json:"data"`
 	Result *string `json:"result"`
