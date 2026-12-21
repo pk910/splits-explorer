@@ -83,7 +83,7 @@ func TestOtherRelations(t *testing.T) {
 		}}}, map[spxpb.Role][]byte{spxpb.Role_ROLE_HOLDER: addr(1)}},
 		{"swapper", &spxpb.StateRecord{Record: &spxpb.StateRecord_Swapper{Swapper: &spxpb.Swapper{
 			Owner: zero, Beneficiary: addr(2), Oracle: addr(3),
-		}}}, map[spxpb.Role][]byte{spxpb.Role_ROLE_BENEFICIARY: addr(2), spxpb.Role_ROLE_ORACLE: addr(3)}},
+		}}}, map[spxpb.Role][]byte{spxpb.Role_ROLE_BENEFICIARY: addr(2)}},
 		{"pass-through wallet", &spxpb.StateRecord{Record: &spxpb.StateRecord_PassThroughWallet{
 			PassThroughWallet: &spxpb.PassThroughWallet{Owner: addr(1), PassThroughAccount: addr(2), Paused: true},
 		}}, map[spxpb.Role][]byte{spxpb.Role_ROLE_OWNER: addr(1), spxpb.Role_ROLE_PASS_THROUGH: addr(2)}},
@@ -103,11 +103,11 @@ func TestOtherRelations(t *testing.T) {
 }
 
 func TestFillAndNamed(t *testing.T) {
-	infos := map[string]Info{
-		string(addr(1)): {Type: spxpb.AccountType_ACCOUNT_TYPE_USER},
-		string(addr(2)): {Type: spxpb.AccountType_ACCOUNT_TYPE_SPLIT, RecipientCount: 12},
+	types := map[string]spxpb.AccountType{
+		string(addr(1)): spxpb.AccountType_ACCOUNT_TYPE_USER,
+		string(addr(2)): spxpb.AccountType_ACCOUNT_TYPE_SPLIT,
 	}
-	lookup := func(address []byte) Info { return infos[string(address)] }
+	lookup := func(address []byte) spxpb.AccountType { return types[string(address)] }
 
 	split := &spxpb.StateRecord{Record: &spxpb.StateRecord_Split{Split: &spxpb.Split{
 		Controller: addr(1), PendingController: addr(5),
@@ -119,13 +119,13 @@ func TestFillAndNamed(t *testing.T) {
 	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_USER, got.GetControllerType())
 	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_UNSPECIFIED, got.GetPendingControllerType())
 	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_SPLIT, got.GetRecipients()[0].GetAccountType())
-	assert.Equal(t, uint32(12), got.GetRecipients()[0].GetRecipientCount())
-	assert.Zero(t, got.GetRecipients()[1].GetRecipientCount(), "an address without an account")
+	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_UNSPECIFIED, got.GetRecipients()[1].GetAccountType(),
+		"an address without an account")
 	assert.Len(t, Named(split), 4)
 
 	vesting := &spxpb.StateRecord{Record: &spxpb.StateRecord_Vesting{Vesting: &spxpb.Vesting{Beneficiary: addr(2)}}}
 	Fill(vesting, lookup)
-	assert.Equal(t, uint32(12), vesting.GetVesting().GetBeneficiaryRecipientCount())
+	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_SPLIT, vesting.GetVesting().GetBeneficiaryType())
 	assert.Equal(t, [][]byte{addr(2)}, Named(vesting))
 
 	wallet := &spxpb.StateRecord{Record: &spxpb.StateRecord_PassThroughWallet{
@@ -135,12 +135,6 @@ func TestFillAndNamed(t *testing.T) {
 	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_SPLIT, wallet.GetPassThroughWallet().GetPassThroughAccountType())
 
 	assert.Nil(t, Named(&spxpb.StateRecord{Record: &spxpb.StateRecord_Account{}}))
-
-	assert.Equal(t, Info{Type: spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2, RecipientCount: 2},
-		InfoOf(&spxpb.Account{Type: spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2}, got))
-	assert.Equal(t, Info{Type: spxpb.AccountType_ACCOUNT_TYPE_USER},
-		InfoOf(&spxpb.Account{Type: spxpb.AccountType_ACCOUNT_TYPE_USER}, got), "only a split has a count")
-	assert.Equal(t, Info{}, InfoOf(nil, nil))
 }
 
 func TestActivity(t *testing.T) {
@@ -159,29 +153,20 @@ func TestActivity(t *testing.T) {
 	assert.Zero(t, activity.Of(addr(3)))
 }
 
-func TestOraclePairs(t *testing.T) {
-	oracleType, pairs := OraclePairs(&spxpb.StateRecord{Record: &spxpb.StateRecord_ChainlinkOracle{
-		ChainlinkOracle: &spxpb.ChainlinkOracle{
+func TestOracleType(t *testing.T) {
+	assert.Equal(t, spxpb.OracleType_ORACLE_TYPE_CHAINLINK, OracleType(&spxpb.StateRecord{
+		Record: &spxpb.StateRecord_ChainlinkOracle{ChainlinkOracle: &spxpb.ChainlinkOracle{
 			Base: &spxpb.OracleBase{Type: spxpb.OracleType_ORACLE_TYPE_CHAINLINK},
-			PairDetails: []*spxpb.ChainlinkPairDetail{
-				{Base: addr(5), Quote: addr(1)}, {Base: addr(2), Quote: addr(9)}, {Base: addr(2), Quote: addr(3)},
-			},
-		},
-	}})
-	assert.Equal(t, spxpb.OracleType_ORACLE_TYPE_CHAINLINK, oracleType)
-	require.Len(t, pairs, 3)
-	assert.Equal(t, addr(3), pairs[0].GetQuote(), "ordered by base, then quote")
-	assert.Equal(t, addr(5), pairs[2].GetBase())
-
-	oracleType, pairs = OraclePairs(&spxpb.StateRecord{Record: &spxpb.StateRecord_UnknownOracle{
-		UnknownOracle: &spxpb.UnknownOracle{Base: &spxpb.OracleBase{Type: spxpb.OracleType_ORACLE_TYPE_UNKNOWN}},
-	}})
-	assert.Equal(t, spxpb.OracleType_ORACLE_TYPE_UNKNOWN, oracleType)
-	assert.Empty(t, pairs)
-
-	oracleType, pairs = OraclePairs(nil)
-	assert.Equal(t, spxpb.OracleType_ORACLE_TYPE_UNSPECIFIED, oracleType)
-	assert.Empty(t, pairs)
+		}},
+	}))
+	assert.Equal(t, spxpb.OracleType_ORACLE_TYPE_UNKNOWN, OracleType(&spxpb.StateRecord{
+		Record: &spxpb.StateRecord_UnknownOracle{UnknownOracle: &spxpb.UnknownOracle{
+			Base: &spxpb.OracleBase{Type: spxpb.OracleType_ORACLE_TYPE_UNKNOWN},
+		}},
+	}))
+	assert.Equal(t, spxpb.OracleType_ORACLE_TYPE_UNSPECIFIED, OracleType(nil))
+	assert.Equal(t, spxpb.OracleType_ORACLE_TYPE_UNSPECIFIED,
+		OracleType(&spxpb.StateRecord{Record: &spxpb.StateRecord_Split{}}), "not an oracle")
 
 	assert.True(t, HoldsRecipientAmounts(spxpb.AccountType_ACCOUNT_TYPE_LIQUID_SPLIT))
 	assert.False(t, HoldsRecipientAmounts(spxpb.AccountType_ACCOUNT_TYPE_WATERFALL))

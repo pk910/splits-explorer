@@ -822,7 +822,6 @@ func (v *verifier) derived(state *chainState, row *pgdump.Row, lower uint64, par
 		relation(row.Text("account"), spxpb.Role_ROLE_HOLDER, row.Text("liquid_split"), 0,
 			row.Text("ownership"))
 	case "swappers":
-		optional(row.Text("oracle"), spxpb.Role_ROLE_ORACLE, id)
 		optional(row.Text("owner"), spxpb.Role_ROLE_OWNER, id)
 		relation(row.Text("beneficiary"), spxpb.Role_ROLE_BENEFICIARY, id, 0, "0")
 	case "pass_through_wallets":

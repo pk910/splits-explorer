@@ -940,11 +940,9 @@ func TestImportedCopies(t *testing.T) {
 	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_USER,
 		read(wallet1).State.PassThroughWallet().GetPassThroughAccountType())
 
-	// The swapper carries its oracle's type and pair.
+	// The swapper carries its oracle's type; the pairs stay with the oracle.
 	swapper := read(swapper1).State.Swapper()
 	assert.Equal(t, spxpb.OracleType_ORACLE_TYPE_UNISWAP_V3_TWAP, swapper.GetOracleType())
-	require.Len(t, swapper.GetOraclePairs(), 1)
-	assert.Equal(t, token1, fmt.Sprintf("0x%x", swapper.GetOraclePairs()[0].GetBase()))
 
 	// A recipient's relation carries the split's facts.
 	user := read(user1)
@@ -975,10 +973,9 @@ func TestImportedCopies(t *testing.T) {
 	assert.Equal(t, split1, fmt.Sprintf("0x%x", holder.GetSplit()))
 	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_LIQUID_SPLIT, holder.GetContractType())
 
-	// The oracle's address has the reverse link to the swapper.
-	oracle := read(uniOracle)
-	require.Len(t, oracle.Relations, 1)
-	assert.Equal(t, spxpb.Role_ROLE_ORACLE, oracle.Relations[0].GetRole())
+	// The oracle's address lists no swapper: a change of an oracle touches
+	// the oracle's object only.
+	assert.Empty(t, read(uniOracle).Relations)
 
 	// Derived events: the distributing split's kind, and the other party of
 	// a control transfer.

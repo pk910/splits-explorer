@@ -23,7 +23,6 @@ type Copies struct {
 	mu sync.Mutex
 
 	accounts map[string]*spxpb.Account
-	infos    map[string]copies.Info
 	// records holds the contract records of every account, oracles the
 	// oracle record of every oracle address.
 	records map[string][]*spxpb.StateRecord
@@ -52,7 +51,6 @@ type relationKey struct {
 func NewCopies() *Copies {
 	return &Copies{
 		accounts:    make(map[string]*spxpb.Account, 1<<12),
-		infos:       make(map[string]copies.Info, 1<<12),
 		records:     make(map[string][]*spxpb.StateRecord, 1<<10),
 		oracles:     make(map[string]*spxpb.StateRecord, 16),
 		relations:   make(map[relationKey][]byte, 1<<12),
@@ -79,7 +77,6 @@ func (c *Copies) Account(snap *account.Snapshot, activity copies.Activity) {
 
 	if acct := state.Account(); acct != nil {
 		c.accounts[self] = acct
-		c.infos[self] = copies.InfoOf(acct, state.Split())
 	}
 
 	for _, record := range state.Records() {
@@ -158,8 +155,8 @@ func (c *Copies) amount(self string, amount *spxpb.TokenAmount) {
 	}
 }
 
-func (c *Copies) lookup(address []byte) copies.Info {
-	return c.infos[string(address)]
+func (c *Copies) lookup(address []byte) spxpb.AccountType {
+	return c.accounts[string(address)].GetType()
 }
 
 // recipientAmounts returns what the originals say a split's recipients
@@ -214,8 +211,7 @@ func (c *Copies) Differences(limit int) (count int64, samples []string) {
 			copies.Fill(filled, c.lookup)
 
 			if !proto.Equal(filled, record) {
-				note(address, "the record names an address with an account type or recipient count "+
-					"that is not that address's")
+				note(address, "the record names an address with an account type that is not that address's")
 			}
 
 			for _, target := range copies.Relations([]byte(address), c.accounts[address], record) {
@@ -232,12 +228,8 @@ func (c *Copies) Differences(limit int) (count int64, samples []string) {
 
 			switch rec := record.GetRecord().(type) {
 			case *spxpb.StateRecord_Swapper:
-				oracleType, pairs := copies.OraclePairs(c.oracles[string(rec.Swapper.GetOracle())])
-				want := &spxpb.Swapper{OracleType: oracleType, OraclePairs: pairs}
-				have := &spxpb.Swapper{OracleType: rec.Swapper.GetOracleType(), OraclePairs: rec.Swapper.GetOraclePairs()}
-
-				if !proto.Equal(want, have) {
-					note(address, "the swapper's copy of its oracle's type and pairs differs from oracle %s",
+				if copies.OracleType(c.oracles[string(rec.Swapper.GetOracle())]) != rec.Swapper.GetOracleType() {
+					note(address, "the swapper's copy of its oracle's type differs from oracle %s",
 						HexAddr(rec.Swapper.GetOracle()))
 				}
 			case *spxpb.StateRecord_LiquidSplit:
@@ -278,7 +270,7 @@ func (c *Copies) Differences(limit int) (count int64, samples []string) {
 	// Recipient amounts in an account that is neither a split nor a liquid
 	// split have no original.
 	for address, amounts := range c.copied {
-		if len(amounts) > 0 && !copies.HoldsRecipientAmounts(c.infos[address].Type) {
+		if len(amounts) > 0 && !copies.HoldsRecipientAmounts(c.accounts[address].GetType()) {
 			note(address, "recipient amounts in an account that is neither a split nor a liquid split")
 		}
 	}

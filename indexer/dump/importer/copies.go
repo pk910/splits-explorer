@@ -48,8 +48,8 @@ func (c *chainImport) noteDistributed(account []byte, amount *spxpb.TokenAmount)
 }
 
 // lookup returns what copies say about an address.
-func (c *chainImport) lookup(address []byte) copies.Info {
-	return copies.InfoOf(c.accountRecords[string(address)], c.splits[string(address)])
+func (c *chainImport) lookup(address []byte) spxpb.AccountType {
+	return c.accountRecords[string(address)].GetType()
 }
 
 // fillCopies writes the copies into the contract records and derives every
@@ -72,7 +72,7 @@ func (c *chainImport) fillCopies() {
 	}
 
 	for _, swapper := range c.swappers {
-		swapper.OracleType, swapper.OraclePairs = copies.OraclePairs(oracles[string(swapper.GetOracle())])
+		swapper.OracleType = copies.OracleType(oracles[string(swapper.GetOracle())])
 	}
 
 	for address, liquid := range c.liquidSplits {

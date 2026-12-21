@@ -18,16 +18,9 @@ import (
 	"github.com/pk910/splits-explorer/indexer/spxpb"
 )
 
-// Info is what copies say about another address.
-type Info struct {
-	// Type is the address's account type; unspecified if it has no account.
-	Type spxpb.AccountType
-	// RecipientCount is the number of its recipients if it is a split.
-	RecipientCount uint32
-}
-
-// Lookup returns what is known about an address.
-type Lookup func(address []byte) Info
+// Lookup returns the account type of an address; unspecified if it has no
+// account.
+type Lookup func(address []byte) spxpb.AccountType
 
 // IsSplit reports whether an account type is one of the split kinds.
 func IsSplit(accountType spxpb.AccountType) bool {
@@ -48,16 +41,6 @@ func HoldsRecipientAmounts(accountType spxpb.AccountType) bool {
 	return IsSplit(accountType) || accountType == spxpb.AccountType_ACCOUNT_TYPE_LIQUID_SPLIT
 }
 
-// InfoOf returns the Info of an account from its own records.
-func InfoOf(account *spxpb.Account, split *spxpb.Split) Info {
-	info := Info{Type: account.GetType()}
-	if IsSplit(info.Type) {
-		info.RecipientCount = uint32(len(split.GetRecipients()))
-	}
-
-	return info
-}
-
 func isZero(address []byte) bool {
 	for _, b := range address {
 		if b != 0 {
@@ -69,46 +52,45 @@ func isZero(address []byte) bool {
 }
 
 // Fill sets, in a contract record, the copies about the addresses it names:
-// their account types and, for recipients, holders, tranche recipients and a
-// beneficiary, their recipient counts. It changes the record in place.
+// their account types. It changes the record in place.
+//
+// Nothing else about a named address is copied: a type changes at most once,
+// when a user address becomes a contract, while anything that changes with
+// the address's own configuration would rewrite every record naming it.
 func Fill(record *spxpb.StateRecord, lookup Lookup) {
 	switch rec := record.GetRecord().(type) {
 	case *spxpb.StateRecord_Split:
 		split := rec.Split
-		split.ControllerType = lookup(split.GetController()).Type
-		split.PendingControllerType = lookup(split.GetPendingController()).Type
+		split.ControllerType = lookup(split.GetController())
+		split.PendingControllerType = lookup(split.GetPendingController())
 
 		for _, recipient := range split.GetRecipients() {
-			info := lookup(recipient.GetAccount())
-			recipient.AccountType, recipient.RecipientCount = info.Type, info.RecipientCount
+			recipient.AccountType = lookup(recipient.GetAccount())
 		}
 	case *spxpb.StateRecord_Waterfall:
 		waterfall := rec.Waterfall
-		waterfall.NonWaterfallRecipientType = lookup(waterfall.GetNonWaterfallRecipient()).Type
+		waterfall.NonWaterfallRecipientType = lookup(waterfall.GetNonWaterfallRecipient())
 
 		for _, tranche := range waterfall.GetTranches() {
-			info := lookup(tranche.GetRecipient())
-			tranche.RecipientType, tranche.RecipientCount = info.Type, info.RecipientCount
+			tranche.RecipientType = lookup(tranche.GetRecipient())
 		}
 	case *spxpb.StateRecord_Vesting:
-		info := lookup(rec.Vesting.GetBeneficiary())
-		rec.Vesting.BeneficiaryType, rec.Vesting.BeneficiaryRecipientCount = info.Type, info.RecipientCount
+		rec.Vesting.BeneficiaryType = lookup(rec.Vesting.GetBeneficiary())
 	case *spxpb.StateRecord_LiquidSplit:
 		for _, holder := range rec.LiquidSplit.GetHolders() {
-			info := lookup(holder.GetAccount())
-			holder.AccountType, holder.RecipientCount = info.Type, info.RecipientCount
+			holder.AccountType = lookup(holder.GetAccount())
 		}
 	case *spxpb.StateRecord_Swapper:
-		rec.Swapper.OwnerType = lookup(rec.Swapper.GetOwner()).Type
-		rec.Swapper.BeneficiaryType = lookup(rec.Swapper.GetBeneficiary()).Type
+		rec.Swapper.OwnerType = lookup(rec.Swapper.GetOwner())
+		rec.Swapper.BeneficiaryType = lookup(rec.Swapper.GetBeneficiary())
 	case *spxpb.StateRecord_PassThroughWallet:
-		rec.PassThroughWallet.OwnerType = lookup(rec.PassThroughWallet.GetOwner()).Type
-		rec.PassThroughWallet.PassThroughAccountType = lookup(rec.PassThroughWallet.GetPassThroughAccount()).Type
+		rec.PassThroughWallet.OwnerType = lookup(rec.PassThroughWallet.GetOwner())
+		rec.PassThroughWallet.PassThroughAccountType = lookup(rec.PassThroughWallet.GetPassThroughAccount())
 	}
 }
 
 // Named returns the addresses a contract record names and carries copies
-// about: the addresses whose change of type or recipient count means the
+// about: the addresses whose change of type means the
 // record has to be filled again.
 func Named(record *spxpb.StateRecord) [][]byte {
 	switch rec := record.GetRecord().(type) {
@@ -260,7 +242,6 @@ func Relations(address []byte, account *spxpb.Account, record *spxpb.StateRecord
 
 		optional(swapper.GetOwner(), of(spxpb.Role_ROLE_OWNER))
 		add(swapper.GetBeneficiary(), of(spxpb.Role_ROLE_BENEFICIARY))
-		optional(swapper.GetOracle(), of(spxpb.Role_ROLE_ORACLE))
 	case *spxpb.StateRecord_PassThroughWallet:
 		wallet := rec.PassThroughWallet
 
@@ -305,41 +286,19 @@ func (a Activity) Of(contract []byte) uint64 {
 	return a[string(contract)]
 }
 
-// OraclePairs returns the type of an oracle and the token pairs it knows,
-// ordered by base and quote, from the oracle's own record. A record that is
-// not an oracle gives the unspecified type.
-func OraclePairs(record *spxpb.StateRecord) (spxpb.OracleType, []*spxpb.TokenPair) {
-	var (
-		oracleType spxpb.OracleType
-		pairs      []*spxpb.TokenPair
-	)
-
+// OracleType returns the type of an oracle from the oracle's own record. A
+// record that is not an oracle gives the unspecified type.
+func OracleType(record *spxpb.StateRecord) spxpb.OracleType {
 	switch rec := record.GetRecord().(type) {
 	case *spxpb.StateRecord_Univ3Oracle:
-		oracleType = rec.Univ3Oracle.GetBase().GetType()
-
-		for _, detail := range rec.Univ3Oracle.GetPairDetails() {
-			pairs = append(pairs, &spxpb.TokenPair{Base: detail.GetBase(), Quote: detail.GetQuote()})
-		}
+		return rec.Univ3Oracle.GetBase().GetType()
 	case *spxpb.StateRecord_ChainlinkOracle:
-		oracleType = rec.ChainlinkOracle.GetBase().GetType()
-
-		for _, detail := range rec.ChainlinkOracle.GetPairDetails() {
-			pairs = append(pairs, &spxpb.TokenPair{Base: detail.GetBase(), Quote: detail.GetQuote()})
-		}
+		return rec.ChainlinkOracle.GetBase().GetType()
 	case *spxpb.StateRecord_UnknownOracle:
-		oracleType = rec.UnknownOracle.GetBase().GetType()
+		return rec.UnknownOracle.GetBase().GetType()
+	default:
+		return spxpb.OracleType_ORACLE_TYPE_UNSPECIFIED
 	}
-
-	sort.SliceStable(pairs, func(i, j int) bool {
-		if c := bytes.Compare(pairs[i].GetBase(), pairs[j].GetBase()); c != 0 {
-			return c < 0
-		}
-
-		return bytes.Compare(pairs[i].GetQuote(), pairs[j].GetQuote()) < 0
-	})
-
-	return oracleType, pairs
 }
 
 // SortTokenValues orders token amounts by token.

@@ -535,26 +535,21 @@ const (
 	Role_ROLE_HOLDER                  Role = 7
 	Role_ROLE_TRANCHE_RECIPIENT       Role = 8
 	Role_ROLE_NON_WATERFALL_RECIPIENT Role = 9
-	// The address is the oracle a swapper uses. Oracles are not accounts;
-	// this relation is how a change of an oracle finds the swappers that
-	// carry a copy of its pairs.
-	Role_ROLE_ORACLE Role = 10
 )
 
 // Enum value maps for Role.
 var (
 	Role_name = map[int32]string{
-		0:  "ROLE_UNSPECIFIED",
-		1:  "ROLE_RECIPIENT",
-		2:  "ROLE_CONTROLLER",
-		3:  "ROLE_PENDING_CONTROLLER",
-		4:  "ROLE_OWNER",
-		5:  "ROLE_BENEFICIARY",
-		6:  "ROLE_PASS_THROUGH",
-		7:  "ROLE_HOLDER",
-		8:  "ROLE_TRANCHE_RECIPIENT",
-		9:  "ROLE_NON_WATERFALL_RECIPIENT",
-		10: "ROLE_ORACLE",
+		0: "ROLE_UNSPECIFIED",
+		1: "ROLE_RECIPIENT",
+		2: "ROLE_CONTROLLER",
+		3: "ROLE_PENDING_CONTROLLER",
+		4: "ROLE_OWNER",
+		5: "ROLE_BENEFICIARY",
+		6: "ROLE_PASS_THROUGH",
+		7: "ROLE_HOLDER",
+		8: "ROLE_TRANCHE_RECIPIENT",
+		9: "ROLE_NON_WATERFALL_RECIPIENT",
 	}
 	Role_value = map[string]int32{
 		"ROLE_UNSPECIFIED":             0,
@@ -567,7 +562,6 @@ var (
 		"ROLE_HOLDER":                  7,
 		"ROLE_TRANCHE_RECIPIENT":       8,
 		"ROLE_NON_WATERFALL_RECIPIENT": 9,
-		"ROLE_ORACLE":                  10,
 	}
 )
 
@@ -1161,8 +1155,6 @@ type Recipient struct {
 	// Account type of the recipient when this record was written, kept current when the
 	// address changes type. Unspecified if the address has no account record.
 	AccountType AccountType `protobuf:"varint,4,opt,name=account_type,json=accountType,proto3,enum=spx.v1.AccountType" json:"account_type,omitempty"`
-	// Number of recipients of that address if it is a split.
-	RecipientCount uint32 `protobuf:"varint,5,opt,name=recipient_count,json=recipientCount,proto3" json:"recipient_count,omitempty"`
 	// Block in which this recipient's entry last changed.
 	SinceBlock    uint64 `protobuf:"varint,6,opt,name=since_block,json=sinceBlock,proto3" json:"since_block,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1225,13 +1217,6 @@ func (x *Recipient) GetAccountType() AccountType {
 		return x.AccountType
 	}
 	return AccountType_ACCOUNT_TYPE_UNSPECIFIED
-}
-
-func (x *Recipient) GetRecipientCount() uint32 {
-	if x != nil {
-		return x.RecipientCount
-	}
-	return 0
 }
 
 func (x *Recipient) GetSinceBlock() uint64 {
@@ -1416,8 +1401,7 @@ type Tranche struct {
 	Recipient     []byte `protobuf:"bytes,5,opt,name=recipient,proto3" json:"recipient,omitempty"`
 	// Account type of the recipient when this record was written, kept current when the
 	// address changes type. Unspecified if the address has no account record.
-	RecipientType  AccountType `protobuf:"varint,6,opt,name=recipient_type,json=recipientType,proto3,enum=spx.v1.AccountType" json:"recipient_type,omitempty"`
-	RecipientCount uint32      `protobuf:"varint,7,opt,name=recipient_count,json=recipientCount,proto3" json:"recipient_count,omitempty"`
+	RecipientType AccountType `protobuf:"varint,6,opt,name=recipient_type,json=recipientType,proto3,enum=spx.v1.AccountType" json:"recipient_type,omitempty"`
 	// Block in which this tranche last changed.
 	SinceBlock    uint64 `protobuf:"varint,8,opt,name=since_block,json=sinceBlock,proto3" json:"since_block,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1494,13 +1478,6 @@ func (x *Tranche) GetRecipientType() AccountType {
 		return x.RecipientType
 	}
 	return AccountType_ACCOUNT_TYPE_UNSPECIFIED
-}
-
-func (x *Tranche) GetRecipientCount() uint32 {
-	if x != nil {
-		return x.RecipientCount
-	}
-	return 0
 }
 
 func (x *Tranche) GetSinceBlock() uint64 {
@@ -1680,16 +1657,15 @@ func (x *VestingStream) GetClaimedAmount() []byte {
 }
 
 type Vesting struct {
-	state                     protoimpl.MessageState `protogen:"open.v1"`
-	Parent                    ParentEntityType       `protobuf:"varint,1,opt,name=parent,proto3,enum=spx.v1.ParentEntityType" json:"parent,omitempty"`
-	Period                    []byte                 `protobuf:"bytes,2,opt,name=period,proto3" json:"period,omitempty"`
-	Beneficiary               []byte                 `protobuf:"bytes,3,opt,name=beneficiary,proto3" json:"beneficiary,omitempty"`
-	Streams                   []*VestingStream       `protobuf:"bytes,4,rep,name=streams,proto3" json:"streams,omitempty"`
-	BeneficiaryType           AccountType            `protobuf:"varint,5,opt,name=beneficiary_type,json=beneficiaryType,proto3,enum=spx.v1.AccountType" json:"beneficiary_type,omitempty"`
-	BeneficiaryRecipientCount uint32                 `protobuf:"varint,6,opt,name=beneficiary_recipient_count,json=beneficiaryRecipientCount,proto3" json:"beneficiary_recipient_count,omitempty"`
-	ChangedBlock              uint64                 `protobuf:"varint,7,opt,name=changed_block,json=changedBlock,proto3" json:"changed_block,omitempty"`
-	unknownFields             protoimpl.UnknownFields
-	sizeCache                 protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Parent          ParentEntityType       `protobuf:"varint,1,opt,name=parent,proto3,enum=spx.v1.ParentEntityType" json:"parent,omitempty"`
+	Period          []byte                 `protobuf:"bytes,2,opt,name=period,proto3" json:"period,omitempty"`
+	Beneficiary     []byte                 `protobuf:"bytes,3,opt,name=beneficiary,proto3" json:"beneficiary,omitempty"`
+	Streams         []*VestingStream       `protobuf:"bytes,4,rep,name=streams,proto3" json:"streams,omitempty"`
+	BeneficiaryType AccountType            `protobuf:"varint,5,opt,name=beneficiary_type,json=beneficiaryType,proto3,enum=spx.v1.AccountType" json:"beneficiary_type,omitempty"`
+	ChangedBlock    uint64                 `protobuf:"varint,7,opt,name=changed_block,json=changedBlock,proto3" json:"changed_block,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Vesting) Reset() {
@@ -1757,13 +1733,6 @@ func (x *Vesting) GetBeneficiaryType() AccountType {
 	return AccountType_ACCOUNT_TYPE_UNSPECIFIED
 }
 
-func (x *Vesting) GetBeneficiaryRecipientCount() uint32 {
-	if x != nil {
-		return x.BeneficiaryRecipientCount
-	}
-	return 0
-}
-
 func (x *Vesting) GetChangedBlock() uint64 {
 	if x != nil {
 		return x.ChangedBlock
@@ -1777,8 +1746,7 @@ type Holder struct {
 	Ownership []byte                 `protobuf:"bytes,2,opt,name=ownership,proto3" json:"ownership,omitempty"`
 	// Account type of the holder when this record was written, kept current when the
 	// address changes type. Unspecified if the address has no account record.
-	AccountType    AccountType `protobuf:"varint,3,opt,name=account_type,json=accountType,proto3,enum=spx.v1.AccountType" json:"account_type,omitempty"`
-	RecipientCount uint32      `protobuf:"varint,4,opt,name=recipient_count,json=recipientCount,proto3" json:"recipient_count,omitempty"`
+	AccountType AccountType `protobuf:"varint,3,opt,name=account_type,json=accountType,proto3,enum=spx.v1.AccountType" json:"account_type,omitempty"`
 	// Block in which this holder's entry last changed.
 	SinceBlock    uint64 `protobuf:"varint,5,opt,name=since_block,json=sinceBlock,proto3" json:"since_block,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1834,13 +1802,6 @@ func (x *Holder) GetAccountType() AccountType {
 		return x.AccountType
 	}
 	return AccountType_ACCOUNT_TYPE_UNSPECIFIED
-}
-
-func (x *Holder) GetRecipientCount() uint32 {
-	if x != nil {
-		return x.RecipientCount
-	}
-	return 0
 }
 
 func (x *Holder) GetSinceBlock() uint64 {
@@ -2085,11 +2046,10 @@ type Swapper struct {
 	SwapBalances             []*SwapBalance         `protobuf:"bytes,9,rep,name=swap_balances,json=swapBalances,proto3" json:"swap_balances,omitempty"`
 	OwnerType                AccountType            `protobuf:"varint,10,opt,name=owner_type,json=ownerType,proto3,enum=spx.v1.AccountType" json:"owner_type,omitempty"`
 	BeneficiaryType          AccountType            `protobuf:"varint,11,opt,name=beneficiary_type,json=beneficiaryType,proto3,enum=spx.v1.AccountType" json:"beneficiary_type,omitempty"`
-	// The oracle's type and the token pairs it knows: a copy from the
-	// oracle's own record.
-	OracleType    OracleType   `protobuf:"varint,12,opt,name=oracle_type,json=oracleType,proto3,enum=spx.v1.OracleType" json:"oracle_type,omitempty"`
-	OraclePairs   []*TokenPair `protobuf:"bytes,13,rep,name=oracle_pairs,json=oraclePairs,proto3" json:"oracle_pairs,omitempty"`
-	ChangedBlock  uint64       `protobuf:"varint,14,opt,name=changed_block,json=changedBlock,proto3" json:"changed_block,omitempty"`
+	// The oracle's type: a copy from the oracle's own record. The pairs an
+	// oracle knows are read from the oracle's object.
+	OracleType    OracleType `protobuf:"varint,12,opt,name=oracle_type,json=oracleType,proto3,enum=spx.v1.OracleType" json:"oracle_type,omitempty"`
+	ChangedBlock  uint64     `protobuf:"varint,14,opt,name=changed_block,json=changedBlock,proto3" json:"changed_block,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2208,70 +2168,11 @@ func (x *Swapper) GetOracleType() OracleType {
 	return OracleType_ORACLE_TYPE_UNSPECIFIED
 }
 
-func (x *Swapper) GetOraclePairs() []*TokenPair {
-	if x != nil {
-		return x.OraclePairs
-	}
-	return nil
-}
-
 func (x *Swapper) GetChangedBlock() uint64 {
 	if x != nil {
 		return x.ChangedBlock
 	}
 	return 0
-}
-
-type TokenPair struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Base          []byte                 `protobuf:"bytes,1,opt,name=base,proto3" json:"base,omitempty"`
-	Quote         []byte                 `protobuf:"bytes,2,opt,name=quote,proto3" json:"quote,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *TokenPair) Reset() {
-	*x = TokenPair{}
-	mi := &file_spx_v1_records_proto_msgTypes[16]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *TokenPair) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*TokenPair) ProtoMessage() {}
-
-func (x *TokenPair) ProtoReflect() protoreflect.Message {
-	mi := &file_spx_v1_records_proto_msgTypes[16]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use TokenPair.ProtoReflect.Descriptor instead.
-func (*TokenPair) Descriptor() ([]byte, []int) {
-	return file_spx_v1_records_proto_rawDescGZIP(), []int{16}
-}
-
-func (x *TokenPair) GetBase() []byte {
-	if x != nil {
-		return x.Base
-	}
-	return nil
-}
-
-func (x *TokenPair) GetQuote() []byte {
-	if x != nil {
-		return x.Quote
-	}
-	return nil
 }
 
 type TokenValue struct {
@@ -2284,7 +2185,7 @@ type TokenValue struct {
 
 func (x *TokenValue) Reset() {
 	*x = TokenValue{}
-	mi := &file_spx_v1_records_proto_msgTypes[17]
+	mi := &file_spx_v1_records_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2296,7 +2197,7 @@ func (x *TokenValue) String() string {
 func (*TokenValue) ProtoMessage() {}
 
 func (x *TokenValue) ProtoReflect() protoreflect.Message {
-	mi := &file_spx_v1_records_proto_msgTypes[17]
+	mi := &file_spx_v1_records_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2309,7 +2210,7 @@ func (x *TokenValue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TokenValue.ProtoReflect.Descriptor instead.
 func (*TokenValue) Descriptor() ([]byte, []int) {
-	return file_spx_v1_records_proto_rawDescGZIP(), []int{17}
+	return file_spx_v1_records_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *TokenValue) GetToken() []byte {
@@ -2337,7 +2238,7 @@ type PassThroughSwapBalance struct {
 
 func (x *PassThroughSwapBalance) Reset() {
 	*x = PassThroughSwapBalance{}
-	mi := &file_spx_v1_records_proto_msgTypes[18]
+	mi := &file_spx_v1_records_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2349,7 +2250,7 @@ func (x *PassThroughSwapBalance) String() string {
 func (*PassThroughSwapBalance) ProtoMessage() {}
 
 func (x *PassThroughSwapBalance) ProtoReflect() protoreflect.Message {
-	mi := &file_spx_v1_records_proto_msgTypes[18]
+	mi := &file_spx_v1_records_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2362,7 +2263,7 @@ func (x *PassThroughSwapBalance) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PassThroughSwapBalance.ProtoReflect.Descriptor instead.
 func (*PassThroughSwapBalance) Descriptor() ([]byte, []int) {
-	return file_spx_v1_records_proto_rawDescGZIP(), []int{18}
+	return file_spx_v1_records_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *PassThroughSwapBalance) GetInputToken() []byte {
@@ -2402,7 +2303,7 @@ type PassThroughWallet struct {
 
 func (x *PassThroughWallet) Reset() {
 	*x = PassThroughWallet{}
-	mi := &file_spx_v1_records_proto_msgTypes[19]
+	mi := &file_spx_v1_records_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2414,7 +2315,7 @@ func (x *PassThroughWallet) String() string {
 func (*PassThroughWallet) ProtoMessage() {}
 
 func (x *PassThroughWallet) ProtoReflect() protoreflect.Message {
-	mi := &file_spx_v1_records_proto_msgTypes[19]
+	mi := &file_spx_v1_records_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2427,7 +2328,7 @@ func (x *PassThroughWallet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PassThroughWallet.ProtoReflect.Descriptor instead.
 func (*PassThroughWallet) Descriptor() ([]byte, []int) {
-	return file_spx_v1_records_proto_rawDescGZIP(), []int{19}
+	return file_spx_v1_records_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *PassThroughWallet) GetParent() ParentEntityType {
@@ -2502,7 +2403,7 @@ type OracleBase struct {
 
 func (x *OracleBase) Reset() {
 	*x = OracleBase{}
-	mi := &file_spx_v1_records_proto_msgTypes[20]
+	mi := &file_spx_v1_records_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2514,7 +2415,7 @@ func (x *OracleBase) String() string {
 func (*OracleBase) ProtoMessage() {}
 
 func (x *OracleBase) ProtoReflect() protoreflect.Message {
-	mi := &file_spx_v1_records_proto_msgTypes[20]
+	mi := &file_spx_v1_records_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2527,7 +2428,7 @@ func (x *OracleBase) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OracleBase.ProtoReflect.Descriptor instead.
 func (*OracleBase) Descriptor() ([]byte, []int) {
-	return file_spx_v1_records_proto_rawDescGZIP(), []int{20}
+	return file_spx_v1_records_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *OracleBase) GetType() OracleType {
@@ -2585,7 +2486,7 @@ type UniV3PairDetail struct {
 
 func (x *UniV3PairDetail) Reset() {
 	*x = UniV3PairDetail{}
-	mi := &file_spx_v1_records_proto_msgTypes[21]
+	mi := &file_spx_v1_records_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2597,7 +2498,7 @@ func (x *UniV3PairDetail) String() string {
 func (*UniV3PairDetail) ProtoMessage() {}
 
 func (x *UniV3PairDetail) ProtoReflect() protoreflect.Message {
-	mi := &file_spx_v1_records_proto_msgTypes[21]
+	mi := &file_spx_v1_records_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2610,7 +2511,7 @@ func (x *UniV3PairDetail) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UniV3PairDetail.ProtoReflect.Descriptor instead.
 func (*UniV3PairDetail) Descriptor() ([]byte, []int) {
-	return file_spx_v1_records_proto_rawDescGZIP(), []int{21}
+	return file_spx_v1_records_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *UniV3PairDetail) GetBase() []byte {
@@ -2659,7 +2560,7 @@ type UniV3Oracle struct {
 
 func (x *UniV3Oracle) Reset() {
 	*x = UniV3Oracle{}
-	mi := &file_spx_v1_records_proto_msgTypes[22]
+	mi := &file_spx_v1_records_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2671,7 +2572,7 @@ func (x *UniV3Oracle) String() string {
 func (*UniV3Oracle) ProtoMessage() {}
 
 func (x *UniV3Oracle) ProtoReflect() protoreflect.Message {
-	mi := &file_spx_v1_records_proto_msgTypes[22]
+	mi := &file_spx_v1_records_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2684,7 +2585,7 @@ func (x *UniV3Oracle) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UniV3Oracle.ProtoReflect.Descriptor instead.
 func (*UniV3Oracle) Descriptor() ([]byte, []int) {
-	return file_spx_v1_records_proto_rawDescGZIP(), []int{22}
+	return file_spx_v1_records_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *UniV3Oracle) GetBase() *OracleBase {
@@ -2720,7 +2621,7 @@ type ChainlinkFeed struct {
 
 func (x *ChainlinkFeed) Reset() {
 	*x = ChainlinkFeed{}
-	mi := &file_spx_v1_records_proto_msgTypes[23]
+	mi := &file_spx_v1_records_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2732,7 +2633,7 @@ func (x *ChainlinkFeed) String() string {
 func (*ChainlinkFeed) ProtoMessage() {}
 
 func (x *ChainlinkFeed) ProtoReflect() protoreflect.Message {
-	mi := &file_spx_v1_records_proto_msgTypes[23]
+	mi := &file_spx_v1_records_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2745,7 +2646,7 @@ func (x *ChainlinkFeed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChainlinkFeed.ProtoReflect.Descriptor instead.
 func (*ChainlinkFeed) Descriptor() ([]byte, []int) {
-	return file_spx_v1_records_proto_rawDescGZIP(), []int{23}
+	return file_spx_v1_records_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ChainlinkFeed) GetAggregatorV3() []byte {
@@ -2788,7 +2689,7 @@ type ChainlinkPairDetail struct {
 
 func (x *ChainlinkPairDetail) Reset() {
 	*x = ChainlinkPairDetail{}
-	mi := &file_spx_v1_records_proto_msgTypes[24]
+	mi := &file_spx_v1_records_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2800,7 +2701,7 @@ func (x *ChainlinkPairDetail) String() string {
 func (*ChainlinkPairDetail) ProtoMessage() {}
 
 func (x *ChainlinkPairDetail) ProtoReflect() protoreflect.Message {
-	mi := &file_spx_v1_records_proto_msgTypes[24]
+	mi := &file_spx_v1_records_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2813,7 +2714,7 @@ func (x *ChainlinkPairDetail) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChainlinkPairDetail.ProtoReflect.Descriptor instead.
 func (*ChainlinkPairDetail) Descriptor() ([]byte, []int) {
-	return file_spx_v1_records_proto_rawDescGZIP(), []int{24}
+	return file_spx_v1_records_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *ChainlinkPairDetail) GetBase() []byte {
@@ -2855,7 +2756,7 @@ type ChainlinkOracle struct {
 
 func (x *ChainlinkOracle) Reset() {
 	*x = ChainlinkOracle{}
-	mi := &file_spx_v1_records_proto_msgTypes[25]
+	mi := &file_spx_v1_records_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2867,7 +2768,7 @@ func (x *ChainlinkOracle) String() string {
 func (*ChainlinkOracle) ProtoMessage() {}
 
 func (x *ChainlinkOracle) ProtoReflect() protoreflect.Message {
-	mi := &file_spx_v1_records_proto_msgTypes[25]
+	mi := &file_spx_v1_records_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2880,7 +2781,7 @@ func (x *ChainlinkOracle) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChainlinkOracle.ProtoReflect.Descriptor instead.
 func (*ChainlinkOracle) Descriptor() ([]byte, []int) {
-	return file_spx_v1_records_proto_rawDescGZIP(), []int{25}
+	return file_spx_v1_records_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *ChainlinkOracle) GetBase() *OracleBase {
@@ -2913,7 +2814,7 @@ type UnknownOracle struct {
 
 func (x *UnknownOracle) Reset() {
 	*x = UnknownOracle{}
-	mi := &file_spx_v1_records_proto_msgTypes[26]
+	mi := &file_spx_v1_records_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2925,7 +2826,7 @@ func (x *UnknownOracle) String() string {
 func (*UnknownOracle) ProtoMessage() {}
 
 func (x *UnknownOracle) ProtoReflect() protoreflect.Message {
-	mi := &file_spx_v1_records_proto_msgTypes[26]
+	mi := &file_spx_v1_records_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2938,7 +2839,7 @@ func (x *UnknownOracle) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnknownOracle.ProtoReflect.Descriptor instead.
 func (*UnknownOracle) Descriptor() ([]byte, []int) {
-	return file_spx_v1_records_proto_rawDescGZIP(), []int{26}
+	return file_spx_v1_records_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *UnknownOracle) GetBase() *OracleBase {
@@ -2964,7 +2865,7 @@ type TokenAmount struct {
 
 func (x *TokenAmount) Reset() {
 	*x = TokenAmount{}
-	mi := &file_spx_v1_records_proto_msgTypes[27]
+	mi := &file_spx_v1_records_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2976,7 +2877,7 @@ func (x *TokenAmount) String() string {
 func (*TokenAmount) ProtoMessage() {}
 
 func (x *TokenAmount) ProtoReflect() protoreflect.Message {
-	mi := &file_spx_v1_records_proto_msgTypes[27]
+	mi := &file_spx_v1_records_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2989,7 +2890,7 @@ func (x *TokenAmount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TokenAmount.ProtoReflect.Descriptor instead.
 func (*TokenAmount) Descriptor() ([]byte, []int) {
-	return file_spx_v1_records_proto_rawDescGZIP(), []int{27}
+	return file_spx_v1_records_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *TokenAmount) GetKind() TokenAmountKind {
@@ -3048,7 +2949,7 @@ type RecipientAmount struct {
 
 func (x *RecipientAmount) Reset() {
 	*x = RecipientAmount{}
-	mi := &file_spx_v1_records_proto_msgTypes[28]
+	mi := &file_spx_v1_records_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3060,7 +2961,7 @@ func (x *RecipientAmount) String() string {
 func (*RecipientAmount) ProtoMessage() {}
 
 func (x *RecipientAmount) ProtoReflect() protoreflect.Message {
-	mi := &file_spx_v1_records_proto_msgTypes[28]
+	mi := &file_spx_v1_records_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3073,7 +2974,7 @@ func (x *RecipientAmount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecipientAmount.ProtoReflect.Descriptor instead.
 func (*RecipientAmount) Descriptor() ([]byte, []int) {
-	return file_spx_v1_records_proto_rawDescGZIP(), []int{28}
+	return file_spx_v1_records_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *RecipientAmount) GetRecipient() []byte {
@@ -3128,7 +3029,7 @@ type WithdrawConfig struct {
 
 func (x *WithdrawConfig) Reset() {
 	*x = WithdrawConfig{}
-	mi := &file_spx_v1_records_proto_msgTypes[29]
+	mi := &file_spx_v1_records_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3140,7 +3041,7 @@ func (x *WithdrawConfig) String() string {
 func (*WithdrawConfig) ProtoMessage() {}
 
 func (x *WithdrawConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_spx_v1_records_proto_msgTypes[29]
+	mi := &file_spx_v1_records_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3153,7 +3054,7 @@ func (x *WithdrawConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WithdrawConfig.ProtoReflect.Descriptor instead.
 func (*WithdrawConfig) Descriptor() ([]byte, []int) {
-	return file_spx_v1_records_proto_rawDescGZIP(), []int{29}
+	return file_spx_v1_records_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *WithdrawConfig) GetIncentive() []byte {
@@ -3179,7 +3080,7 @@ type BasicContract struct {
 
 func (x *BasicContract) Reset() {
 	*x = BasicContract{}
-	mi := &file_spx_v1_records_proto_msgTypes[30]
+	mi := &file_spx_v1_records_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3191,7 +3092,7 @@ func (x *BasicContract) String() string {
 func (*BasicContract) ProtoMessage() {}
 
 func (x *BasicContract) ProtoReflect() protoreflect.Message {
-	mi := &file_spx_v1_records_proto_msgTypes[30]
+	mi := &file_spx_v1_records_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3204,7 +3105,7 @@ func (x *BasicContract) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BasicContract.ProtoReflect.Descriptor instead.
 func (*BasicContract) Descriptor() ([]byte, []int) {
-	return file_spx_v1_records_proto_rawDescGZIP(), []int{30}
+	return file_spx_v1_records_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *BasicContract) GetParent() ParentEntityType {
@@ -3252,7 +3153,7 @@ type Relation struct {
 
 func (x *Relation) Reset() {
 	*x = Relation{}
-	mi := &file_spx_v1_records_proto_msgTypes[31]
+	mi := &file_spx_v1_records_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3264,7 +3165,7 @@ func (x *Relation) String() string {
 func (*Relation) ProtoMessage() {}
 
 func (x *Relation) ProtoReflect() protoreflect.Message {
-	mi := &file_spx_v1_records_proto_msgTypes[31]
+	mi := &file_spx_v1_records_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3277,7 +3178,7 @@ func (x *Relation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Relation.ProtoReflect.Descriptor instead.
 func (*Relation) Descriptor() ([]byte, []int) {
-	return file_spx_v1_records_proto_rawDescGZIP(), []int{31}
+	return file_spx_v1_records_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *Relation) GetRole() Role {
@@ -3388,7 +3289,7 @@ type KeyValue struct {
 
 func (x *KeyValue) Reset() {
 	*x = KeyValue{}
-	mi := &file_spx_v1_records_proto_msgTypes[32]
+	mi := &file_spx_v1_records_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3400,7 +3301,7 @@ func (x *KeyValue) String() string {
 func (*KeyValue) ProtoMessage() {}
 
 func (x *KeyValue) ProtoReflect() protoreflect.Message {
-	mi := &file_spx_v1_records_proto_msgTypes[32]
+	mi := &file_spx_v1_records_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3413,7 +3314,7 @@ func (x *KeyValue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KeyValue.ProtoReflect.Descriptor instead.
 func (*KeyValue) Descriptor() ([]byte, []int) {
-	return file_spx_v1_records_proto_rawDescGZIP(), []int{32}
+	return file_spx_v1_records_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *KeyValue) GetKey() string {
@@ -3447,7 +3348,7 @@ type Call struct {
 
 func (x *Call) Reset() {
 	*x = Call{}
-	mi := &file_spx_v1_records_proto_msgTypes[33]
+	mi := &file_spx_v1_records_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3459,7 +3360,7 @@ func (x *Call) String() string {
 func (*Call) ProtoMessage() {}
 
 func (x *Call) ProtoReflect() protoreflect.Message {
-	mi := &file_spx_v1_records_proto_msgTypes[33]
+	mi := &file_spx_v1_records_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3472,7 +3373,7 @@ func (x *Call) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Call.ProtoReflect.Descriptor instead.
 func (*Call) Descriptor() ([]byte, []int) {
-	return file_spx_v1_records_proto_rawDescGZIP(), []int{33}
+	return file_spx_v1_records_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *Call) GetIdx() uint32 {
@@ -3528,7 +3429,7 @@ type SwapDiversifierBalance struct {
 
 func (x *SwapDiversifierBalance) Reset() {
 	*x = SwapDiversifierBalance{}
-	mi := &file_spx_v1_records_proto_msgTypes[34]
+	mi := &file_spx_v1_records_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3540,7 +3441,7 @@ func (x *SwapDiversifierBalance) String() string {
 func (*SwapDiversifierBalance) ProtoMessage() {}
 
 func (x *SwapDiversifierBalance) ProtoReflect() protoreflect.Message {
-	mi := &file_spx_v1_records_proto_msgTypes[34]
+	mi := &file_spx_v1_records_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3553,7 +3454,7 @@ func (x *SwapDiversifierBalance) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SwapDiversifierBalance.ProtoReflect.Descriptor instead.
 func (*SwapDiversifierBalance) Descriptor() ([]byte, []int) {
-	return file_spx_v1_records_proto_rawDescGZIP(), []int{34}
+	return file_spx_v1_records_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *SwapDiversifierBalance) GetAccount() []byte {
@@ -3656,7 +3557,7 @@ type Event struct {
 
 func (x *Event) Reset() {
 	*x = Event{}
-	mi := &file_spx_v1_records_proto_msgTypes[35]
+	mi := &file_spx_v1_records_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3668,7 +3569,7 @@ func (x *Event) String() string {
 func (*Event) ProtoMessage() {}
 
 func (x *Event) ProtoReflect() protoreflect.Message {
-	mi := &file_spx_v1_records_proto_msgTypes[35]
+	mi := &file_spx_v1_records_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3681,7 +3582,7 @@ func (x *Event) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Event.ProtoReflect.Descriptor instead.
 func (*Event) Descriptor() ([]byte, []int) {
-	return file_spx_v1_records_proto_rawDescGZIP(), []int{35}
+	return file_spx_v1_records_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *Event) GetType() AccountEventType {
@@ -3863,7 +3764,7 @@ type FeedEntry struct {
 
 func (x *FeedEntry) Reset() {
 	*x = FeedEntry{}
-	mi := &file_spx_v1_records_proto_msgTypes[36]
+	mi := &file_spx_v1_records_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3875,7 +3776,7 @@ func (x *FeedEntry) String() string {
 func (*FeedEntry) ProtoMessage() {}
 
 func (x *FeedEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_spx_v1_records_proto_msgTypes[36]
+	mi := &file_spx_v1_records_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3888,7 +3789,7 @@ func (x *FeedEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FeedEntry.ProtoReflect.Descriptor instead.
 func (*FeedEntry) Descriptor() ([]byte, []int) {
-	return file_spx_v1_records_proto_rawDescGZIP(), []int{36}
+	return file_spx_v1_records_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *FeedEntry) GetContract() []byte {
@@ -3962,7 +3863,7 @@ type Contract struct {
 
 func (x *Contract) Reset() {
 	*x = Contract{}
-	mi := &file_spx_v1_records_proto_msgTypes[37]
+	mi := &file_spx_v1_records_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3974,7 +3875,7 @@ func (x *Contract) String() string {
 func (*Contract) ProtoMessage() {}
 
 func (x *Contract) ProtoReflect() protoreflect.Message {
-	mi := &file_spx_v1_records_proto_msgTypes[37]
+	mi := &file_spx_v1_records_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3987,7 +3888,7 @@ func (x *Contract) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Contract.ProtoReflect.Descriptor instead.
 func (*Contract) Descriptor() ([]byte, []int) {
-	return file_spx_v1_records_proto_rawDescGZIP(), []int{37}
+	return file_spx_v1_records_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *Contract) GetAddress() []byte {
@@ -4030,7 +3931,7 @@ type Token struct {
 
 func (x *Token) Reset() {
 	*x = Token{}
-	mi := &file_spx_v1_records_proto_msgTypes[38]
+	mi := &file_spx_v1_records_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4042,7 +3943,7 @@ func (x *Token) String() string {
 func (*Token) ProtoMessage() {}
 
 func (x *Token) ProtoReflect() protoreflect.Message {
-	mi := &file_spx_v1_records_proto_msgTypes[38]
+	mi := &file_spx_v1_records_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4055,7 +3956,7 @@ func (x *Token) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Token.ProtoReflect.Descriptor instead.
 func (*Token) Descriptor() ([]byte, []int) {
-	return file_spx_v1_records_proto_rawDescGZIP(), []int{38}
+	return file_spx_v1_records_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *Token) GetAddress() []byte {
@@ -4093,7 +3994,7 @@ type Directory_StreamInfo struct {
 
 func (x *Directory_StreamInfo) Reset() {
 	*x = Directory_StreamInfo{}
-	mi := &file_spx_v1_records_proto_msgTypes[39]
+	mi := &file_spx_v1_records_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4105,7 +4006,7 @@ func (x *Directory_StreamInfo) String() string {
 func (*Directory_StreamInfo) ProtoMessage() {}
 
 func (x *Directory_StreamInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_spx_v1_records_proto_msgTypes[39]
+	mi := &file_spx_v1_records_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4187,13 +4088,12 @@ const file_spx_v1_records_proto_rawDesc = "" +
 	"\x04type\x18\x01 \x01(\x0e2\x13.spx.v1.AccountTypeR\x04type\x12#\n" +
 	"\rcreated_block\x18\x02 \x01(\x04R\fcreatedBlock\x12!\n" +
 	"\flatest_block\x18\x03 \x01(\x04R\vlatestBlock\x12'\n" +
-	"\x0flatest_activity\x18\x04 \x01(\x04R\x0elatestActivity\"\xd7\x01\n" +
+	"\x0flatest_activity\x18\x04 \x01(\x04R\x0elatestActivity\"\xae\x01\n" +
 	"\tRecipient\x12\x18\n" +
 	"\aaccount\x18\x01 \x01(\fR\aaccount\x12\x10\n" +
 	"\x03idx\x18\x02 \x01(\rR\x03idx\x12\x1c\n" +
 	"\townership\x18\x03 \x01(\fR\townership\x126\n" +
-	"\faccount_type\x18\x04 \x01(\x0e2\x13.spx.v1.AccountTypeR\vaccountType\x12'\n" +
-	"\x0frecipient_count\x18\x05 \x01(\rR\x0erecipientCount\x12\x1f\n" +
+	"\faccount_type\x18\x04 \x01(\x0e2\x13.spx.v1.AccountTypeR\vaccountType\x12\x1f\n" +
 	"\vsince_block\x18\x06 \x01(\x04R\n" +
 	"sinceBlock\"\xa0\x05\n" +
 	"\x05Split\x120\n" +
@@ -4217,15 +4117,14 @@ const file_spx_v1_records_proto_rawDesc = "" +
 	"\x17pending_controller_type\x18\r \x01(\x0e2\x13.spx.v1.AccountTypeR\x15pendingControllerType\x12!\n" +
 	"\fliquid_split\x18\x0e \x01(\fR\vliquidSplit\x12#\n" +
 	"\rchanged_block\x18\x0f \x01(\x04R\fchangedBlockB\a\n" +
-	"\x05_salt\"\xab\x02\n" +
+	"\x05_salt\"\x82\x02\n" +
 	"\aTranche\x12\x10\n" +
 	"\x03idx\x18\x01 \x01(\rR\x03idx\x12!\n" +
 	"\fstart_amount\x18\x02 \x01(\fR\vstartAmount\x12\x17\n" +
 	"\x04size\x18\x03 \x01(\fH\x00R\x04size\x88\x01\x01\x12%\n" +
 	"\x0eclaimed_amount\x18\x04 \x01(\fR\rclaimedAmount\x12\x1c\n" +
 	"\trecipient\x18\x05 \x01(\fR\trecipient\x12:\n" +
-	"\x0erecipient_type\x18\x06 \x01(\x0e2\x13.spx.v1.AccountTypeR\rrecipientType\x12'\n" +
-	"\x0frecipient_count\x18\a \x01(\rR\x0erecipientCount\x12\x1f\n" +
+	"\x0erecipient_type\x18\x06 \x01(\x0e2\x13.spx.v1.AccountTypeR\rrecipientType\x12\x1f\n" +
 	"\vsince_block\x18\b \x01(\x04R\n" +
 	"sinceBlockB\a\n" +
 	"\x05_size\"\xd8\x02\n" +
@@ -4243,20 +4142,18 @@ const file_spx_v1_records_proto_rawDesc = "" +
 	"\ftotal_amount\x18\x03 \x01(\fR\vtotalAmount\x12\x1d\n" +
 	"\n" +
 	"start_time\x18\x04 \x01(\x04R\tstartTime\x12%\n" +
-	"\x0eclaimed_amount\x18\x05 \x01(\fR\rclaimedAmount\"\xcb\x02\n" +
+	"\x0eclaimed_amount\x18\x05 \x01(\fR\rclaimedAmount\"\x8b\x02\n" +
 	"\aVesting\x120\n" +
 	"\x06parent\x18\x01 \x01(\x0e2\x18.spx.v1.ParentEntityTypeR\x06parent\x12\x16\n" +
 	"\x06period\x18\x02 \x01(\fR\x06period\x12 \n" +
 	"\vbeneficiary\x18\x03 \x01(\fR\vbeneficiary\x12/\n" +
 	"\astreams\x18\x04 \x03(\v2\x15.spx.v1.VestingStreamR\astreams\x12>\n" +
-	"\x10beneficiary_type\x18\x05 \x01(\x0e2\x13.spx.v1.AccountTypeR\x0fbeneficiaryType\x12>\n" +
-	"\x1bbeneficiary_recipient_count\x18\x06 \x01(\rR\x19beneficiaryRecipientCount\x12#\n" +
-	"\rchanged_block\x18\a \x01(\x04R\fchangedBlock\"\xc2\x01\n" +
+	"\x10beneficiary_type\x18\x05 \x01(\x0e2\x13.spx.v1.AccountTypeR\x0fbeneficiaryType\x12#\n" +
+	"\rchanged_block\x18\a \x01(\x04R\fchangedBlock\"\x99\x01\n" +
 	"\x06Holder\x12\x18\n" +
 	"\aaccount\x18\x01 \x01(\fR\aaccount\x12\x1c\n" +
 	"\townership\x18\x02 \x01(\fR\townership\x126\n" +
-	"\faccount_type\x18\x03 \x01(\x0e2\x13.spx.v1.AccountTypeR\vaccountType\x12'\n" +
-	"\x0frecipient_count\x18\x04 \x01(\rR\x0erecipientCount\x12\x1f\n" +
+	"\faccount_type\x18\x03 \x01(\x0e2\x13.spx.v1.AccountTypeR\vaccountType\x12\x1f\n" +
 	"\vsince_block\x18\x05 \x01(\x04R\n" +
 	"sinceBlock\"\xbf\x02\n" +
 	"\vLiquidSplit\x120\n" +
@@ -4276,7 +4173,7 @@ const file_spx_v1_records_proto_rawDesc = "" +
 	"inputToken\x12!\n" +
 	"\finput_amount\x18\x02 \x01(\fR\vinputAmount\x12!\n" +
 	"\foutput_token\x18\x03 \x01(\fR\voutputToken\x12#\n" +
-	"\routput_amount\x18\x04 \x01(\fR\foutputAmount\"\x86\x05\n" +
+	"\routput_amount\x18\x04 \x01(\fR\foutputAmount\"\xd0\x04\n" +
 	"\aSwapper\x120\n" +
 	"\x06parent\x18\x01 \x01(\x0e2\x18.spx.v1.ParentEntityTypeR\x06parent\x12\x14\n" +
 	"\x05owner\x18\x02 \x01(\fR\x05owner\x12\x16\n" +
@@ -4292,12 +4189,8 @@ const file_spx_v1_records_proto_rawDesc = "" +
 	" \x01(\x0e2\x13.spx.v1.AccountTypeR\townerType\x12>\n" +
 	"\x10beneficiary_type\x18\v \x01(\x0e2\x13.spx.v1.AccountTypeR\x0fbeneficiaryType\x123\n" +
 	"\voracle_type\x18\f \x01(\x0e2\x12.spx.v1.OracleTypeR\n" +
-	"oracleType\x124\n" +
-	"\foracle_pairs\x18\r \x03(\v2\x11.spx.v1.TokenPairR\voraclePairs\x12#\n" +
-	"\rchanged_block\x18\x0e \x01(\x04R\fchangedBlock\"5\n" +
-	"\tTokenPair\x12\x12\n" +
-	"\x04base\x18\x01 \x01(\fR\x04base\x12\x14\n" +
-	"\x05quote\x18\x02 \x01(\fR\x05quote\":\n" +
+	"oracleType\x12#\n" +
+	"\rchanged_block\x18\x0e \x01(\x04R\fchangedBlock\":\n" +
 	"\n" +
 	"TokenValue\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\fR\x05token\x12\x16\n" +
@@ -4546,7 +4439,7 @@ const file_spx_v1_records_proto_rawDesc = "" +
 	"\x1aTOKEN_AMOUNT_KIND_EARNINGS\x10\x02\x12\x1f\n" +
 	"\x1bTOKEN_AMOUNT_KIND_WITHDRAWN\x10\x03\x12\x1f\n" +
 	"\x1bTOKEN_AMOUNT_KIND_DEPOSITED\x10\x04\x12!\n" +
-	"\x1dTOKEN_AMOUNT_KIND_DISTRIBUTED\x10\x05*\xff\x01\n" +
+	"\x1dTOKEN_AMOUNT_KIND_DISTRIBUTED\x10\x05*\xee\x01\n" +
 	"\x04Role\x12\x14\n" +
 	"\x10ROLE_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eROLE_RECIPIENT\x10\x01\x12\x13\n" +
@@ -4558,9 +4451,7 @@ const file_spx_v1_records_proto_rawDesc = "" +
 	"\x11ROLE_PASS_THROUGH\x10\x06\x12\x0f\n" +
 	"\vROLE_HOLDER\x10\a\x12\x1a\n" +
 	"\x16ROLE_TRANCHE_RECIPIENT\x10\b\x12 \n" +
-	"\x1cROLE_NON_WATERFALL_RECIPIENT\x10\t\x12\x0f\n" +
-	"\vROLE_ORACLE\x10\n" +
-	"B0Z.github.com/pk910/splits-explorer/indexer/spxpbb\x06proto3"
+	"\x1cROLE_NON_WATERFALL_RECIPIENT\x10\tB0Z.github.com/pk910/splits-explorer/indexer/spxpbb\x06proto3"
 
 var (
 	file_spx_v1_records_proto_rawDescOnce sync.Once
@@ -4575,7 +4466,7 @@ func file_spx_v1_records_proto_rawDescGZIP() []byte {
 }
 
 var file_spx_v1_records_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
-var file_spx_v1_records_proto_msgTypes = make([]protoimpl.MessageInfo, 40)
+var file_spx_v1_records_proto_msgTypes = make([]protoimpl.MessageInfo, 39)
 var file_spx_v1_records_proto_goTypes = []any{
 	(AccountType)(0),               // 0: spx.v1.AccountType
 	(ParentEntityType)(0),          // 1: spx.v1.ParentEntityType
@@ -4600,48 +4491,47 @@ var file_spx_v1_records_proto_goTypes = []any{
 	(*PairOverride)(nil),           // 20: spx.v1.PairOverride
 	(*SwapBalance)(nil),            // 21: spx.v1.SwapBalance
 	(*Swapper)(nil),                // 22: spx.v1.Swapper
-	(*TokenPair)(nil),              // 23: spx.v1.TokenPair
-	(*TokenValue)(nil),             // 24: spx.v1.TokenValue
-	(*PassThroughSwapBalance)(nil), // 25: spx.v1.PassThroughSwapBalance
-	(*PassThroughWallet)(nil),      // 26: spx.v1.PassThroughWallet
-	(*OracleBase)(nil),             // 27: spx.v1.OracleBase
-	(*UniV3PairDetail)(nil),        // 28: spx.v1.UniV3PairDetail
-	(*UniV3Oracle)(nil),            // 29: spx.v1.UniV3Oracle
-	(*ChainlinkFeed)(nil),          // 30: spx.v1.ChainlinkFeed
-	(*ChainlinkPairDetail)(nil),    // 31: spx.v1.ChainlinkPairDetail
-	(*ChainlinkOracle)(nil),        // 32: spx.v1.ChainlinkOracle
-	(*UnknownOracle)(nil),          // 33: spx.v1.UnknownOracle
-	(*TokenAmount)(nil),            // 34: spx.v1.TokenAmount
-	(*RecipientAmount)(nil),        // 35: spx.v1.RecipientAmount
-	(*WithdrawConfig)(nil),         // 36: spx.v1.WithdrawConfig
-	(*BasicContract)(nil),          // 37: spx.v1.BasicContract
-	(*Relation)(nil),               // 38: spx.v1.Relation
-	(*KeyValue)(nil),               // 39: spx.v1.KeyValue
-	(*Call)(nil),                   // 40: spx.v1.Call
-	(*SwapDiversifierBalance)(nil), // 41: spx.v1.SwapDiversifierBalance
-	(*Event)(nil),                  // 42: spx.v1.Event
-	(*FeedEntry)(nil),              // 43: spx.v1.FeedEntry
-	(*Contract)(nil),               // 44: spx.v1.Contract
-	(*Token)(nil),                  // 45: spx.v1.Token
-	(*Directory_StreamInfo)(nil),   // 46: spx.v1.Directory.StreamInfo
+	(*TokenValue)(nil),             // 23: spx.v1.TokenValue
+	(*PassThroughSwapBalance)(nil), // 24: spx.v1.PassThroughSwapBalance
+	(*PassThroughWallet)(nil),      // 25: spx.v1.PassThroughWallet
+	(*OracleBase)(nil),             // 26: spx.v1.OracleBase
+	(*UniV3PairDetail)(nil),        // 27: spx.v1.UniV3PairDetail
+	(*UniV3Oracle)(nil),            // 28: spx.v1.UniV3Oracle
+	(*ChainlinkFeed)(nil),          // 29: spx.v1.ChainlinkFeed
+	(*ChainlinkPairDetail)(nil),    // 30: spx.v1.ChainlinkPairDetail
+	(*ChainlinkOracle)(nil),        // 31: spx.v1.ChainlinkOracle
+	(*UnknownOracle)(nil),          // 32: spx.v1.UnknownOracle
+	(*TokenAmount)(nil),            // 33: spx.v1.TokenAmount
+	(*RecipientAmount)(nil),        // 34: spx.v1.RecipientAmount
+	(*WithdrawConfig)(nil),         // 35: spx.v1.WithdrawConfig
+	(*BasicContract)(nil),          // 36: spx.v1.BasicContract
+	(*Relation)(nil),               // 37: spx.v1.Relation
+	(*KeyValue)(nil),               // 38: spx.v1.KeyValue
+	(*Call)(nil),                   // 39: spx.v1.Call
+	(*SwapDiversifierBalance)(nil), // 40: spx.v1.SwapDiversifierBalance
+	(*Event)(nil),                  // 41: spx.v1.Event
+	(*FeedEntry)(nil),              // 42: spx.v1.FeedEntry
+	(*Contract)(nil),               // 43: spx.v1.Contract
+	(*Token)(nil),                  // 44: spx.v1.Token
+	(*Directory_StreamInfo)(nil),   // 45: spx.v1.Directory.StreamInfo
 }
 var file_spx_v1_records_proto_depIdxs = []int32{
-	46, // 0: spx.v1.Directory.streams:type_name -> spx.v1.Directory.StreamInfo
+	45, // 0: spx.v1.Directory.streams:type_name -> spx.v1.Directory.StreamInfo
 	11, // 1: spx.v1.StateRecord.account:type_name -> spx.v1.Account
 	13, // 2: spx.v1.StateRecord.split:type_name -> spx.v1.Split
 	15, // 3: spx.v1.StateRecord.waterfall:type_name -> spx.v1.Waterfall
 	17, // 4: spx.v1.StateRecord.vesting:type_name -> spx.v1.Vesting
 	19, // 5: spx.v1.StateRecord.liquid_split:type_name -> spx.v1.LiquidSplit
 	22, // 6: spx.v1.StateRecord.swapper:type_name -> spx.v1.Swapper
-	26, // 7: spx.v1.StateRecord.pass_through_wallet:type_name -> spx.v1.PassThroughWallet
-	29, // 8: spx.v1.StateRecord.univ3_oracle:type_name -> spx.v1.UniV3Oracle
-	32, // 9: spx.v1.StateRecord.chainlink_oracle:type_name -> spx.v1.ChainlinkOracle
-	33, // 10: spx.v1.StateRecord.unknown_oracle:type_name -> spx.v1.UnknownOracle
-	34, // 11: spx.v1.StateRecord.token_amount:type_name -> spx.v1.TokenAmount
-	36, // 12: spx.v1.StateRecord.withdraw_config:type_name -> spx.v1.WithdrawConfig
-	37, // 13: spx.v1.StateRecord.basic_contract:type_name -> spx.v1.BasicContract
+	25, // 7: spx.v1.StateRecord.pass_through_wallet:type_name -> spx.v1.PassThroughWallet
+	28, // 8: spx.v1.StateRecord.univ3_oracle:type_name -> spx.v1.UniV3Oracle
+	31, // 9: spx.v1.StateRecord.chainlink_oracle:type_name -> spx.v1.ChainlinkOracle
+	32, // 10: spx.v1.StateRecord.unknown_oracle:type_name -> spx.v1.UnknownOracle
+	33, // 11: spx.v1.StateRecord.token_amount:type_name -> spx.v1.TokenAmount
+	35, // 12: spx.v1.StateRecord.withdraw_config:type_name -> spx.v1.WithdrawConfig
+	36, // 13: spx.v1.StateRecord.basic_contract:type_name -> spx.v1.BasicContract
 	10, // 14: spx.v1.StateRecord.delete:type_name -> spx.v1.Delete
-	35, // 15: spx.v1.StateRecord.recipient_amount:type_name -> spx.v1.RecipientAmount
+	34, // 15: spx.v1.StateRecord.recipient_amount:type_name -> spx.v1.RecipientAmount
 	5,  // 16: spx.v1.StateKey.kind:type_name -> spx.v1.TokenAmountKind
 	9,  // 17: spx.v1.Delete.key:type_name -> spx.v1.StateKey
 	0,  // 18: spx.v1.Account.type:type_name -> spx.v1.AccountType
@@ -4661,48 +4551,47 @@ var file_spx_v1_records_proto_depIdxs = []int32{
 	0,  // 32: spx.v1.Holder.account_type:type_name -> spx.v1.AccountType
 	1,  // 33: spx.v1.LiquidSplit.parent:type_name -> spx.v1.ParentEntityType
 	18, // 34: spx.v1.LiquidSplit.holders:type_name -> spx.v1.Holder
-	24, // 35: spx.v1.LiquidSplit.split_distributions:type_name -> spx.v1.TokenValue
+	23, // 35: spx.v1.LiquidSplit.split_distributions:type_name -> spx.v1.TokenValue
 	1,  // 36: spx.v1.Swapper.parent:type_name -> spx.v1.ParentEntityType
 	20, // 37: spx.v1.Swapper.overrides:type_name -> spx.v1.PairOverride
 	21, // 38: spx.v1.Swapper.swap_balances:type_name -> spx.v1.SwapBalance
 	0,  // 39: spx.v1.Swapper.owner_type:type_name -> spx.v1.AccountType
 	0,  // 40: spx.v1.Swapper.beneficiary_type:type_name -> spx.v1.AccountType
 	3,  // 41: spx.v1.Swapper.oracle_type:type_name -> spx.v1.OracleType
-	23, // 42: spx.v1.Swapper.oracle_pairs:type_name -> spx.v1.TokenPair
-	24, // 43: spx.v1.PassThroughSwapBalance.outputs:type_name -> spx.v1.TokenValue
-	1,  // 44: spx.v1.PassThroughWallet.parent:type_name -> spx.v1.ParentEntityType
-	25, // 45: spx.v1.PassThroughWallet.swap_balances:type_name -> spx.v1.PassThroughSwapBalance
-	0,  // 46: spx.v1.PassThroughWallet.owner_type:type_name -> spx.v1.AccountType
-	0,  // 47: spx.v1.PassThroughWallet.pass_through_account_type:type_name -> spx.v1.AccountType
-	3,  // 48: spx.v1.OracleBase.type:type_name -> spx.v1.OracleType
-	27, // 49: spx.v1.UniV3Oracle.base:type_name -> spx.v1.OracleBase
-	28, // 50: spx.v1.UniV3Oracle.pair_details:type_name -> spx.v1.UniV3PairDetail
-	30, // 51: spx.v1.ChainlinkPairDetail.feeds:type_name -> spx.v1.ChainlinkFeed
-	27, // 52: spx.v1.ChainlinkOracle.base:type_name -> spx.v1.OracleBase
-	31, // 53: spx.v1.ChainlinkOracle.pair_details:type_name -> spx.v1.ChainlinkPairDetail
-	27, // 54: spx.v1.UnknownOracle.base:type_name -> spx.v1.OracleBase
-	5,  // 55: spx.v1.TokenAmount.kind:type_name -> spx.v1.TokenAmountKind
-	1,  // 56: spx.v1.BasicContract.parent:type_name -> spx.v1.ParentEntityType
-	6,  // 57: spx.v1.Relation.role:type_name -> spx.v1.Role
-	0,  // 58: spx.v1.Relation.contract_type:type_name -> spx.v1.AccountType
-	1,  // 59: spx.v1.Relation.parent:type_name -> spx.v1.ParentEntityType
-	2,  // 60: spx.v1.Relation.direction:type_name -> spx.v1.DistributeDirection
-	4,  // 61: spx.v1.Event.type:type_name -> spx.v1.AccountEventType
-	42, // 62: spx.v1.Event.upstream_event:type_name -> spx.v1.Event
-	39, // 63: spx.v1.Event.data:type_name -> spx.v1.KeyValue
-	40, // 64: spx.v1.Event.calls:type_name -> spx.v1.Call
-	24, // 65: spx.v1.Event.balances:type_name -> spx.v1.TokenValue
-	42, // 66: spx.v1.Event.children:type_name -> spx.v1.Event
-	41, // 67: spx.v1.Event.swap_balances:type_name -> spx.v1.SwapDiversifierBalance
-	0,  // 68: spx.v1.Event.upstream_account_type:type_name -> spx.v1.AccountType
-	0,  // 69: spx.v1.FeedEntry.account_type:type_name -> spx.v1.AccountType
-	0,  // 70: spx.v1.Contract.type:type_name -> spx.v1.AccountType
-	3,  // 71: spx.v1.Contract.oracle:type_name -> spx.v1.OracleType
-	72, // [72:72] is the sub-list for method output_type
-	72, // [72:72] is the sub-list for method input_type
-	72, // [72:72] is the sub-list for extension type_name
-	72, // [72:72] is the sub-list for extension extendee
-	0,  // [0:72] is the sub-list for field type_name
+	23, // 42: spx.v1.PassThroughSwapBalance.outputs:type_name -> spx.v1.TokenValue
+	1,  // 43: spx.v1.PassThroughWallet.parent:type_name -> spx.v1.ParentEntityType
+	24, // 44: spx.v1.PassThroughWallet.swap_balances:type_name -> spx.v1.PassThroughSwapBalance
+	0,  // 45: spx.v1.PassThroughWallet.owner_type:type_name -> spx.v1.AccountType
+	0,  // 46: spx.v1.PassThroughWallet.pass_through_account_type:type_name -> spx.v1.AccountType
+	3,  // 47: spx.v1.OracleBase.type:type_name -> spx.v1.OracleType
+	26, // 48: spx.v1.UniV3Oracle.base:type_name -> spx.v1.OracleBase
+	27, // 49: spx.v1.UniV3Oracle.pair_details:type_name -> spx.v1.UniV3PairDetail
+	29, // 50: spx.v1.ChainlinkPairDetail.feeds:type_name -> spx.v1.ChainlinkFeed
+	26, // 51: spx.v1.ChainlinkOracle.base:type_name -> spx.v1.OracleBase
+	30, // 52: spx.v1.ChainlinkOracle.pair_details:type_name -> spx.v1.ChainlinkPairDetail
+	26, // 53: spx.v1.UnknownOracle.base:type_name -> spx.v1.OracleBase
+	5,  // 54: spx.v1.TokenAmount.kind:type_name -> spx.v1.TokenAmountKind
+	1,  // 55: spx.v1.BasicContract.parent:type_name -> spx.v1.ParentEntityType
+	6,  // 56: spx.v1.Relation.role:type_name -> spx.v1.Role
+	0,  // 57: spx.v1.Relation.contract_type:type_name -> spx.v1.AccountType
+	1,  // 58: spx.v1.Relation.parent:type_name -> spx.v1.ParentEntityType
+	2,  // 59: spx.v1.Relation.direction:type_name -> spx.v1.DistributeDirection
+	4,  // 60: spx.v1.Event.type:type_name -> spx.v1.AccountEventType
+	41, // 61: spx.v1.Event.upstream_event:type_name -> spx.v1.Event
+	38, // 62: spx.v1.Event.data:type_name -> spx.v1.KeyValue
+	39, // 63: spx.v1.Event.calls:type_name -> spx.v1.Call
+	23, // 64: spx.v1.Event.balances:type_name -> spx.v1.TokenValue
+	41, // 65: spx.v1.Event.children:type_name -> spx.v1.Event
+	40, // 66: spx.v1.Event.swap_balances:type_name -> spx.v1.SwapDiversifierBalance
+	0,  // 67: spx.v1.Event.upstream_account_type:type_name -> spx.v1.AccountType
+	0,  // 68: spx.v1.FeedEntry.account_type:type_name -> spx.v1.AccountType
+	0,  // 69: spx.v1.Contract.type:type_name -> spx.v1.AccountType
+	3,  // 70: spx.v1.Contract.oracle:type_name -> spx.v1.OracleType
+	71, // [71:71] is the sub-list for method output_type
+	71, // [71:71] is the sub-list for method input_type
+	71, // [71:71] is the sub-list for extension type_name
+	71, // [71:71] is the sub-list for extension extendee
+	0,  // [0:71] is the sub-list for field type_name
 }
 
 func init() { file_spx_v1_records_proto_init() }
@@ -4729,18 +4618,18 @@ func file_spx_v1_records_proto_init() {
 	}
 	file_spx_v1_records_proto_msgTypes[6].OneofWrappers = []any{}
 	file_spx_v1_records_proto_msgTypes[7].OneofWrappers = []any{}
-	file_spx_v1_records_proto_msgTypes[20].OneofWrappers = []any{}
-	file_spx_v1_records_proto_msgTypes[22].OneofWrappers = []any{}
-	file_spx_v1_records_proto_msgTypes[25].OneofWrappers = []any{}
-	file_spx_v1_records_proto_msgTypes[35].OneofWrappers = []any{}
-	file_spx_v1_records_proto_msgTypes[38].OneofWrappers = []any{}
+	file_spx_v1_records_proto_msgTypes[19].OneofWrappers = []any{}
+	file_spx_v1_records_proto_msgTypes[21].OneofWrappers = []any{}
+	file_spx_v1_records_proto_msgTypes[24].OneofWrappers = []any{}
+	file_spx_v1_records_proto_msgTypes[34].OneofWrappers = []any{}
+	file_spx_v1_records_proto_msgTypes[37].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_spx_v1_records_proto_rawDesc), len(file_spx_v1_records_proto_rawDesc)),
 			NumEnums:      7,
-			NumMessages:   40,
+			NumMessages:   39,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -198,8 +198,6 @@ message Recipient {
   // Account type of the recipient when this record was written, kept current when the
   // address changes type. Unspecified if the address has no account record.
   AccountType account_type = 4;
-  // Number of recipients of that address if it is a split.
-  uint32 recipient_count = 5;
   // Block in which this recipient's entry last changed.
   uint64 since_block = 6;
 }
@@ -241,7 +239,6 @@ message Tranche {
   // Account type of the recipient when this record was written, kept current when the
   // address changes type. Unspecified if the address has no account record.
   AccountType recipient_type = 6;
-  uint32 recipient_count = 7;
   // Block in which this tranche last changed.
   uint64 since_block = 8;
 }
@@ -271,7 +268,6 @@ message Vesting {
   bytes beneficiary = 3;
   repeated VestingStream streams = 4;
   AccountType beneficiary_type = 5;
-  uint32 beneficiary_recipient_count = 6;
   uint64 changed_block = 7;
 }
 
@@ -281,7 +277,6 @@ message Holder {
   // Account type of the holder when this record was written, kept current when the
   // address changes type. Unspecified if the address has no account record.
   AccountType account_type = 3;
-  uint32 recipient_count = 4;
   // Block in which this holder's entry last changed.
   uint64 since_block = 5;
 }
@@ -323,16 +318,10 @@ message Swapper {
   repeated SwapBalance swap_balances = 9;
   AccountType owner_type = 10;
   AccountType beneficiary_type = 11;
-  // The oracle's type and the token pairs it knows: a copy from the
-  // oracle's own record.
+  // The oracle's type: a copy from the oracle's own record. The pairs an
+  // oracle knows are read from the oracle's object.
   OracleType oracle_type = 12;
-  repeated TokenPair oracle_pairs = 13;
   uint64 changed_block = 14;
-}
-
-message TokenPair {
-  bytes base = 1;
-  bytes quote = 2;
 }
 
 message TokenValue {
@@ -468,10 +457,6 @@ enum Role {
   ROLE_HOLDER = 7;
   ROLE_TRANCHE_RECIPIENT = 8;
   ROLE_NON_WATERFALL_RECIPIENT = 9;
-  // The address is the oracle a swapper uses. Oracles are not accounts;
-  // this relation is how a change of an oracle finds the swappers that
-  // carry a copy of its pairs.
-  ROLE_ORACLE = 10;
 }
 
 // Relation says that this address has a role in a contract. Relations are

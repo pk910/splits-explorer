@@ -87,10 +87,9 @@ func newCopyWorld() *copyWorld {
 		},
 	}}}
 
-	oracleType, pairs := copies.OraclePairs(oracle)
 	swapper := &spxpb.StateRecord{Record: &spxpb.StateRecord_Swapper{Swapper: &spxpb.Swapper{
 		Owner: cwUser, Beneficiary: cwSplit, Oracle: cwOracle, ChangedBlock: 16,
-		OracleType: oracleType, OraclePairs: pairs,
+		OracleType: copies.OracleType(oracle),
 	}}}
 
 	w.records[string(cwSplit)] = []*spxpb.StateRecord{
@@ -121,19 +120,10 @@ func newCopyWorld() *copyWorld {
 		}}},
 	}
 
-	lookup := func(address []byte) copies.Info {
-		return copies.InfoOf(w.accounts[string(address)], split.GetSplit())
-	}
-
 	for _, address := range [][]byte{cwSplit, cwLiquid, cwVesting, cwSwapper} {
 		record := w.records[string(address)][0]
-		copies.Fill(record, func(named []byte) copies.Info {
-			info := lookup(named)
-			if string(named) != string(cwSplit) {
-				info.RecipientCount = 0
-			}
-
-			return info
+		copies.Fill(record, func(named []byte) spxpb.AccountType {
+			return w.accounts[string(named)].GetType()
 		})
 
 		for _, target := range copies.Relations(address, w.accounts[string(address)], record) {
@@ -226,16 +216,16 @@ func TestCopiesEqualOriginals(t *testing.T) {
 	}{
 		{"a recipient's account type", func(w *copyWorld) {
 			split(w).Recipients[1].AccountType = spxpb.AccountType_ACCOUNT_TYPE_USER
-		}, "account type or recipient count"},
-		{"a beneficiary's recipient count", func(w *copyWorld) {
-			w.records[string(cwVesting)][0].GetVesting().BeneficiaryRecipientCount = 3
-		}, "account type or recipient count"},
+		}, "an account type that is not that address's"},
+		{"a beneficiary's account type", func(w *copyWorld) {
+			w.records[string(cwVesting)][0].GetVesting().BeneficiaryType = spxpb.AccountType_ACCOUNT_TYPE_USER
+		}, "an account type that is not that address's"},
 		{"a holder's account type", func(w *copyWorld) {
 			liquid(w).Holders[0].AccountType = spxpb.AccountType_ACCOUNT_TYPE_SPLIT
-		}, "account type or recipient count"},
+		}, "an account type that is not that address's"},
 		{"a swapper owner's type", func(w *copyWorld) {
 			swapper(w).OwnerType = spxpb.AccountType_ACCOUNT_TYPE_VESTING
-		}, "account type or recipient count"},
+		}, "an account type that is not that address's"},
 		{"a relation's contract type", func(w *copyWorld) {
 			w.relation(cwUser, spxpb.Role_ROLE_RECIPIENT).ContractType = spxpb.AccountType_ACCOUNT_TYPE_SPLIT
 		}, "relation ROLE_RECIPIENT to 0x0000000000000000000000000000000000000001 differs"},
@@ -258,8 +248,8 @@ func TestCopiesEqualOriginals(t *testing.T) {
 			w.relation(cwVesting, spxpb.Role_ROLE_RECIPIENT).DistributorFee = nil
 		}, "relation ROLE_RECIPIENT"},
 		{"a missing relation", func(w *copyWorld) {
-			w.relations[string(cwOracle)] = nil
-		}, "relation ROLE_ORACLE to 0x0000000000000000000000000000000000000005 is missing"},
+			w.relations[string(cwSplit)] = nil
+		}, "is missing"},
 		{"a relation without origin", func(w *copyWorld) {
 			w.relations[string(cwVesting)] = append(w.relations[string(cwVesting)],
 				&spxpb.Relation{Role: spxpb.Role_ROLE_OWNER, Contract: cwSwapper})
@@ -270,12 +260,9 @@ func TestCopiesEqualOriginals(t *testing.T) {
 		{"the liquid split's distributions", func(w *copyWorld) {
 			liquid(w).SplitDistributions[0].Amount = []byte{51}
 		}, "copy of its payout split's distributions differs"},
-		{"the swapper's oracle pairs", func(w *copyWorld) {
-			swapper(w).OraclePairs = swapper(w).OraclePairs[:1]
-		}, "copy of its oracle's type and pairs differs"},
 		{"the swapper's oracle type", func(w *copyWorld) {
 			swapper(w).OracleType = spxpb.OracleType_ORACLE_TYPE_CHAINLINK
-		}, "copy of its oracle's type and pairs differs"},
+		}, "copy of its oracle's type differs"},
 		{"a split's recipient amount", func(w *copyWorld) {
 			w.records[string(cwSplit)][1] = &spxpb.StateRecord{Record: &spxpb.StateRecord_RecipientAmount{
 				RecipientAmount: &spxpb.RecipientAmount{Recipient: cwUser, Token: cwToken, Earned: []byte{6}},

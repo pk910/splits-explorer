@@ -141,18 +141,16 @@ original, and `verify` checks that every copy equals its original.
 
 In the state of a contract account:
 
-- **Account types and recipient counts.** Next to every address a contract record
-  names there is that address's account type, and for recipients, holders, tranche
-  recipients and a vesting beneficiary also the number of its recipients if it is a
-  split: `Recipient.account_type` and `.recipient_count`, the same on `Holder` and
-  `Tranche` (`recipient_type`), `Vesting.beneficiary_type` and
-  `.beneficiary_recipient_count`, and the plain types `Split.controller_type`,
+- **Account types.** Next to every address a contract record names there is that
+  address's account type: `Recipient.account_type`, `Holder.account_type`,
+  `Tranche.recipient_type`, `Vesting.beneficiary_type`, `Split.controller_type`,
   `Split.pending_controller_type`, `Waterfall.non_waterfall_recipient_type`,
   `Swapper.owner_type`, `Swapper.beneficiary_type`, `PassThroughWallet.owner_type`,
   `PassThroughWallet.pass_through_account_type`. The type is unspecified for an
   address without an account record. When an address turns from a user into a
-  contract, or a split's number of recipients changes, the records that name it are
-  rewritten.
+  contract, the records that name it are rewritten; that happens at most once per
+  address. Nothing else about a named address is copied. In particular the number
+  of recipients of a named split is not: a reader that needs it opens that split.
 - **Recipient amounts.** In a split, one `RecipientAmount` per (recipient, token):
   what that address has earned from the split and withdrawn from it, copied from the
   address's own `EARNINGS` and `WITHDRAWN` token amounts whose contract is the split.
@@ -164,8 +162,9 @@ In the state of a contract account:
   the payout split of.
 - **A liquid split's distributions.** `LiquidSplit.split_distributions`: what the
   split behind it has distributed, per token.
-- **A swapper's oracle.** `Swapper.oracle_type` and `Swapper.oracle_pairs`: the type
-  of its oracle and the token pairs (base, quote) that oracle knows.
+- **A swapper's oracle.** `Swapper.oracle_type`: the type of its oracle. The token
+  pairs an oracle knows are not copied; a reader takes them from the oracle's own
+  object (`v1/{chain}/a/{oracle}`).
 
 `changed_block` on a contract record is the block in which the contract's own settings
 last changed; `since_block` on a recipient, holder or tranche is the block in which
@@ -202,14 +201,13 @@ writes to the contract's object and to the objects of the addresses it files eve
 under, and nowhere else. Only rare changes of configuration rewrite objects they would
 not otherwise touch: a contract's pause, fee, owner or controller, recipients or parent
 kind rewrite the relations of the related addresses; an address that turns from a user
-into a contract, or a split whose number of recipients changes, rewrites the records
-that name it; a change of an oracle rewrites the swappers that use it.
+into a contract rewrites the records that name it. A change of an oracle writes to the
+oracle's object only.
 
 Not copied: the contract's balances and distribution totals.
 
-Role `ORACLE` is the reverse link from an oracle's address to the swappers that use
-it. Oracles are not accounts; the relation exists so that a change of an oracle finds
-the swappers that carry a copy of its pairs.
+There is no relation from an oracle to the swappers that use it; a swapper names its
+oracle in `Swapper.oracle`.
 
 ### 3.4 evt
 
