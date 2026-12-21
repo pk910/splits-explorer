@@ -52,14 +52,15 @@ export const TransactionPendingMessage = ({
 }
 
 // Keeps a confirmation on screen until the user dismisses it, for changes the
-// snapshot won't show: a new contract's address, or a split's new recipients.
+// Explorer shows only later, once their block is final: a new contract's
+// address, or a split's new recipients.
 export const UNTIL_DISMISSED = {
   duration: Infinity,
   action: { label: 'Dismiss', onClick: () => undefined },
 }
 
-// Shown once the receipt confirms a transaction. The database is a snapshot
-// and won't show the transaction or what it changed.
+// Shown once the receipt confirms a transaction. Only final blocks are
+// indexed, so the Explorer shows the transaction and what it changed later.
 export const TransactionConfirmedMessage = ({
   chainId,
   message,

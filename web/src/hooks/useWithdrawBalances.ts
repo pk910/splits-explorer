@@ -348,7 +348,8 @@ export const useWithdrawBalances = (
 
       if (distributions.length === 0) {
         // If no distributions, verify onchain balance exists before doing the withdraw.
-        // The snapshot can show balances that were withdrawn after it was taken.
+        // The indexed data lags the chain and can show balances that were
+        // withdrawn in the meantime.
         const userToTokensMap = mergeWith(
           {},
           withdraws,
@@ -363,7 +364,7 @@ export const useWithdrawBalances = (
 
         if (!canWithdraw) {
           return toast.error(
-            'These balances may have been withdrawn since the snapshot. Check them with the withdraw guide.',
+            'These balances may have been withdrawn since they were indexed. Check them with the withdraw guide.',
             {
               action: {
                 label: 'Withdraw guide',

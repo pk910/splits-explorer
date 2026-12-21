@@ -196,6 +196,9 @@ const SplitBalances = ({ account }: { account: IAccount }): JSX.Element => {
   const splitDistribute = useCallback(
     async (tokenIds: string[], withdrawOption?: 'one' | 'all') => {
       if (!split?.address || !connectedAddress) return
+      // Distributing needs the exact recipients, which the indexer could not
+      // determine for this split.
+      if (split.recipientsUnknown) return
 
       if (withdrawOption || tokenIds.length > 1) {
         // Doing a multicall
@@ -264,6 +267,7 @@ const SplitBalances = ({ account }: { account: IAccount }): JSX.Element => {
       connectedAddress,
       split?.address,
       split?.recipients,
+      split?.recipientsUnknown,
       distributeFunds,
       distributeFundsCallData,
       handleDistributeToken,

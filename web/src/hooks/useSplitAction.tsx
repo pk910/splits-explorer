@@ -371,7 +371,7 @@ export function useUpdateSplit(): {
               chainId={walletClient.chain.id}
               message="Split updated"
               transactionId={event.transactionHash}
-              note="The Explorer will keep showing the snapshot's recipients."
+              note="The Explorer shows the new recipients once the transaction's block is final."
             />,
             { id: toastId.current, ...UNTIL_DISMISSED },
           )
@@ -459,7 +459,7 @@ export function useUpdateSplitV2(): {
               chainId={walletClient.chain.id}
               message="Split updated"
               transactionId={event.transactionHash}
-              note="The Explorer will keep showing the snapshot's recipients."
+              note="The Explorer shows the new recipients once the transaction's block is final."
             />,
             { id: toastId.current, ...UNTIL_DISMISSED },
           )

@@ -59,6 +59,7 @@ export const SPLIT_FIELDS_FRAGMENT = gql`
     liquidSplit {
       id
     }
+    recipientsUnknown
   }
 
   ${RECIPIENT_FIELDS_FRAGMENT}
@@ -179,5 +180,6 @@ export const formatGqlSplit: (arg0: GqlSplit) => ISplit = (gqlSplit) => {
     parentEntityType: gqlSplit.parentEntityType,
     contractEarnings: formatGqlContractEarnings(gqlSplit.contractEarnings),
     warehouseWithdrawConfig: gqlSplit.warehouseWithdrawConfig,
+    ...(gqlSplit.recipientsUnknown && { recipientsUnknown: true }),
   }
 }

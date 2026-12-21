@@ -15,9 +15,9 @@ import GlobalModal from '~/components/GlobalModal'
 import Layout from '~/components/Layout'
 import LoadingIndicator from '~/components/LoadingIndicator'
 import LoadingSpinner from '~/components/LoadingSpinner'
-import { GRAPHQL_URL } from '~/config'
 import SplitsProvider from '~/context/splitsContext'
 import WalletProvider from '~/context/walletContext'
+import { installLocalGraphql } from '~/gql/local-fetch'
 import { useAppSelector } from '~/hooks/redux'
 import { selectWeb3Chain } from '~/store/splitsSlice'
 import { store } from '~/store/store'
@@ -39,6 +39,10 @@ const RainbowProvider = dynamic(
 )
 
 const queryClient = new QueryClient()
+
+// The Splits SDK's GraphQL requests are answered in the page. Installed when
+// this module loads, before anything can send one.
+installLocalGraphql()
 
 export default function App({
   children,
@@ -114,10 +118,9 @@ const AppContainer = ({ children }: { children: ReactNode }): JSX.Element => {
       <Suspense fallback={<LoadingIndicator />}>
         <GlobalModal />
         {isGraphqlUnreachable ? (
-          <EmptyState
-            title={`Can't reach the GraphQL server at ${GRAPHQL_URL}`}
-          >
-            Is it running? Start it, then refresh this page.
+          <EmptyState title="Can't reach the data store">
+            The indexed data could not be loaded. Check your connection, then
+            refresh this page.
           </EmptyState>
         ) : chain ? (
           children

@@ -60,6 +60,8 @@ export type ISplit = IContractSharedFields & {
   newPotentialController: IAddress
   hash: string
   liquidSplitId?: IAddress
+  // The indexer could not determine the recipients; `recipients` is empty.
+  recipientsUnknown?: boolean
 }
 
 export type IRecipient = {

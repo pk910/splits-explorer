@@ -1,11 +1,11 @@
-import { createClient, cacheExchange, fetchExchange, gql } from '@urql/core'
-import { requestPolicyExchange } from '@urql/exchange-request-policy'
+import { gql } from '@urql/core'
 import { DocumentNode } from 'graphql'
 import { compact, isNil } from 'lodash'
 
-import { GRAPHQL_URL } from '~/config'
 import { SupportedChainId } from '~/constants/chains'
 import { MAX_RELATED_ACCOUNTS } from '~/constants/splits'
+import { run } from '~/gql/execute'
+import { StoreError, dropMutable } from '~/spx/fetch'
 import { ACCOUNT_EVENT_FRAGMENT, formatAccountEvents } from '~/subgraph/events'
 import {
   formatGqlLiquidSplit,
@@ -55,34 +55,6 @@ import {
   GqlWaterfallModule,
 } from '~/types/gqlTypes'
 import { getAddress } from '~/utils/addresses'
-
-// Ask for application/json so a compressing proxy in front of the server can
-// compress responses. These defaults must be re-applied in any per-request
-// fetchOptions override because urql's Client merges fetchOptions by shallow
-// spread, which would drop them entirely.
-const DEFAULT_GQL_HEADERS = {
-  Accept: 'application/json',
-} as const
-
-// Cached responses are reused for 5s. The database is a snapshot that doesn't
-// change, so this only saves repeat requests.
-const GQL_CACHE_TTL_MS = 5_000
-
-const splitsGraphqlClient = createClient({
-  url: GRAPHQL_URL,
-  requestPolicy: 'cache-first',
-  // urql v6 defaults to GET for short queries, which Apollo's default CSRF
-  // prevention rejects. Force POST to restore v4 behavior.
-  preferGetMethod: false,
-  exchanges: [
-    requestPolicyExchange({ ttl: GQL_CACHE_TTL_MS }),
-    cacheExchange,
-    fetchExchange,
-  ],
-  fetchOptions: {
-    headers: DEFAULT_GQL_HEADERS,
-  },
-})
 
 type GqlVariables = {
   [key: string]: string | number | boolean | undefined | string[] | object
@@ -248,39 +220,24 @@ const makeGqlRequest: <ResponseType>(
   arg1?: GqlVariables,
   arg2?: boolean,
 ) => Promise<ResponseType> = async (query, variables, disableFetchCache) => {
-  if (!splitsGraphqlClient) {
-    throw new Error(
-      'Must initialize splits graphql client before making a request',
-    )
-  }
-  const context = disableFetchCache
-    ? {
-        requestPolicy: 'network-only' as const,
-        fetchOptions: {
-          headers: {
-            ...DEFAULT_GQL_HEADERS,
-            'cache-control': 'no-store',
-          },
-        },
-      }
-    : {}
+  // The documents are executed in the page, against the object store
+  // (~/gql/execute). The store's objects are cached for up to 30 seconds;
+  // a caller that must see what the store has now asks for a fresh read.
+  if (disableFetchCache) dropMutable()
 
-  const response = await splitsGraphqlClient
-    .query(query, variables, context)
-    .toPromise()
+  const result = await run(query, variables)
+  const error = result.errors?.[0]
 
-  // A network error with no HTTP response means fetch itself failed: the
-  // server could not be reached at all. An error status from a running
-  // server comes with a response and is not counted.
-  setGraphqlUnreachable(
-    !!response.error?.networkError && !response.error.response,
-  )
+  // No answer from the data store at all, as opposed to an error status,
+  // means it could not be reached.
+  const cause = error?.originalError
+  setGraphqlUnreachable(cause instanceof StoreError && cause.unreachable)
 
-  if (response.error) {
-    throw response.error
+  if (error) {
+    throw error
   }
 
-  return response.data
+  return result.data as never
 }
 
 const formatFullGqlAccount: (
@@ -616,6 +573,7 @@ const SNAPSHOT_QUERY = gql`
       chainId
       latestBlock
       latestTimestamp
+      frozen
     }
   }
 `
@@ -623,9 +581,10 @@ const SNAPSHOT_QUERY = gql`
 export type ChainSnapshot = {
   latestBlock: number
   latestTimestamp: number
+  frozen?: boolean | null
 }
 
-// How far the database snapshot goes on each chain, by chain id.
+// How far each chain is indexed, by chain id.
 export const loadSnapshot = async (): Promise<{
   [chainId: number]: ChainSnapshot | undefined
 }> => {

@@ -154,6 +154,7 @@ const BalanceCard = ({
   isEarnings = false,
   splitType,
   totalOwnership,
+  distributeDisabledReason,
 }: {
   balances: IBalance
   splitAddress: IAddress
@@ -169,6 +170,8 @@ const BalanceCard = ({
   isEarnings?: boolean
   splitType: SplitType
   totalOwnership: number
+  // Set where the split cannot be distributed from here at all.
+  distributeDisabledReason?: string
 }) => {
   const connectedAddress = useAppSelector(selectWeb3ConnectedAddress)
   const { getShowZeroBalance, setShowZeroBalance } = useSplitsShowZeroBalance()
@@ -342,11 +345,16 @@ const BalanceCard = ({
           <TransactionButton
             fullWidth
             chainId={chainId}
-            isDisabled={!selectedTokens.length || cannotDistributePausedSplit}
+            isDisabled={
+              !selectedTokens.length ||
+              cannotDistributePausedSplit ||
+              !!distributeDisabledReason
+            }
             disabledReason={
-              cannotDistributePausedSplit
+              distributeDisabledReason ??
+              (cannotDistributePausedSplit
                 ? 'Split distributions are paused'
-                : 'No tokens selected'
+                : 'No tokens selected')
             }
             onMouseOver={() => {
               if (selectedTokens.length && onHoverCTAStart) {

@@ -16,11 +16,17 @@
     "prettier": "prettier --check --config .prettierrc './**/*.{js,jsx,ts,tsx}'",
     "prettier:fix": "prettier --config .prettierrc './**/*.{js,jsx,ts,tsx}' --write",
     "typecheck": "tsc --noEmit",
-    "knip": "knip"
+    "knip": "knip",
+    "proto": "protoc --proto_path=../proto --plugin=protoc-gen-es=node_modules/.bin/protoc-gen-es --es_out=src/spx/records --es_opt=target=js+dts ../proto/spx/v1/records.proto",
+    "test": "node --test --import ./tools/test-loader.mjs 'src/**/*.test.ts'",
+    "serve": "node tools/serve.mjs",
+    "parity": "node --import ./tools/test-loader.mjs tools/parity/parity.ts",
+    "parity:sdk": "node --import ./tools/test-loader.mjs tools/parity/sdk.ts"
   },
   "dependencies": {
     "@0xsplits/splits-sdk": "6.7.0",
     "@0xsplits/splits-sdk-react": "4.6.0",
+    "@bufbuild/protobuf": "2.17.0",
     "@headlessui/react": "1.7.19",
     "@heroicons/react": "2.2.0",
     "@radix-ui/react-checkbox": "1.4.1",
@@ -36,7 +42,6 @@
     "@tanstack/react-query": "5.106.1",
     "@tanstack/react-table": "8.21.3",
     "@urql/core": "6.0.3",
-    "@urql/exchange-request-policy": "2.0.0",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "d3": "7.9.0",
@@ -71,6 +76,7 @@
     "wagmi": "2.19.5"
   },
   "devDependencies": {
+    "@bufbuild/protoc-gen-es": "2.17.0",
     "@eslint/compat": "2.1.0",
     "@eslint/eslintrc": "3.3.6",
     "@eslint/js": "9.39.5",

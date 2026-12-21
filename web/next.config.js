@@ -1,7 +1,20 @@
 const path = require('path')
 
+const isDev = process.env.NODE_ENV === 'development'
+
+// Where `next dev` gets the indexed data from. A directory written by
+// `splits-indexer` with the filesystem store can be served with
+// `node tools/serve.mjs --data <dir>` and named here.
+const DEV_DATA_URL = (
+  process.env.DEV_DATA_URL || 'https://splits-explorer.pk910.de/v1'
+).replace(/\/$/, '')
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // The site is exported as static files (out/). Response headers, redirects
+  // and the rewrite for /accounts/<address>/ are the web server's job:
+  // deploy/apache/splits-explorer-rewrites.conf in the repository root.
+  output: isDev ? undefined : 'export',
   trailingSlash: true,
   experimental: {
     // Not enabled automatically because we have a custom webpack config.
@@ -13,6 +26,8 @@ const nextConfig = {
     webpackMemoryOptimizations: true,
   },
   images: {
+    // No image optimizer without a server.
+    unoptimized: true,
     remotePatterns: [
       {
         protocol: 'https',
@@ -26,70 +41,22 @@ const nextConfig = {
     // number of pages that should be kept simultaneously without being disposed
     pagesBufferLength: 3,
   },
-  async headers() {
-    return [
-      {
-        source: '/(.*)',
-        headers: [
-          { key: 'Access-Control-Allow-Origin', value: '*' },
-          { key: 'Access-Control-Allow-Methods', value: 'GET,OPTIONS' },
-          // Prevents the page from being loaded in an iframe (clickjacking
-          // prevention), except by the Safe{Wallet} app.
-          {
-            key: 'Content-Security-Policy',
-            value: `frame-ancestors https://app.safe.global;`,
-          },
-          // robots.txt allows crawling so search engines can read this header and drop
-          // already-listed URLs; a robots.txt disallow would hide it from them.
-          { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
-        ],
-      },
-    ]
-  },
-  async redirects() {
-    return [
-      {
-        source: '/splits/:splitId/',
-        destination: '/accounts/:splitId',
-        permanent: false,
-      },
-      {
-        source: '/splits/:splitId/edit/',
-        destination: '/accounts/:splitId/edit',
-        permanent: false,
-      },
-      {
-        source: '/splits/:splitId/transfer/',
-        destination: '/accounts/:splitId/transfer',
-        permanent: false,
-      },
-      {
-        source: '/splits/',
-        destination: '/',
-        permanent: false,
-      },
-      {
-        source: '/accounts/',
-        destination: '/',
-        permanent: false,
-      },
-      {
-        source: '/split/',
-        destination: '/new/split',
-        permanent: false,
-      },
-      {
-        source: '/waterfall/',
-        destination: '/new/waterfall',
-        permanent: false,
-      },
-      {
-        source: '/new/recoup/',
-        destination: '/new/waterfall',
-        permanent: false,
-      },
-    ]
-  },
+  // Development only: the export has no server. /v1/ is the object store
+  // (in production the same origin serves it), and every account URL renders
+  // the one page that was built for the placeholder, as the web server's
+  // rewrite rules do in production.
+  ...(isDev && {
+    async rewrites() {
+      return [
+        { source: '/v1/:path*', destination: `${DEV_DATA_URL}/:path*` },
+        { source: '/accounts/:account/', destination: '/accounts/_/' },
+        {
+          source: '/accounts/:account/:page(edit|transfer)/',
+          destination: '/accounts/_/:page/',
+        },
+      ]
+    },
+  }),
   sassOptions: {
     includePaths: [path.join(__dirname, 'src')],
     prependData: `@import "styles/variables";`,
@@ -97,6 +64,9 @@ const nextConfig = {
   webpack: (config, { isServer }) => {
     // https://github.com/rainbow-me/rainbowkit/blob/main/examples/with-next-app/next.config.js
     // https://github.com/WalletConnect/walletconnect-monorepo/issues/1908
+
+    // The GraphQL schema is bundled as text (src/gql/execute.ts).
+    config.module.rules.push({ test: /\.graphql$/, type: 'asset/source' })
 
     config.resolve.fallback = { fs: false, net: false, tls: false }
     config.externals.push('pino-pretty', 'lokijs', 'encoding')

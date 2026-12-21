@@ -145,6 +145,16 @@ const SplitDetailView = ({
             <>USDT is currently incompatible with this Split.</>
           </Message>
         ))}
+      {split.recipientsUnknown && (
+        <Message variant="warning" className="mb-4">
+          <>
+            The recipients of this Split could not be determined. It was created
+            or last updated through another contract, and Splits v1 on Ethereum
+            does not publish the recipients in that case. Distributing from here
+            is turned off, because it needs the exact recipients.
+          </>
+        </Message>
+      )}
       <div className={styles['controller-controls']}>
         <SplitControllerCard split={split} />
       </div>
@@ -228,6 +238,11 @@ const SplitDetailView = ({
                       }}
                       splitType={split.type}
                       totalOwnership={split.totalOwnership}
+                      distributeDisabledReason={
+                        split.recipientsUnknown
+                          ? 'The recipients of this Split are unknown'
+                          : undefined
+                      }
                     />
                     <div className={styles['contract-action-left-info']}>
                       <MutabilityInfo split={split} />

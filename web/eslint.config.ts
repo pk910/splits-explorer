@@ -15,7 +15,26 @@ const compat = new FlatCompat({
 })
 
 export default defineConfig([
-  globalIgnores(['**/.next', '**/node_modules', 'next-env.d.ts']),
+  globalIgnores([
+    '**/.next',
+    '**/node_modules',
+    'next-env.d.ts',
+    'out',
+    '.work',
+    // Code of the upstream GraphQL server, kept as it is there. It follows
+    // that project's rules, not these (relative imports, import order).
+    'src/gql/index.ts',
+    'src/gql/constants.ts',
+    'src/gql/db/**',
+    'src/gql/resolvers/*.ts',
+    'src/gql/resolvers/accounts/**',
+    'src/gql/resolvers/events/**',
+    'src/gql/resolvers/loaders/utils.ts',
+    'src/lib/chains.ts',
+    'src/lib/constants.ts',
+    // Generated from proto/spx/v1 (pnpm proto).
+    'src/spx/records/**',
+  ]),
   {
     extends: fixupConfigRules(
       compat.extends(
@@ -99,5 +118,16 @@ export default defineConfig([
         },
       ],
     },
+  },
+  {
+    // The store reader parses a binary format and walks chunks one by one,
+    // stopping early. Loops are the plain way to write that.
+    files: ['src/spx/**/*.ts', 'src/gql/resolvers/loaders/*.ts'],
+    rules: { 'no-loops/no-loops': 0 },
+  },
+  {
+    // Command line tools: they loop and they print.
+    files: ['tools/**/*.ts'],
+    rules: { 'no-loops/no-loops': 0, 'no-console': 0 },
   },
 ])

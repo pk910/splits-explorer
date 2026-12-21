@@ -1,0 +1,25 @@
+Splits Explorer, self-hosted web client
+=======================================
+
+This directory is a modified copy of the Splits Explorer client and of the
+GraphQL layer of its server:
+
+    https://github.com/0xSplits/explorer
+    Copyright Splits (0xSplits)
+    Licensed under the Apache License, Version 2.0 (see LICENSE)
+
+Taken from that repository at commit f3c7ad3:
+
+    client/                      ->  this directory
+    server/src/graphql/          ->  src/gql/
+    server/src/lib/chains.ts     ->  src/lib/chains.ts
+    server/src/lib/constants.ts  ->  src/lib/constants.ts
+
+What was changed, in short: the site is exported as static files; the data
+comes from an object store written by splits-indexer instead of a GraphQL
+server (src/spx, src/gql/resolvers/loaders, src/gql/execute.ts); texts that
+described a frozen database snapshot describe live indexing; no RPC provider
+key can be configured. The history of this directory in git has every change;
+its first commit is the unmodified copy.
+
+This copy is not operated, endorsed or supported by Splits.

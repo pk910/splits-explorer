@@ -7,7 +7,7 @@ import Link from '~/components/Link'
 import { CHAIN_INFO } from '~/constants/chains'
 import { useAppSelector } from '~/hooks/redux'
 import { useDisplayName } from '~/hooks/useENS'
-import { useSnapshotLastChange } from '~/hooks/useSnapshot'
+import { FINALITY_NOTE, useIndexedThrough } from '~/hooks/useSnapshot'
 import {
   selectWeb3Chain,
   selectWeb3ConnectedAddress,
@@ -31,13 +31,18 @@ const AccountNotFoundPage = ({
     address && connectedAddress && connectedAddress === address
 
   const displayName = useDisplayName(address, chain?.id)
-  const lastChange = useSnapshotLastChange(chain?.id)
+  const indexed = useIndexedThrough(chain?.id)
   const network = (
     <span className="font-medium">
       {chain ? chain.name : 'current'} network
     </span>
   )
-  const snapshotEnd = lastChange ? ` (last indexed change: ${lastChange})` : ''
+  const indexedThrough = indexed ? `, indexed through ${indexed.text}` : ''
+  // An address without an object in the data store has no Splits activity
+  // on the chain, as far as the chain is indexed.
+  const delayNote = indexed?.frozen
+    ? 'This network is not indexed any further.'
+    : FINALITY_NOTE
   const guideLink = (
     <Link path={FIND_CONTRACTS_GUIDE_URL} newTab underline>
       find-your-contracts guide
@@ -50,16 +55,14 @@ const AccountNotFoundPage = ({
         <EmptyState
           title={
             <div className="text-xl">
-              This account isn&apos;t in the snapshot on{' '}
-              {chain ? chain.name : 'current'}
+              No Splits activity on {chain ? chain.name : 'this network'}
             </div>
           }
         >
           <div className="leading-normal">
-            {displayName} has no protocol activity in the indexer snapshot for
-            the {network}
-            {snapshotEnd}. Activity after the snapshot won&apos;t appear here.
-            To find your contracts on chain, follow the {guideLink}.
+            {displayName} has no protocol activity on the {network}
+            {indexedThrough}. {delayNote} To find your contracts on chain,
+            follow the {guideLink}.
           </div>
           <div className="inline-block">
             {chain && explorerLink && (
@@ -75,13 +78,17 @@ const AccountNotFoundPage = ({
           </div>
         </EmptyState>
       ) : (
-        <EmptyState title={<div className="text-xl">Not in this snapshot</div>}>
+        <EmptyState
+          title={
+            <div className="text-xl">
+              No Splits activity on {chain ? chain.name : 'this network'}
+            </div>
+          }
+        >
           <div>
-            This address isn&apos;t a protocol contract or user in the indexer
-            snapshot for the {network}
-            {snapshotEnd}. Contracts created after the snapshot, or never
-            indexed, won&apos;t appear here. To look one up on chain, follow the{' '}
-            {guideLink}.
+            This address isn&apos;t a protocol contract or user on the {network}
+            {indexedThrough}. {delayNote} To look a contract up on chain, follow
+            the {guideLink}.
           </div>
           <div className="my-4 inline-block">
             {chain && explorerLink && (

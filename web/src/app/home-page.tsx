@@ -4,6 +4,7 @@ import React from 'react'
 
 import SearchPage from '~/app/search/search-page'
 import Card from '~/components/Card'
+import SiteNotice from '~/components/SiteNotice'
 import OneColumnLayout from '~/components/page-layouts/OneColumnLayout'
 import ActivitySection from '~/components/wallet/ActivitySection'
 import WalletBalances from '~/components/wallet/WalletBalances'
@@ -27,6 +28,7 @@ export default function Home(): JSX.Element {
   return (
     <>
       <SearchPage />
+      <SiteNotice className="mx-auto max-w-xl pb-8" />
       {connectedAddress && (
         <OneColumnLayout>
           <div className="flex flex-col-reverse lg:flex-row lg:space-x-8">

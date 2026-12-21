@@ -1,259 +1,127 @@
+// The loader functions of the resolvers, reading the object store.
+//
+// Upstream (github.com/0xSplits/explorer, server/src/graphql/resolvers/
+// loaders/index.ts) these functions query Postgres. Names, arguments and the
+// shape of what they return are unchanged.
+
+import { CHAIN_ID_TO_NAME, CHAIN_NAME_TO_ID } from '~/gql/constants'
 import {
-  ComparisonOperatorExpression,
-  ReferenceExpression,
-  SelectQueryBuilder,
-  SqlBool,
-  sql,
-} from 'kysely'
+  knownEvent,
+  knownFundsBalances,
+  knownSwapBalance,
+  knownSwapBalances,
+  loadByChainName,
+} from '~/gql/resolvers/loaders/store'
+import { loadCursor, loadManifest } from '~/spx/account'
+import { AccountType, Role } from '~/spx/records/spx/v1/records_pb'
+import {
+  address,
+  chainlinkFeedRows,
+  chainlinkPairDetailRows,
+  holderRows,
+  joinedAccountRow,
+  swapBalanceRows,
+  swapperPairOverrideRows,
+  uniswapPairDetailRows,
+  vestingStreamRows,
+  walletSwapBalanceOutputRows,
+  walletSwapBalanceRows,
+  waterfallTrancheRows,
+} from '~/spx/rows'
 
-import { CHAIN_ID_TO_NAME, CHAIN_NAME_TO_ID } from '../../constants'
-import { graphqlDb } from '../../db/database'
-import { DB } from '../../db/types'
-import { Account } from '../../db/types/accounts'
+import type { DB } from '~/gql/db/types'
+import type { Account } from '~/gql/db/types/accounts'
+import type { LoadedAccount } from '~/gql/resolvers/loaders/store'
+import type { GQWhereClause } from '~/gql/resolvers/types'
+import type { State } from '~/spx/account'
 
-import type {
-  GQWhereClause,
-} from '../types'
-
-export type WhereClause = {
-  field: ReferenceExpression<DB, keyof DB>
-  comparison?: ComparisonOperatorExpression
-  value: string | number
-}
-
-const SPLIT_ACCOUNT_TYPES = [
-  'split',
-  'splitV2',
-  'splitV2o1',
-  'splitV2o2',
-] as const
-
-const searchGraphqlDb = async ({
-  tableName,
-  where,
-  chainName,
-  orderFields,
-}: {
-  tableName: keyof DB
-  where: WhereClause | WhereClause[]
-  chainName: string
-  orderFields?: ReferenceExpression<DB, keyof DB>[]
-}) => {
-  let query = graphqlDb
-    .selectFrom(tableName)
-    .selectAll()
-    .where('_gsChain', '=', chainName)
-
-  if (Array.isArray(where)) {
-    where.forEach((clause) => {
-      query = query.where(clause.field, clause.comparison ?? '=', clause.value)
-    })
-  } else {
-    query = query.where(where.field, where.comparison ?? '=', where.value)
-  }
-
-  if (orderFields) {
-    orderFields.forEach((field) => {
-      query = query.orderBy(field)
-    })
-  }
-
-  const result = await query.execute()
-
-  return result
-}
-
-export const fetchVestingStreams = async (
-  vestingId: string,
+// The rows of a contract's own record: the function gets the account that
+// holds the record and builds the rows.
+const rowsOf = async <Row>(
   chainName: string,
-) => {
-  return await searchGraphqlDb({
-    tableName: 'vestingStreams',
-    where: {
-      field: 'account',
-      value: vestingId,
-    },
-    chainName,
-    orderFields: ['streamId'],
-  })
+  id: string,
+  build: (chain: string, id: string, state: State) => Row[],
+): Promise<Row[]> => {
+  const account = await loadByChainName(chainName, id)
+  return account ? build(account.chain, account.id, account.file.state) : []
 }
 
-export const fetchWaterfallTranches = async (
+// Child rows have ids that start with the address of the account whose
+// record holds them: "{address}-...".
+const ownerOfChildId = (id: string): string => id.slice(0, 42)
+
+export const fetchVestingStreams = (vestingId: string, chainName: string) =>
+  rowsOf(chainName, vestingId, vestingStreamRows)
+
+export const fetchWaterfallTranches = (
   waterfallId: string,
   chainName: string,
-) => {
-  return await searchGraphqlDb({
-    tableName: 'waterfallTranches',
-    where: {
-      field: 'account',
-      value: waterfallId,
-    },
-    chainName,
-    orderFields: ['startAmount'],
-  })
-}
+) => rowsOf(chainName, waterfallId, waterfallTrancheRows)
 
-export const fetchLiquidSplitHolders = async (
+export const fetchLiquidSplitHolders = (
   liquidSplitId: string,
   chainName: string,
-) => {
-  return await searchGraphqlDb({
-    tableName: 'holders',
-    where: [
-      {
-        field: 'liquidSplit',
-        value: liquidSplitId,
-      },
-      {
-        field: 'blockRange',
-        comparison: 'not like',
-        value: '[%_,%_%)',
-      },
-      {
-        field: 'ownership',
-        comparison: '>',
-        value: '0',
-      },
-    ],
-    chainName,
-    orderFields: ['ownership'],
-  })
-}
+) => rowsOf(chainName, liquidSplitId, holderRows)
 
-export const fetchSwapBalances = async (
+export const fetchSwapBalances = (swapperId: string, chainName: string) =>
+  rowsOf(chainName, swapperId, swapBalanceRows)
+
+export const fetchSwapperPairOverrides = (
   swapperId: string,
   chainName: string,
-) => {
-  return await searchGraphqlDb({
-    tableName: 'swapBalances',
-    where: {
-      field: 'swapper',
-      value: swapperId,
-    },
-    chainName,
-  })
-}
+) => rowsOf(chainName, swapperId, swapperPairOverrideRows)
 
-export const fetchSwapperPairOverrides = async (
-  swapperId: string,
-  chainName: string,
-) => {
-  return await searchGraphqlDb({
-    tableName: 'swapperPairOverrides',
-    where: [
-      {
-        field: 'swapper',
-        value: swapperId,
-      },
-      {
-        field: 'blockRange',
-        comparison: 'not like',
-        value: '[%_,%_%)',
-      },
-    ],
-    chainName,
-  })
-}
-
-export const fetchPassThroughWalletSwapBalances = async (
+export const fetchPassThroughWalletSwapBalances = (
   passThroughWalletId: string,
   chainName: string,
-) => {
-  return await searchGraphqlDb({
-    tableName: 'passThroughWalletSwapBalances',
-    where: {
-      field: 'passThroughWallet',
-      value: passThroughWalletId,
-    },
-    chainName,
-  })
-}
+) => rowsOf(chainName, passThroughWalletId, walletSwapBalanceRows)
 
-export const fetchPassThroughWalletSwapBalanceOutputs = async (
+export const fetchPassThroughWalletSwapBalanceOutputs = (
   passThroughWalletSwapBalanceId: string,
   chainName: string,
-) => {
-  return await searchGraphqlDb({
-    tableName: 'passThroughWalletSwapBalanceOutputs',
-    where: {
-      field: 'passThroughWalletSwapBalance',
-      value: passThroughWalletSwapBalanceId,
-    },
+) =>
+  rowsOf(
     chainName,
-  })
-}
+    ownerOfChildId(passThroughWalletSwapBalanceId),
+    (chain, id, state) =>
+      walletSwapBalanceOutputRows(
+        chain,
+        id,
+        state,
+        passThroughWalletSwapBalanceId,
+      ),
+  )
 
-export const fetchUniswapV3TwapPairDetails = async (
+export const fetchUniswapV3TwapPairDetails = (
   oracleId: string,
   chainName: string,
-) => {
-  return await searchGraphqlDb({
-    tableName: 'uniswapV3twapPairDetails',
-    where: {
-      field: 'oracle',
-      value: oracleId,
-    },
-    chainName,
-  })
-}
+) => rowsOf(chainName, oracleId, uniswapPairDetailRows)
 
-export const fetchChainlinkPairDetailFeeds = async (
+export const fetchChainlinkPairDetailFeeds = (
   chainlinkPairDetailId: string,
   chainName: string,
-) => {
-  return await searchGraphqlDb({
-    tableName: 'chainlinkFeeds',
-    where: {
-      field: 'chainlinkPairDetail',
-      value: chainlinkPairDetailId,
-    },
-    chainName,
-  })
-}
+) =>
+  rowsOf(chainName, ownerOfChildId(chainlinkPairDetailId), (chain, id, state) =>
+    chainlinkFeedRows(chain, id, state, chainlinkPairDetailId),
+  )
 
-export const fetchChainlinkPairDetails = async (
+export const fetchChainlinkPairDetails = (
   oracleId: string,
   chainName: string,
-) => {
-  return await searchGraphqlDb({
-    tableName: 'chainlinkPairDetails',
-    where: {
-      field: 'oracle',
-      value: oracleId,
-    },
-    chainName,
-  })
-}
+) => rowsOf(chainName, oracleId, chainlinkPairDetailRows)
 
+// The balance rows and events below are embedded in the events the loaders
+// have handed out; see store.ts.
 export const fetchSwapDiversifierFundsBalance = async (
   chainName: string,
   id: string,
-) => {
-  const result = await searchGraphqlDb({
-    tableName: 'swapDiversifierFundsBalances',
-    where: {
-      field: 'id',
-      value: id,
-    },
-    chainName,
-  })
+) => knownSwapBalance(chainName, id)
 
-  if (result.length > 0) return result[0]
-}
+export const fetchEventById = async (chainName: string, id: string) =>
+  knownEvent(chainName, id)
 
-export const fetchEventById = async (chainName: string, id: string) => {
-  const result = await searchGraphqlDb({
-    tableName: 'accountEvents',
-    where: {
-      field: 'id',
-      value: id,
-    },
-    chainName,
-  })
-
-  if (result.length > 0) return result[0]
-}
-
+// Upstream this reads any table by any column. The resolvers use it for the
+// two tables that hang off events, by the id of their event.
 export const fetchListByField = async ({
   tableName,
   chainName,
@@ -262,19 +130,38 @@ export const fetchListByField = async ({
 }: {
   tableName: keyof DB
   chainName: string
-  fieldName: ReferenceExpression<DB, keyof DB>
+  fieldName: string
   fieldValue: string
-}) => {
-  return await searchGraphqlDb({
-    tableName,
-    where: {
-      field: fieldName,
-      value: fieldValue,
-    },
-    chainName,
-  })
+}): Promise<unknown[]> => {
+  if (
+    tableName === 'passThroughFundsBalances' &&
+    fieldName === 'passThroughFundsEvent'
+  ) {
+    return knownFundsBalances(chainName, fieldValue)
+  }
+  if (
+    tableName === 'swapDiversifierFundsBalances' &&
+    fieldName === 'ownerSwapDiversifierFundsEvent'
+  ) {
+    return knownSwapBalances(chainName, fieldValue)
+  }
+  throw new Error(`The store has no lookup of ${tableName} by ${fieldName}`)
 }
 
+const SPLIT_TYPES: AccountType[] = [
+  AccountType.SPLIT,
+  AccountType.SPLIT_V2,
+  AccountType.SPLIT_V2O1,
+  AccountType.SPLIT_V2O2,
+]
+
+// The contracts in which an address has a role, as rows of the contract's
+// table joined with its `accounts` row. The store keeps only the address of
+// each contract with the role (the `rel` stream), so every contract shown
+// costs a read of its head (architecture.md D12).
+//
+// Each list is a function, which the GraphQL executor calls only for the
+// lists a query asks for.
 export const fetchRelatedAccounts = async ({
   chainName,
   accountId,
@@ -284,154 +171,47 @@ export const fetchRelatedAccounts = async ({
   accountId: string
   limit: number
 }) => {
-  const controllingSplitsQuery = graphqlDb
-    .selectFrom('splits')
-    .innerJoin('accounts', 'splits.id', 'accounts.id')
-    .where('splits.controller', '=', accountId.toLowerCase())
-    .where('splits._gsChain', '=', chainName)
-    .where('accounts._gsChain', '=', chainName)
-    .selectAll()
-    .select(['splits.id'])
+  const account = await loadByChainName(chainName, accountId)
 
-  const pendingControlSplitsQuery = graphqlDb
-    .selectFrom('splits')
-    .innerJoin('accounts', 'splits.id', 'accounts.id')
-    .where('splits.newPotentialController', '=', accountId.toLowerCase())
-    .where('splits._gsChain', '=', chainName)
-    .where('accounts._gsChain', '=', chainName)
-    .selectAll()
-    .select(['splits.id'])
-
-  const ownedSwappersQuery = graphqlDb
-    .selectFrom('swappers')
-    .innerJoin('accounts', 'swappers.id', 'accounts.id')
-    .where('swappers.owner', '=', accountId.toLowerCase())
-    .where('swappers._gsChain', '=', chainName)
-    .where('accounts._gsChain', '=', chainName)
-    .selectAll()
-    .select(['swappers.id'])
-
-  const ownedPassThroughWalletsQuery = graphqlDb
-    .selectFrom('passThroughWallets')
-    .innerJoin('accounts', 'passThroughWallets.id', 'accounts.id')
-    .where('passThroughWallets.owner', '=', accountId.toLowerCase())
-    .where('passThroughWallets._gsChain', '=', chainName)
-    .where('accounts._gsChain', '=', chainName)
-    .selectAll()
-    .select(['passThroughWallets.id'])
-
-  const upstreamSplitsQuery = graphqlDb
-    .selectFrom('splits')
-    .innerJoin('splitRecipients', 'splitRecipients.split', 'splits.id')
-    .innerJoin('accounts', 'splits.id', 'accounts.id')
-    .where('splitRecipients.account', '=', accountId.toLowerCase())
-    .where('splits._gsChain', '=', chainName)
-    .where('splitRecipients._gsChain', '=', chainName)
-    .where(sql<SqlBool>`split_recipients.block_range ~ ',\\)$'`)
-    .where('accounts._gsChain', '=', chainName)
-    .where('splitRecipients.blockRange', 'not like', '[%_,%_%)')
-    .selectAll(['splits', 'accounts'])
-    .select('splits.id')
-
-  const upstreamLiquidSplitsQuery = graphqlDb
-    .selectFrom('liquidSplits')
-    .innerJoin('holders', 'holders.liquidSplit', 'liquidSplits.id')
-    .innerJoin('accounts', 'liquidSplits.id', 'accounts.id')
-    .where('holders.account', '=', accountId.toLowerCase())
-    .where('liquidSplits._gsChain', '=', chainName)
-    .where('holders._gsChain', '=', chainName)
-    .where('accounts._gsChain', '=', chainName)
-    .selectAll(['liquidSplits', 'accounts'])
-    .select('liquidSplits.id')
-
-  const upstreamWaterfallsQuery = graphqlDb
-    .selectFrom('waterfallModules')
-    .innerJoin(
-      'waterfallTranches',
-      'waterfallTranches.account',
-      'waterfallModules.id',
+  // One row per relation, newest first, as the join over the child table
+  // gave one row per recipient or tranche entry.
+  const list = (role: Role, types: AccountType[]) => async () => {
+    if (!account) return []
+    const relations = await account.file.relationsByRole(role, limit)
+    const contracts = await Promise.all(
+      relations.map((relation) =>
+        loadByChainName(chainName, address(relation.contract)),
+      ),
     )
-    .innerJoin('accounts', 'accounts.id', 'waterfallModules.id')
-    .where('waterfallTranches.recipient', '=', accountId.toLowerCase())
-    .where('waterfallModules._gsChain', '=', chainName)
-    .where('waterfallTranches._gsChain', '=', chainName)
-    .where('accounts._gsChain', '=', chainName)
-    .selectAll(['waterfallModules', 'accounts'])
-    .select('waterfallModules.id')
-
-  const upstreamVestingQuery = graphqlDb
-    .selectFrom('vestingModules')
-    .innerJoin('accounts', 'accounts.id', 'vestingModules.id')
-    .where('vestingModules.beneficiary', '=', accountId.toLowerCase())
-    .where('vestingModules._gsChain', '=', chainName)
-    .where('accounts._gsChain', '=', chainName)
-    .selectAll()
-    .select('vestingModules.id')
-
-  const upstreamSwappersQuery = graphqlDb
-    .selectFrom('swappers')
-    .innerJoin('accounts', 'accounts.id', 'swappers.id')
-    .where('swappers.beneficiary', '=', accountId.toLowerCase())
-    .where('swappers._gsChain', '=', chainName)
-    .where('accounts._gsChain', '=', chainName)
-    .selectAll()
-    .select('swappers.id')
-
-  const upstreamPassThroughWalletsQuery = graphqlDb
-    .selectFrom('passThroughWallets')
-    .innerJoin('accounts', 'accounts.id', 'passThroughWallets.id')
-    .where(
-      'passThroughWallets.passThroughAccount',
-      '=',
-      accountId.toLowerCase(),
-    )
-    .where('passThroughWallets._gsChain', '=', chainName)
-    .where('accounts._gsChain', '=', chainName)
-    .selectAll()
-    .select('passThroughWallets.id')
-
-  const execute = async <DB, TB extends keyof DB, O>(
-    query: SelectQueryBuilder<DB, TB, O>,
-  ) => {
-    query = query.limit(limit)
-    return query.execute()
+    return contracts
+      .filter(
+        (contract): contract is LoadedAccount =>
+          !!contract &&
+          types.includes(
+            contract.file.state.account?.type ?? AccountType.UNSPECIFIED,
+          ),
+      )
+      .map((contract) =>
+        joinedAccountRow(contract.chain, contract.id, contract.file.state),
+      )
+      .filter((row) => !!row)
   }
 
-  const [
-    controllingSplits,
-    pendingControlSplits,
-    ownedSwappers,
-    ownedPassThroughWallets,
-    upstreamSplits,
-    upstreamLiquidSplits,
-    upstreamWaterfalls,
-    upstreamVesting,
-    upstreamSwappers,
-    upstreamPassThroughWallets,
-  ] = await Promise.all([
-    execute(controllingSplitsQuery),
-    execute(pendingControlSplitsQuery),
-    execute(ownedSwappersQuery),
-    execute(ownedPassThroughWalletsQuery),
-    execute(upstreamSplitsQuery),
-    execute(upstreamLiquidSplitsQuery),
-    execute(upstreamWaterfallsQuery),
-    execute(upstreamVestingQuery),
-    execute(upstreamSwappersQuery),
-    execute(upstreamPassThroughWalletsQuery),
-  ])
-
   return {
-    controllingSplits,
-    pendingControlSplits,
-    ownedSwappers,
-    ownedPassThroughWallets,
-    upstreamSplits,
-    upstreamLiquidSplits,
-    upstreamWaterfalls,
-    upstreamVesting,
-    upstreamSwappers,
-    upstreamPassThroughWallets,
+    controllingSplits: list(Role.CONTROLLER, SPLIT_TYPES),
+    pendingControlSplits: list(Role.PENDING_CONTROLLER, SPLIT_TYPES),
+    ownedSwappers: list(Role.OWNER, [AccountType.SWAPPER]),
+    ownedPassThroughWallets: list(Role.OWNER, [
+      AccountType.PASS_THROUGH_WALLET,
+    ]),
+    upstreamSplits: list(Role.RECIPIENT, SPLIT_TYPES),
+    upstreamLiquidSplits: list(Role.HOLDER, [AccountType.LIQUID_SPLIT]),
+    upstreamWaterfalls: list(Role.TRANCHE_RECIPIENT, [AccountType.WATERFALL]),
+    upstreamVesting: list(Role.BENEFICIARY, [AccountType.VESTING]),
+    upstreamSwappers: list(Role.BENEFICIARY, [AccountType.SWAPPER]),
+    upstreamPassThroughWallets: list(Role.PASS_THROUGH, [
+      AccountType.PASS_THROUGH_WALLET,
+    ]),
   }
 }
 
@@ -439,116 +219,64 @@ export type SplitsFilterWhereClause = {
   distributorFeeGt?: number
 }
 
-// Hard cap on the filter queries (`splits(filter:)` and `accounts(filter:)`).
-// Without it one request could read every split or account on a chain.
-// Results are ordered by id; pass the last id back as `after` for the next
-// page.
-const MAX_FILTER_PAGE_SIZE = 1000
-
 export type FilterPageArgs = {
   first?: number
   after?: string
 }
 
-const getFilterPageSize = (first?: number) => {
-  if (first === undefined || first === null) return MAX_FILTER_PAGE_SIZE
-  if (!Number.isInteger(first) || first < 1 || first > MAX_FILTER_PAGE_SIZE) {
-    throw new Error(`first must be between 1 and ${MAX_FILTER_PAGE_SIZE}`)
-  }
-  return first
+// The store is keyed by address and cannot be listed (architecture.md 8.3),
+// so the two paging queries over all accounts of a chain do not exist here.
+// The explorer never used them.
+const UNSUPPORTED_FILTER =
+  'is not supported: the data store is read by address and has no listing of all accounts'
+
+export const fetchSplitsByFilter = async (
+  args: {
+    chainId: number
+    where?: SplitsFilterWhereClause
+  } & FilterPageArgs,
+): Promise<never> => {
+  throw new Error(
+    `splits(filter:) on chain ${args.chainId} ${UNSUPPORTED_FILTER}`,
+  )
 }
 
-const getFilterChainName = (chainId: number) => {
-  const chainName = CHAIN_ID_TO_NAME[chainId]
-  if (!chainName) throw new Error(`Unsupported chainId: ${chainId}`)
-  return chainName
+export const fetchAccountsByFilter = async (
+  args: {
+    chainId: number
+    where?: GQWhereClause<Account>
+  } & FilterPageArgs,
+): Promise<never> => {
+  throw new Error(
+    `accounts(filter:) on chain ${args.chainId} ${UNSUPPORTED_FILTER}`,
+  )
 }
 
-export const fetchSplitsByFilter = async ({
-  chainId,
-  where,
-  first,
-  after,
-}: {
-  chainId: number
-  where?: SplitsFilterWhereClause
-} & FilterPageArgs) => {
-  const chainName = getFilterChainName(chainId)
-
-  let query = graphqlDb
-    .selectFrom('accounts')
-    .innerJoin('splits', (join) =>
-      join
-        .onRef('accounts.id', '=', 'splits.id')
-        .onRef('accounts._gsChain', '=', 'splits._gsChain'),
-    )
-    .selectAll()
-    .where('accounts._gsChain', '=', chainName)
-    .where('accounts.type', 'in', SPLIT_ACCOUNT_TYPES)
-    .orderBy('accounts.id')
-    .limit(getFilterPageSize(first))
-
-  if (where?.distributorFeeGt !== undefined && where?.distributorFeeGt !== null) {
-    query = query.where('splits.distributorFee', '>', where.distributorFeeGt)
-  }
-
-  if (after) {
-    query = query.where('accounts.id', '>', after.toLowerCase())
-  }
-
-  return query.execute()
-}
-
-export const fetchAccountsByFilter = async ({
-  chainId,
-  where,
-  first,
-  after,
-}: {
-  chainId: number
-  where?: GQWhereClause<Account>
-} & FilterPageArgs) => {
-  const chainName = getFilterChainName(chainId)
-
-  let query = graphqlDb
-    .selectFrom('accounts')
-    .selectAll()
-    .where('_gsChain', '=', chainName)
-    .orderBy('id')
-    .limit(getFilterPageSize(first))
-
-  if (where?.type) {
-    query = query.where('type', '=', where.type)
-  }
-
-  if (after) {
-    query = query.where('id', '>', after.toLowerCase())
-  }
-
-  return query.execute()
-}
-
-// The last block, and its time, in which the indexer changed an account on
-// each chain. The indexer may have gone further with nothing to record, so
-// this is a lower bound. snapshot/gen.py's indexed_through_block scans eleven
-// tables for the same thing; this reads one table instead, so it can run per
-// request. The client reads it once per page load.
+// How far each chain is indexed: the block of its cursor and the time the
+// cursor was written. `frozen` marks a chain that is not indexed any
+// further.
 export const fetchSnapshot = async () => {
-  const rows = await graphqlDb
-    .selectFrom('accounts')
-    .select((eb) => [
-      '_gsChain',
-      eb.fn.max('latestBlock').as('latestBlock'),
-      eb.fn.max('latestActivity').as('latestTimestamp'),
-    ])
-    .groupBy('_gsChain')
-    .execute()
+  const manifest = await loadManifest()
+  const chainIds = manifest
+    ? manifest.chains.map((chain) => chain.id)
+    : Object.values(CHAIN_NAME_TO_ID)
 
-  return rows
-    .filter((row) => CHAIN_NAME_TO_ID[row._gsChain] !== undefined)
-    .map((row) => ({
-      chainId: CHAIN_NAME_TO_ID[row._gsChain].toString(),
-      latestBlock: Number(row.latestBlock),
-      latestTimestamp: Number(row.latestTimestamp),
-    }))
+  const cursors = await Promise.all(
+    chainIds
+      .filter((chainId) => CHAIN_ID_TO_NAME[chainId] !== undefined)
+      .map(async (chainId) => ({ chainId, cursor: await loadCursor(chainId) })),
+  )
+
+  return cursors.flatMap(({ chainId, cursor }) =>
+    cursor
+      ? [
+          {
+            chainId: chainId.toString(),
+            latestBlock: cursor.block,
+            latestTimestamp: Math.floor(Date.parse(cursor.time) / 1000),
+            frozen: cursor.frozen,
+          },
+        ]
+      : [],
+  )
 }

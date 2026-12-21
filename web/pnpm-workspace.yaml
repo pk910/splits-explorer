@@ -1,6 +1,3 @@
-packages:
-  - server
-  - client
 # Three days, in minutes. Long enough for a compromised release to be reported and unpublished before we install it.
 minimumReleaseAge: 4320
 # Empty prefix saves exact versions. savePrefix is the documented setting; saveExact is an undocumented npm-compatibility alias.

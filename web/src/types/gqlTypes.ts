@@ -38,6 +38,7 @@ export type GqlSplit = GqlAccountSharedFields & {
   controller?: { id: Scalars['String'] }
   newPotentialController?: { id: Scalars['String'] }
   liquidSplit?: GqlLiquidSplit
+  recipientsUnknown?: Scalars['Boolean'] | null
 }
 
 type GqlContractEarningsBalance = GqlTokenBalanceSharedData & {
