@@ -21,12 +21,8 @@ import { CHAIN_INFO } from '~/constants/chains'
 import { useAppDispatch, useAppSelector } from '~/hooks/redux'
 import { useDisplayName } from '~/hooks/useENS'
 import useParseTokens from '~/hooks/useParseTokens'
-import {
-  fetchAccountsById,
-  selectAccount,
-  selectAccountEvents,
-  selectIsLoadingAccount,
-} from '~/store/splitsSlice'
+import { selectAccount, splitsActions } from '~/store/splitsSlice'
+import { loadAccount } from '~/subgraph'
 import { IAccount, IAccountType, IBalance } from '~/types'
 import { getUpstreamContracts } from '~/utils/account'
 import { getSubtitle } from '~/utils/accountSubtitle'
@@ -35,6 +31,7 @@ import {
   shortenAddress,
 } from '~/utils/addresses'
 import { copyToClipboard } from '~/utils/copyToClipboard'
+import { captureException } from '~/utils/errors'
 import { SHOW_USD_VALUES, displayUsdTotal } from '~/utils/pricing'
 import { isSplit } from '~/utils/splits'
 
@@ -57,43 +54,36 @@ const AccountPopover = ({
   )
 }
 
+// The preview of an account reads that account's own object and nothing
+// else: no related accounts, no events. It is opened by moving the mouse
+// over an address, which happens a lot on a list of recipients.
 const AccountPopoverContent = ({ account }: { account: IAccount }) => {
   const { address, chainId } = account
   const dispatch = useAppDispatch()
 
-  const isLoadingAccount = useAppSelector((state) =>
-    selectIsLoadingAccount(state, address, chainId),
-  )
   const fullAccount = useAppSelector((state) =>
     selectAccount(state, address, chainId),
   )
-  const accountEvents = useAppSelector((state) =>
-    selectAccountEvents(state, address, chainId),
-  )
-
-  const isAccountFullyLoaded = !!fullAccount && !!accountEvents
-
-  const isLoading = isLoadingAccount === true || !isAccountFullyLoaded
+  const [isLoading, setIsLoading] = useState(false)
+  const isKnown = !!fullAccount
 
   useEffect(() => {
-    const shouldFetchAccount =
-      !isAccountFullyLoaded && isLoadingAccount === undefined
-    if (shouldFetchAccount && address) {
-      dispatch(
-        fetchAccountsById({
-          accounts: [account],
-          allowMissing: false,
-        }),
-      )
+    if (isKnown || !address) return
+    let isCanceled = false
+    setIsLoading(true)
+    loadAccount(address, chainId)
+      .then((loaded) => {
+        if (loaded && !isCanceled)
+          dispatch(splitsActions.loadAccounts([loaded]))
+      })
+      .catch(captureException)
+      .finally(() => {
+        if (!isCanceled) setIsLoading(false)
+      })
+    return () => {
+      isCanceled = true
     }
-  }, [
-    isLoadingAccount,
-    address,
-    dispatch,
-    account,
-    isAccountFullyLoaded,
-    chainId,
-  ])
+  }, [address, chainId, dispatch, isKnown])
 
   return <AccountPopoverContentBody account={account} isLoading={isLoading} />
 }
@@ -117,7 +107,10 @@ const AccountPopoverContentBody = ({
     if (
       fullAccount &&
       // Avoid async fetch for most common cases
-      !(fullAccount.type === 'user' || isSplit(fullAccount))
+      !(fullAccount.type === 'user' || isSplit(fullAccount)) &&
+      // A diversifier's subtitle lists its output tokens, which are in the
+      // objects of its split and that split's swappers: not for a preview.
+      fullAccount.type !== 'passThroughWallet'
     ) {
       getSubtitle(fullAccount, chainId).then((subtitle) => {
         if (subtitle)
