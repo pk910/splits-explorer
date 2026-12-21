@@ -1,0 +1,6 @@
+# Build context of deploy/indexer/Dockerfile: only the Go module is needed.
+*
+!indexer
+indexer/bin
+indexer/testdata
+indexer/**/testdata
