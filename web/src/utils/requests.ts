@@ -1,6 +1,7 @@
-import { createPublicClient, http, PublicClient, Transport, Chain } from 'viem'
+import { createPublicClient, PublicClient, Transport, Chain } from 'viem'
 
 import { CHAIN_INFO, SupportedChainId } from '~/constants/chains'
+import { MULTICALL_BATCH, chainTransport } from '~/utils/transport'
 
 /**
  * Retries a function n number of times with exponential backoff before giving up
@@ -76,7 +77,8 @@ export const getReadPublicClient: (
   if (!PUBLIC_CLIENT_MAP[chainId]) {
     PUBLIC_CLIENT_MAP[chainId] = createPublicClient({
       chain: CHAIN_INFO[chainId].viemChain,
-      transport: http(CHAIN_INFO[chainId].rpcUrls[0]),
+      transport: chainTransport(chainId),
+      batch: { multicall: MULTICALL_BATCH },
     })
   }
 

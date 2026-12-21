@@ -13,20 +13,30 @@ import {
 } from 'viem/chains'
 
 import { ALCHEMY_API_KEY, RPC_URL_OVERRIDES } from '~/config'
+import { PUBLIC_RPC_URLS } from '~/constants/rpc'
 import { IAddress } from '~/types'
 
 type WagmiChainList = [Chain, ...Chain[]]
 
-// Picks the RPC for a chain: NEXT_PUBLIC_RPC_URL_<chainId> if set, then
-// Alchemy if NEXT_PUBLIC_ALCHEMY_API_KEY is set and Alchemy serves the chain,
-// then the public RPC that viem lists for the chain. Only Alchemy gets a
-// websocket; without one, new events are picked up by polling.
+// The RPC endpoints of a chain, in the order they are tried:
+// NEXT_PUBLIC_RPC_URL_<chainId> if set, then the keyless public endpoints of
+// ~/constants/rpc. (The Alchemy branch is upstream's and never taken: this
+// copy has no provider key.) There is no websocket; new events are picked up
+// by polling.
 const getRpcEndpoints = (
   chain: Chain,
   alchemyNetwork?: string,
 ): { rpcUrls: string[]; websocketUrls: string[] } => {
   const override = RPC_URL_OVERRIDES[chain.id]
-  if (override) return { rpcUrls: [override], websocketUrls: [] }
+  const publicUrls = PUBLIC_RPC_URLS[chain.id] ?? [
+    ...chain.rpcUrls.default.http,
+  ]
+  if (override) {
+    return {
+      rpcUrls: [override, ...publicUrls.filter((url) => url !== override)],
+      websocketUrls: [],
+    }
+  }
 
   if (ALCHEMY_API_KEY && alchemyNetwork) {
     return {
@@ -39,7 +49,7 @@ const getRpcEndpoints = (
     }
   }
 
-  return { rpcUrls: [...chain.rpcUrls.default.http], websocketUrls: [] }
+  return { rpcUrls: publicUrls, websocketUrls: [] }
 }
 
 const SupportedChainsList: WagmiChainList = [

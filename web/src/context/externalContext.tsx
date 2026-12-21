@@ -21,12 +21,13 @@ import {
 } from '@rainbow-me/rainbowkit/wallets'
 import { merge } from 'lodash'
 import { Transport } from 'viem'
-import { WagmiProvider, http } from 'wagmi'
+import { WagmiProvider } from 'wagmi'
 
 import { SITE_URL, WALLETCONNECT_PROJECT_ID } from '~/config'
-import { CHAIN_INFO, FULL_CHAIN_SUPPORT_LIST } from '~/constants/chains'
+import { FULL_CHAIN_SUPPORT_LIST } from '~/constants/chains'
 import { RPC_POLLING_RATE_MS } from '~/constants/splits'
 import { sanitizeInjectedProviderAccounts } from '~/utils/sanitizeInjectedProviderAccounts'
+import { MULTICALL_BATCH, chainTransport } from '~/utils/transport'
 
 // These wallets connect through WalletConnect at least some of the time, and
 // RainbowKit throws when it builds them without a project id.
@@ -60,11 +61,13 @@ const config = getDefaultConfig({
   chains: FULL_CHAIN_SUPPORT_LIST,
   transports: FULL_CHAIN_SUPPORT_LIST.reduce(
     (acc, chain) => {
-      acc[chain.id] = http(CHAIN_INFO[chain.id].rpcUrls[0], { batch: true })
+      acc[chain.id] = chainTransport(chain.id)
       return acc
     },
     {} as { [chainId: number]: Transport },
   ),
+  // Contract reads of wagmi's clients are folded into multicalls.
+  batch: { multicall: MULTICALL_BATCH },
   pollingInterval: RPC_POLLING_RATE_MS,
 })
 

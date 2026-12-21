@@ -21,7 +21,8 @@
     "test": "node --test --import ./tools/test-loader.mjs 'src/**/*.test.ts'",
     "serve": "node tools/serve.mjs",
     "parity": "node --import ./tools/test-loader.mjs tools/parity/parity.ts",
-    "parity:sdk": "node --import ./tools/test-loader.mjs tools/parity/sdk.ts"
+    "parity:sdk": "node --import ./tools/test-loader.mjs tools/parity/sdk.ts",
+    "check:wallet": "node tools/wallet-check.mjs"
   },
   "dependencies": {
     "@0xsplits/splits-sdk": "6.7.0",

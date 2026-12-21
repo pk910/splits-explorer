@@ -33,7 +33,7 @@ import {
 } from '~/utils/requests'
 import { getSplitEarnings, isSplit } from '~/utils/splits'
 import { getSwapBalanceTokens, getSwapperEarnings } from '~/utils/swapper'
-import { getTokenData, getTokenList } from '~/utils/tokens'
+import { getKnownTokenData, getTokenData, getTokenList } from '~/utils/tokens'
 import { getUserBalances, getUserEarnings } from '~/utils/users'
 import { getVestingModuleEarnings } from '~/utils/vesting'
 import { getWaterfallTotals } from '~/utils/waterfall'
@@ -453,20 +453,35 @@ type TokenData = {
   }
 }
 
+// Symbol and decimals of tokens. They come from the app's token list and
+// from the token registry of the data store, not from the chain: asking the
+// chain for every token of a list is hundreds of calls. Only tokens that
+// neither knows are read on chain, in one multicall. A token without symbol
+// and decimals is left out.
 export const fetchTokenData: (
   arg0: IAddress[],
   arg1: SupportedChainId,
 ) => Promise<TokenData> = async (tokens, chainId) => {
-  const publicClient = getReadPublicClient(chainId)
   const filteredTokens = tokens.filter((token) => token !== ADDRESS_ZERO)
-  const contractCalls = getTokenDataCalls(filteredTokens)
-
-  const multicallResponse = await publicClient.multicall({
-    contracts: contractCalls,
-  })
 
   const tokenData: TokenData = {}
-  filteredTokens.map((token, index) => {
+  const known = await Promise.all(
+    filteredTokens.map((token) =>
+      getKnownTokenData(chainId, token).catch(() => undefined),
+    ),
+  )
+  const unknownTokens = filteredTokens.filter((token, index) => {
+    const data = known[index]
+    if (data) tokenData[token] = data
+    return !data
+  })
+  if (unknownTokens.length === 0) return tokenData
+
+  const publicClient = getReadPublicClient(chainId)
+  const multicallResponse = await publicClient.multicall({
+    contracts: getTokenDataCalls(unknownTokens),
+  })
+  unknownTokens.map((token, index) => {
     const symbol = multicallResponse[index * 2].result as string
     const decimals = multicallResponse[index * 2 + 1].result as number
 
@@ -479,6 +494,26 @@ export const fetchTokenData: (
   })
 
   return tokenData
+}
+
+// The balances of a wallet: the native token and every token of the app's
+// token list it holds, read in one multicall.
+export const fetchWalletBalances: (
+  arg0: IAddress,
+  arg1: SupportedChainId,
+) => Promise<IBalance> = async (address, chainId) => {
+  const tokens = getTokenList(chainId).map((token) => getAddress(token))
+  const balances = await fetchBalancesWithMulticall(address, chainId, tokens)
+
+  return Object.keys(balances).reduce(
+    (acc, token) => {
+      if (token === ADDRESS_ZERO || balances[token] > ZERO) {
+        acc[token] = balances[token]
+      }
+      return acc
+    },
+    { [ADDRESS_ZERO]: balances[ADDRESS_ZERO] ?? ZERO } as IBalance,
+  )
 }
 
 export const getLoadedAccountTokensList: (arg0: IAccountType) => string[] = (

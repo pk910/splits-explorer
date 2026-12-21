@@ -416,6 +416,34 @@ test('the activity feed merges accounts and pages by time and log index', async 
   )
 })
 
+// The dashboard's hook passes every variable it has a name for, set or not.
+// A variable that is present but undefined must mean "not set", as it does
+// when the request goes through JSON to a server.
+test('variables that are present but undefined count as not set', async () => {
+  const result = await run(
+    parse(
+      `query ($accountFilters: [AccountInput!], $chainIdFilters: [String!], $accountTypeFilters: [AccountType!],
+              $upstreamAccountFilters: [AccountInput!], $first: Int!, $latestTimestamp: Int, $latestLogIndex: Int) {
+         accountEvents(accountFilters: $accountFilters, chainIdFilters: $chainIdFilters,
+                       accountTypeFilters: $accountTypeFilters, upstreamAccountFilters: $upstreamAccountFilters,
+                       latestTimestamp: $latestTimestamp, latestLogIndex: $latestLogIndex, first: $first) { id }
+       }`,
+    ),
+    {
+      accountFilters: [{ id: `0x${hex(USER)}`, chainId: '100' }],
+      chainIdFilters: [],
+      accountTypeFilters: [],
+      upstreamAccountFilters: [],
+      latestTimestamp: undefined,
+      latestLogIndex: undefined,
+      first: 40,
+    },
+  )
+  assert.equal(result.errors, undefined)
+  const events = (result.data as { accountEvents: unknown[] }).accountEvents
+  assert.equal(events.length, 2)
+})
+
 test('an address without an object is no account, also behind a 403', async () => {
   const data = await ask(
     `{ account(id: "0x${hex(0xee)}", chainId: "100") { id }

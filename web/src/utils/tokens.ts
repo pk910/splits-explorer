@@ -12,6 +12,7 @@ import {
 import { CHAIN_INFO, SupportedChainId } from '~/constants/chains'
 import SPLITS_ADDITIONAL_TOKENS from '~/constants/tokenList/SPLITS_ADDITIONAL_TOKEN_LIST.json'
 import UNISWAP_TOKENS from '~/constants/tokenList/UNISWAP_DEFAULT_TOKEN_LIST.json'
+import { loadTokens } from '~/spx/account'
 import { ITokenMetadata, tokensActions } from '~/store/tokensSlice'
 import { IAddress } from '~/types'
 import { fetchTokenData } from '~/utils/account'
@@ -43,6 +44,25 @@ SPLITS_ADDITIONAL_TOKENS.tokens.map((tokenData) => {
     decimals: tokenData.decimals,
   }
 })
+
+// Symbol and decimals of a token without asking the chain: from the app's
+// built-in token list, or from the token registry of the data store, which
+// has every token the indexed contracts ever handled.
+export const getKnownTokenData = async (
+  chainId: number,
+  address: string,
+): Promise<{ symbol: string; decimals: number } | undefined> => {
+  const listed =
+    TOKENS_MAP[chainId]?.[address] ?? TOKENS_MAP[chainId]?.[getAddress(address)]
+  if (listed) return listed
+
+  const registered = (await loadTokens(chainId)).get(
+    address.toLowerCase().replace(/^0x/, ''),
+  )
+  if (registered?.symbol !== undefined && registered.decimals !== undefined) {
+    return { symbol: registered.symbol, decimals: registered.decimals }
+  }
+}
 
 export const getTokenList = (chainId: number): string[] => {
   const defaultTokens = Object.keys(TOKENS_MAP[chainId] ?? {})
@@ -212,6 +232,12 @@ const getTokenContractData = async (
     }
   }
 
+  const known = await getKnownTokenData(chainId, address).catch(() => undefined)
+  if (known) return known
+
+  // A token neither the token list nor the data store knows, for example
+  // one a visitor just typed in. Its decimals decide how an amount is read,
+  // so they are not guessed: this is the one case that asks the chain.
   const erc20Contract = getReadErc20Contract({ address, publicClient })
   try {
     const [symbol, decimals] = await Promise.all([

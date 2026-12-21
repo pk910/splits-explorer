@@ -74,8 +74,11 @@ Every setting is optional. Put them in `.env.local`; Next.js builds
 | `NEXT_PUBLIC_RPC_URL_<chainId>` | none | An RPC URL for one chain, for example `NEXT_PUBLIC_RPC_URL_1` |
 | `NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID` | none | Enables WalletConnect wallets. Without it you can still use a browser wallet, Coinbase Wallet or Safe. |
 
-A chain without its own RPC URL uses the public RPC that viem lists for it,
-which is slow and rate limited. **There is no setting for a provider key, on
+Each chain has a list of keyless public endpoints (`src/constants/rpc.ts`),
+tried in order; an RPC URL set here is tried first. Public endpoints are
+rate limited, so all reads are batched and folded into multicalls
+(`src/utils/transport.ts`), and an endpoint that answers 429 is left alone
+for a while. **There is no setting for a provider key, on
 purpose:** anything built into the site is readable by every visitor. An RPC
 URL you set here must be one you are willing to publish.
 
@@ -123,5 +126,7 @@ pnpm eslint
 pnpm prettier
 pnpm test         # the store reader and the loaders, on node
 pnpm parity       # against the original server, see tools/parity/README.md
+pnpm check:wallet # the home page with a fake wallet connected: requests per host,
+                  # 429s, whether the activity feed has events (serve out/ first)
 pnpm proto        # regenerates src/spx/records from ../proto (needs protoc)
 ```

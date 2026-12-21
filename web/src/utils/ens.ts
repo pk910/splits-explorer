@@ -1,17 +1,17 @@
 import { isEmpty, zipWith } from 'lodash'
-import { createPublicClient, getAddress, http } from 'viem'
+import { getAddress } from 'viem'
 import { mainnet } from 'viem/chains'
 import { normalize } from 'viem/ens'
 
 import { CHAIN_INFO, SupportedChainId } from '~/constants/chains'
 import { PendingCalls } from '~/store/ensSlice'
 import { IAccount } from '~/types'
+import { getReadPublicClient } from '~/utils/requests'
 import { getReadReverseRecordsContract } from '~/utils/reverseRecords'
 
-export const ensPublicClient = createPublicClient({
-  chain: mainnet,
-  transport: http(CHAIN_INFO[mainnet.id].rpcUrls[0]),
-})
+// The same client as every other read on Ethereum, so that ENS lookups are
+// batched with them.
+export const ensPublicClient = getReadPublicClient(mainnet.id)
 export const reverseRecords = getReadReverseRecordsContract({
   publicClient: ensPublicClient,
 })

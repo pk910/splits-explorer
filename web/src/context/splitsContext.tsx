@@ -12,14 +12,12 @@ import {
   splitMainEthereumAbi,
   splitAbi,
 } from '@0xsplits/splits-sdk/constants/abi'
-import { isEmpty, uniq } from 'lodash'
+import { isEmpty } from 'lodash'
 import { usePromise } from 'react-use'
 import { toast } from 'sonner'
 import { Log, createPublicClient, erc20Abi, webSocket } from 'viem'
 
-import { ADDRESS_ZERO } from '~/constants/addresses'
 import { CHAIN_INFO } from '~/constants/chains'
-import { ZERO } from '~/constants/splits'
 import { useAppDispatch, useAppSelector } from '~/hooks/redux'
 import { debouncedReverseENSLookup } from '~/hooks/useENS'
 import { useEventHandlers } from '~/hooks/useEventHandler'
@@ -41,15 +39,9 @@ import {
   selectWeb3PublicClient,
 } from '~/store/splitsSlice'
 import { selectPendingTokensCalls } from '~/store/tokensSlice'
-import { IAddress, IBalance } from '~/types'
-import {
-  fetchTransferredErc20s,
-  fetchContractBalancesWithAlchemy,
-} from '~/utils/account'
-import { getAddress } from '~/utils/addresses'
-import { getReadErc20Contract } from '~/utils/erc20'
+import { IBalance } from '~/types'
+import { fetchWalletBalances } from '~/utils/account'
 import { captureException } from '~/utils/errors'
-import { getReadPublicClient, isAlchemyPublicClient } from '~/utils/requests'
 import { debouncedPriceLookup } from '~/utils/tokens'
 
 const SplitsContext = createContext(undefined)
@@ -185,57 +177,13 @@ export default function SplitsContextComp({
     ;(async () => {
       if (connectedAddress && chain) {
         try {
-          const rpcPublicClient = getReadPublicClient(chain.id)
-          let tokenBalances: IBalance = {}
-
-          if (isAlchemyPublicClient(rpcPublicClient)) {
-            const { balances } = await fetchContractBalancesWithAlchemy(
-              connectedAddress,
-              chain.id,
-            )
-            tokenBalances = balances
-          } else {
-            const [ethBalance, erc20TokenMap] = await Promise.all([
-              rpcPublicClient.getBalance({ address: connectedAddress }),
-              fetchTransferredErc20s([connectedAddress], chain.id),
-            ])
-            if (isCanceled) return
-
-            const userTokens = uniq(erc20TokenMap[connectedAddress] ?? [])
-            tokenBalances = (
-              await Promise.all(
-                userTokens.map(async (token) => {
-                  const erc20Contract = getReadErc20Contract({
-                    address: getAddress(token),
-                    publicClient: rpcPublicClient,
-                  })
-
-                  try {
-                    // Ignore non erc20s
-                    const [balance, ,] = await Promise.all([
-                      erc20Contract.read.balanceOf([connectedAddress]),
-                      erc20Contract.read.symbol(),
-                      erc20Contract.read.decimals(),
-                    ])
-                    return [token, balance]
-                  } catch {
-                    return [token, undefined]
-                  }
-                }),
-              )
-            )
-              .filter(([, balance]) => balance !== undefined)
-              .reduce(
-                (acc, [token, balance]) => {
-                  const formattedToken = token as IAddress
-                  const formattedBalance = balance as bigint
-                  if (formattedBalance > ZERO)
-                    acc[formattedToken] = formattedBalance
-                  return acc
-                },
-                { [ADDRESS_ZERO]: ethBalance } as IBalance,
-              )
-          }
+          // One multicall for all tokens of the token list. (Upstream read
+          // balance, symbol and decimals of every token in a call of its
+          // own, which is hundreds of requests on a public endpoint.)
+          const tokenBalances: IBalance = await fetchWalletBalances(
+            connectedAddress,
+            chain.id,
+          )
 
           if (isCanceled) return
           appDispatch(splitsActions.loadWallet(tokenBalances))
