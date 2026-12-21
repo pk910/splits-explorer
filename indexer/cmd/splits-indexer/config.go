@@ -17,11 +17,12 @@ import (
 // that hold them. It has no settings of the dump tooling; that has its own
 // binary and configuration.
 type Config struct {
-	// Shared is where the store is and how objects are laid out.
+	// Shared is where the store is.
 	config.Shared `yaml:",inline"`
 
-	// CacheDir and CacheMaxBytes configure the local cache of heads that the
-	// indexer keeps in front of the store.
+	// CacheDir and CacheMaxBytes configure the local cache of files that
+	// the indexer keeps in front of the store: what a batch read or wrote
+	// is not read from the bucket again.
 	CacheDir      string `yaml:"cacheDir"`
 	CacheMaxBytes int64  `yaml:"cacheMaxBytes"`
 

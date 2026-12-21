@@ -14,10 +14,17 @@ import (
 
 	"github.com/pk910/splits-explorer/indexer/chain"
 	"github.com/pk910/splits-explorer/indexer/engine"
-	"github.com/pk910/splits-explorer/indexer/protocol"
 	"github.com/pk910/splits-explorer/indexer/rpc"
 	"github.com/pk910/splits-explorer/indexer/store"
 )
+
+func init() {
+	commands = append(commands, newRunCommand)
+}
+
+// defaultCacheBytes is the size of the local cache if the configuration
+// names a directory for it but no size.
+const defaultCacheBytes = 2 << 30
 
 func newRunCommand(log *logrus.Logger) *cobra.Command {
 	var (
@@ -30,7 +37,8 @@ func newRunCommand(log *logrus.Logger) *cobra.Command {
 		Use:   "run",
 		Short: "Follow the chains and write what happens into the store",
 		Long: "Indexes the chains of the configuration from where their cursor stands, using " +
-			"finalized blocks only. SIGTERM finishes the commit in progress and exits. The exit " +
+			"finalized blocks only, and keeps the status and the feed over all chains up to " +
+			"date. SIGTERM finishes the commit in progress and exits. The exit " +
 			"status is non-zero when a chain cannot commit for longer than stallTimeout, so that " +
 			"a supervisor restarts the process.",
 		Args: cobra.NoArgs,
@@ -38,11 +46,6 @@ func newRunCommand(log *logrus.Logger) *cobra.Command {
 			ctx := cmd.Context()
 
 			cfg, err := loadConfig(configPath)
-			if err != nil {
-				return err
-			}
-
-			policy, err := cfg.Events.Policy()
 			if err != nil {
 				return err
 			}
@@ -62,13 +65,15 @@ func newRunCommand(log *logrus.Logger) *cobra.Command {
 				return err
 			}
 
+			// A batch reads the files it changes. With the cache it reads
+			// the bucket only for those this process has not seen.
 			if cfg.CacheDir != "" {
 				maxBytes := cfg.CacheMaxBytes
 				if maxBytes <= 0 {
-					maxBytes = 2 << 30
+					maxBytes = defaultCacheBytes
 				}
 
-				if st, err = store.NewCached(ctx, st, cfg.CacheDir, maxBytes, store.HeadsOnly); err != nil {
+				if st, err = store.NewCached(ctx, st, cfg.CacheDir, maxBytes, engine.Cacheable); err != nil {
 					return err
 				}
 			}
@@ -98,7 +103,7 @@ func newRunCommand(log *logrus.Logger) *cobra.Command {
 				targets = append(targets, *target)
 			}
 
-			service := engine.NewService(log, loop, st, targets, cfg.Format, policy, nil)
+			service := engine.NewService(log, loop, st, targets, newHandlers)
 
 			if err := service.Start(ctx); err != nil {
 				return err
@@ -249,7 +254,7 @@ func buildChain(ctx context.Context, log logrus.FieldLogger, cfg *Config, name s
 		}
 	}
 
-	fetcher, err := chain.NewLogFetcher(chainLog, source, contracts, protocol.NewDiscoverer(contracts), &fetcherCfg)
+	fetcher, err := chain.NewLogFetcher(chainLog, source, contracts, newDiscoverer(contracts), &fetcherCfg)
 	if err != nil {
 		_ = client.Stop()
 

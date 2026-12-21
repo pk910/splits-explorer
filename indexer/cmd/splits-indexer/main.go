@@ -13,6 +13,10 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// commands are the subcommands of the binary. Each registers itself where
+// it is defined.
+var commands []func(log *logrus.Logger) *cobra.Command
+
 func main() {
 	os.Exit(run())
 }
@@ -55,7 +59,9 @@ func newRootCommand(log *logrus.Logger) *cobra.Command {
 	}
 
 	root.PersistentFlags().StringVar(&level, "log-level", "info", "log level (debug, info, warn, error)")
-	root.AddCommand(newRunCommand(log), newInspectCommand(log), newVerifyCommand(log))
+	for _, command := range commands {
+		root.AddCommand(command(log))
+	}
 
 	return root
 }

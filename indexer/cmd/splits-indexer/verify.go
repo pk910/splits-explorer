@@ -5,6 +5,10 @@ import (
 	"github.com/spf13/cobra"
 )
 
+func init() {
+	commands = append(commands, newVerifyCommand)
+}
+
 // newVerifyCommand groups the checks of a store that need no dump: against
 // another store and against the chain. Checking against the dump is part of
 // splits-import.

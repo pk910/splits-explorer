@@ -1,6 +1,5 @@
-// Package inspect turns one account of a store into a form meant for people
-// and for tests of other readers: the folded state, the folded relations and
-// the newest events as JSON.
+// Package inspect prints one file of a store in a form meant for people:
+// the message it holds as JSON, with the kind its header names.
 package inspect
 
 import (
@@ -9,166 +8,243 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"strconv"
 	"strings"
 
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/pk910/splits-explorer/indexer/account"
-	"github.com/pk910/splits-explorer/indexer/chain"
-	"github.com/pk910/splits-explorer/indexer/spx"
+	"github.com/pk910/splits-explorer/indexer/files"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
 	"github.com/pk910/splits-explorer/indexer/store"
 )
 
-// frameView describes one frame of a head for inspect --raw.
-type frameView struct {
-	Stream      string `json:"stream"`
-	Codec       uint8  `json:"codec"`
-	StoredBytes int    `json:"storedBytes"`
-	Records     int    `json:"records"`
+// addressSize is the length of an address in bytes.
+const addressSize = 20
+
+// View is one file in the form inspect prints.
+type View struct {
+	Key string `json:"key"`
+	// Kind is the kind the header of the file names; empty for the objects
+	// that are JSON as they are stored (the status, a chain's cursor).
+	Kind string `json:"kind,omitempty"`
+	// Bytes is the size of the file as it is stored.
+	Bytes int `json:"bytes"`
+	// File is the message of the file.
+	File json.RawMessage `json:"file"`
 }
 
-type headerView struct {
-	Kind      string `json:"kind"`
-	Version   uint8  `json:"version"`
-	Flags     uint16 `json:"flags"`
-	LastBatch uint64 `json:"lastBatch"`
+// ErrUsage is returned for arguments that name no file.
+var ErrUsage = errors.New("inspect: not the name of a file")
+
+// messageOf returns an empty message of the kind of file.
+func messageOf(kind files.Kind) (proto.Message, error) {
+	switch kind {
+	case files.KindHead:
+		return &splitspb.Head{}, nil
+	case files.KindActivityChunk:
+		return &splitspb.ActivityChunk{}, nil
+	case files.KindActivityIndex:
+		return &splitspb.ActivityIndex{}, nil
+	case files.KindDetail:
+		return &splitspb.Detail{}, nil
+	case files.KindMembersPage:
+		return &splitspb.MembersPage{}, nil
+	case files.KindRelationsChunk:
+		return &splitspb.RelationsChunk{}, nil
+	case files.KindTotalsPage:
+		return &splitspb.TotalsPage{}, nil
+	case files.KindFeed:
+		return &splitspb.Feed{}, nil
+	case files.KindFeedChunk:
+		return &splitspb.FeedChunk{}, nil
+	case files.KindContracts:
+		return &splitspb.ContractsChunk{}, nil
+	case files.KindTokens:
+		return &splitspb.TokensChunk{}, nil
+	case files.KindJournal:
+		return &splitspb.Journal{}, nil
+	default:
+		return nil, fmt.Errorf("inspect: no message for a file of %s", kind)
+	}
 }
 
-// AccountView is one account in the form inspect prints.
-type AccountView struct {
-	Key            string            `json:"key"`
-	HeadBytes      int               `json:"headBytes"`
-	Header         headerView        `json:"header"`
-	Frames         []frameView       `json:"frames,omitempty"`
-	Directory      json.RawMessage   `json:"directory"`
-	State          []json.RawMessage `json:"state"`
-	Relations      []json.RawMessage `json:"relations"`
-	EventCount     uint64            `json:"eventCount"`
-	EventChunks    uint32            `json:"eventChunks"`
-	RelationChunks uint32            `json:"relationChunks"`
-	// Events are the newest events, newest first.
-	Events []json.RawMessage `json:"events"`
+// isJSON reports whether the object under a key is stored as JSON: the
+// status of all chains and the cursor of a chain.
+func isJSON(key string) bool {
+	return key == files.StatusKey ||
+		(files.IsPrivate(key) && strings.HasSuffix(key, "/x/cursor"))
 }
 
-func toJSON[T proto.Message](messages []T) ([]json.RawMessage, error) {
-	out := make([]json.RawMessage, 0, len(messages))
+// Decode turns the content of a file into the form inspect prints.
+func Decode(key string, file []byte) (*View, error) {
+	view := &View{Key: key, Bytes: len(file)}
 
-	for _, message := range messages {
-		encoded, err := protojson.Marshal(message)
-		if err != nil {
-			return nil, err
+	if isJSON(key) {
+		if !json.Valid(file) {
+			return nil, fmt.Errorf("inspect: %s is not JSON", key)
 		}
 
-		out = append(out, encoded)
+		view.File = file
+
+		return view, nil
 	}
 
-	return out, nil
+	kind, err := files.KindOf(file)
+	if err != nil {
+		return nil, fmt.Errorf("inspect: %s: %w", key, err)
+	}
+
+	message, err := messageOf(kind)
+	if err != nil {
+		return nil, fmt.Errorf("%w (%s)", err, key)
+	}
+
+	if err := files.Decode(kind, file, message); err != nil {
+		return nil, fmt.Errorf("inspect: %s: %w", key, err)
+	}
+
+	if view.File, err = protojson.Marshal(message); err != nil {
+		return nil, fmt.Errorf("inspect: %s: %w", key, err)
+	}
+
+	view.Kind = kind.String()
+
+	return view, nil
+}
+
+// File reads one file of a store. A key without a file gives
+// store.ErrNotFound.
+func File(ctx context.Context, st store.Store, key string) (*View, error) {
+	file, _, err := st.Get(ctx, key)
+	if err != nil {
+		return nil, fmt.Errorf("inspect: %s: %w", key, err)
+	}
+
+	return Decode(key, file)
 }
 
 // ParseAddress parses an address given on a command line, with or without
 // the 0x prefix.
 func ParseAddress(arg string) ([]byte, error) {
 	address, err := hex.DecodeString(strings.TrimPrefix(strings.ToLower(arg), "0x"))
-	if err != nil || len(address) != spx.AddressSize {
-		return nil, fmt.Errorf("%q is not an address", arg)
+	if err != nil || len(address) != addressSize {
+		return nil, fmt.Errorf("%w: %q is not an address", ErrUsage, arg)
 	}
 
 	return address, nil
 }
 
-func rawFrames(object []byte) ([]frameView, error) {
-	reader, err := spx.NewReader(object)
+func number(arg string, bits int) (uint64, error) {
+	n, err := strconv.ParseUint(arg, 10, bits)
 	if err != nil {
-		return nil, err
+		return 0, fmt.Errorf("%w: %q is not a number", ErrUsage, arg)
 	}
 
-	out := make([]frameView, 0, 4)
-
-	for {
-		frame, err := reader.Next()
-		if errors.Is(err, io.EOF) {
-			return out, nil
-		}
-
-		if err != nil {
-			return nil, err
-		}
-
-		view := frameView{
-			Stream:      frame.Stream.String(),
-			Codec:       uint8(frame.Codec),
-			StoredBytes: frame.StoredSize(),
-			Records:     -1,
-		}
-
-		if records, err := frame.Records(); err == nil {
-			view.Records = len(records)
-		}
-
-		out = append(out, view)
-	}
+	return n, nil
 }
 
-// Account reads one account and puts it into the form inspect
-// prints: folded state, folded relations and the newest events as JSON.
-func Account(
-	ctx context.Context,
-	st store.Store,
-	info chain.Info,
-	address []byte,
-	events int,
-	raw bool,
-) (*AccountView, error) {
-	snap, err := account.Read(ctx, st, info.ID, address)
+// Key returns the key of the file that command line arguments name:
+//
+//	<key>                             the key itself, starting with "v1/"
+//	status                            the status of all chains
+//	feed                              the feed over all chains
+//	<chain> feed [n]                  a chain's feed, or its chunk n
+//	<chain> cursor                    a chain's cursor
+//	<chain> <address>                 the head of an address
+//	<chain> <address> ei              the index of its activity chunks
+//	<chain> <address> e|d|m|r|t <n>   activity chunk n, the detail of event
+//	                                  n, members page n, relations chunk n,
+//	                                  totals page n
+//
+// chainID resolves the first argument of the forms that have a chain.
+func Key(args []string, chainID func(name string) (uint64, error)) (string, error) {
+	if len(args) == 1 {
+		switch {
+		case args[0] == "status":
+			return files.StatusKey, nil
+		case args[0] == "feed":
+			return files.GlobalFeedKey, nil
+		case strings.HasPrefix(args[0], files.Prefix):
+			return args[0], nil
+		default:
+			return "", fmt.Errorf("%w: %q is neither a key nor status nor feed", ErrUsage, args[0])
+		}
+	}
+
+	if len(args) < 2 || len(args) > 4 {
+		return "", fmt.Errorf("%w: %d arguments", ErrUsage, len(args))
+	}
+
+	chain, err := chainID(args[0])
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 
-	view := &AccountView{
-		Key:       spx.HeadKey(info.ID, address),
-		HeadBytes: snap.HeadBytes,
-		Header: headerView{
-			Kind: snap.Header.Kind.String(), Version: snap.Header.Version,
-			Flags: snap.Header.Flags, LastBatch: snap.Header.LastBatch,
-		},
-		EventCount:     snap.EventCount(),
-		EventChunks:    snap.EventChunks(),
-		RelationChunks: snap.RelationChunks(),
-	}
+	rest := args[2:]
 
-	if view.Directory, err = protojson.Marshal(snap.Directory); err != nil {
-		return nil, err
-	}
+	switch args[1] {
+	case "feed":
+		if len(rest) == 0 {
+			return files.FeedKey(chain), nil
+		}
 
-	if view.State, err = toJSON(snap.State.Records()); err != nil {
-		return nil, err
-	}
+		if len(rest) > 1 {
+			return "", fmt.Errorf("%w: feed takes one chunk number", ErrUsage)
+		}
 
-	if view.Relations, err = toJSON(snap.Relations); err != nil {
-		return nil, err
-	}
-
-	latest, err := snap.LatestEvents(ctx, events)
-	if err != nil {
-		return nil, err
-	}
-
-	if view.Events, err = toJSON(latest); err != nil {
-		return nil, err
-	}
-
-	if raw {
-		object, _, err := st.Get(ctx, view.Key)
+		n, err := number(rest[0], 32)
 		if err != nil {
-			return nil, err
+			return "", err
 		}
 
-		if view.Frames, err = rawFrames(object); err != nil {
-			return nil, err
+		return files.FeedChunkKey(chain, uint32(n)), nil
+	case "cursor":
+		if len(rest) != 0 {
+			return "", fmt.Errorf("%w: cursor takes no argument", ErrUsage)
 		}
+
+		return files.CursorKey(chain), nil
 	}
 
-	return view, nil
+	address, err := ParseAddress(args[1])
+	if err != nil {
+		return "", err
+	}
+
+	switch {
+	case len(rest) == 0:
+		return files.HeadKey(chain, address), nil
+	case len(rest) == 1 && rest[0] == "ei":
+		return files.ActivityIndexKey(chain, address), nil
+	case len(rest) != 2:
+		return "", fmt.Errorf("%w: want one of e, d, m, r, t with a number, or ei", ErrUsage)
+	}
+
+	if rest[0] == "d" {
+		seq, err := number(rest[1], 64)
+		if err != nil {
+			return "", err
+		}
+
+		return files.DetailKey(chain, address, seq), nil
+	}
+
+	n, err := number(rest[1], 32)
+	if err != nil {
+		return "", err
+	}
+
+	switch rest[0] {
+	case "e":
+		return files.ActivityChunkKey(chain, address, uint32(n)), nil
+	case "m":
+		return files.MembersPageKey(chain, address, uint32(n)), nil
+	case "r":
+		return files.RelationsChunkKey(chain, address, uint32(n)), nil
+	case "t":
+		return files.TotalsPageKey(chain, address, uint32(n)), nil
+	default:
+		return "", fmt.Errorf("%w: %q is none of e, d, m, r, t", ErrUsage, rest[0])
+	}
 }

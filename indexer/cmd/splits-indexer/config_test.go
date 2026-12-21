@@ -15,7 +15,7 @@ import (
 )
 
 // A configuration with every setting the indexer has must load.
-const planConfig = `
+const fullConfig = `
 store:
   type: s3
   endpoint: https://s3.example.net
@@ -26,10 +26,6 @@ store:
   secretKeyFile: /run/secrets/secret
 cacheDir: ./cache
 cacheMaxBytes: 2147483648
-format:
-  headTargetBytes: 65536
-  eventsPerChunk: 1000
-  relationsPerChunk: 2000
 chains:
   mainnet:
     rpc: ["https://one.example.org/key", "https://two.example.org/key"]
@@ -53,13 +49,12 @@ func writeFile(t *testing.T, name, content string) string {
 }
 
 func TestLoadConfig(t *testing.T) {
-	cfg, err := loadConfig(writeFile(t, "c.yaml", planConfig))
+	cfg, err := loadConfig(writeFile(t, "c.yaml", fullConfig))
 	require.NoError(t, err)
 
 	assert.Equal(t, store.TypeS3, cfg.Store.Type)
 	assert.InDelta(t, 200, cfg.Store.WritesPerSecond, 0, "the top-level setting reaches the store")
 	assert.Equal(t, int64(2147483648), cfg.CacheMaxBytes)
-	assert.Equal(t, 1000, cfg.Format.EventsPerChunk)
 	assert.Equal(t, 60*time.Second, cfg.Indexer.PollInterval)
 	assert.Equal(t, uint64(50000), cfg.Indexer.MaxBatchBlocks)
 	assert.Equal(t, 32, cfg.Indexer.WriteConcurrency)
@@ -68,11 +63,6 @@ func TestLoadConfig(t *testing.T) {
 	assert.Len(t, cfg.Chains["mainnet"].RPC.Endpoints, 2)
 	assert.InDelta(t, 2, cfg.Chains["mainnet"].RPC.RequestsPerSecond, 0)
 	assert.Equal(t, uint64(10000), cfg.Chains["mainnet"].Fetcher.MaxLogRange)
-
-	// No section "events": the default policy.
-	policy, err := cfg.Events.Policy()
-	require.NoError(t, err)
-	assert.Len(t, policy.Drop, 2)
 
 	names, err := selectRunChains(cfg, nil)
 	require.NoError(t, err)
@@ -93,7 +83,7 @@ func TestLoadConfig(t *testing.T) {
 }
 
 func TestEndpointsComeFromFileOrEnvironment(t *testing.T) {
-	cfg, err := loadConfig(writeFile(t, "c.yaml", planConfig))
+	cfg, err := loadConfig(writeFile(t, "c.yaml", fullConfig))
 	require.NoError(t, err)
 
 	fromConfig, err := cfg.endpoints("mainnet")
@@ -144,7 +134,7 @@ func TestEnvNames(t *testing.T) {
 // splits-indexer has no settings of the dump tooling: a configuration that
 // carries them is refused instead of half-understood.
 func TestConfigRefusesImportSettings(t *testing.T) {
-	_, err := loadConfig(writeFile(t, "c.yaml", planConfig+"import:\n  workDir: ./work\n"))
+	_, err := loadConfig(writeFile(t, "c.yaml", fullConfig+"import:\n  workDir: ./work\n"))
 	require.ErrorContains(t, err, "import")
 }
 
