@@ -392,7 +392,6 @@ const ROLE_NAMES = [
   'holder',
   'trancheRecipient',
   'nonWaterfallRecipient',
-  'oracle',
 ]
 
 // A relation of an address: a contract it has a role in, with what a list

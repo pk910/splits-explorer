@@ -222,8 +222,7 @@ export const fetchRelatedAccounts = async ({
 
 // The contracts an address has a role in, newest first, at most `limit` per
 // role, with what the relation itself says about each contract. Nothing but
-// the address's own object is read. The relations of an oracle to the
-// swappers that use it are left out: no page of an account lists them.
+// the address's own object is read.
 export const fetchRelations = async ({
   chainName,
   accountId,
@@ -239,7 +238,6 @@ export const fetchRelations = async ({
   const perRole = new Map<Role, number>()
   const relations = await account.file.relations(
     (relation) => {
-      if (relation.role === Role.ORACLE) return false
       const count = perRole.get(relation.role) ?? 0
       perRole.set(relation.role, count + 1)
       return count < limit

@@ -326,13 +326,6 @@ export declare type Recipient = Message<"spx.v1.Recipient"> & {
   accountType: AccountType;
 
   /**
-   * Number of recipients of that address if it is a split.
-   *
-   * @generated from field: uint32 recipient_count = 5;
-   */
-  recipientCount: number;
-
-  /**
    * Block in which this recipient's entry last changed.
    *
    * @generated from field: uint64 since_block = 6;
@@ -487,11 +480,6 @@ export declare type Tranche = Message<"spx.v1.Tranche"> & {
   recipientType: AccountType;
 
   /**
-   * @generated from field: uint32 recipient_count = 7;
-   */
-  recipientCount: number;
-
-  /**
    * Block in which this tranche last changed.
    *
    * @generated from field: uint64 since_block = 8;
@@ -619,11 +607,6 @@ export declare type Vesting = Message<"spx.v1.Vesting"> & {
   beneficiaryType: AccountType;
 
   /**
-   * @generated from field: uint32 beneficiary_recipient_count = 6;
-   */
-  beneficiaryRecipientCount: number;
-
-  /**
    * @generated from field: uint64 changed_block = 7;
    */
   changedBlock: bigint;
@@ -656,11 +639,6 @@ export declare type Holder = Message<"spx.v1.Holder"> & {
    * @generated from field: spx.v1.AccountType account_type = 3;
    */
   accountType: AccountType;
-
-  /**
-   * @generated from field: uint32 recipient_count = 4;
-   */
-  recipientCount: number;
 
   /**
    * Block in which this holder's entry last changed.
@@ -842,17 +820,12 @@ export declare type Swapper = Message<"spx.v1.Swapper"> & {
   beneficiaryType: AccountType;
 
   /**
-   * The oracle's type and the token pairs it knows: a copy from the
-   * oracle's own record.
+   * The oracle's type: a copy from the oracle's own record. The pairs an
+   * oracle knows are read from the oracle's object.
    *
    * @generated from field: spx.v1.OracleType oracle_type = 12;
    */
   oracleType: OracleType;
-
-  /**
-   * @generated from field: repeated spx.v1.TokenPair oracle_pairs = 13;
-   */
-  oraclePairs: TokenPair[];
 
   /**
    * @generated from field: uint64 changed_block = 14;
@@ -865,27 +838,6 @@ export declare type Swapper = Message<"spx.v1.Swapper"> & {
  * Use `create(SwapperSchema)` to create a new message.
  */
 export declare const SwapperSchema: GenMessage<Swapper>;
-
-/**
- * @generated from message spx.v1.TokenPair
- */
-export declare type TokenPair = Message<"spx.v1.TokenPair"> & {
-  /**
-   * @generated from field: bytes base = 1;
-   */
-  base: Uint8Array;
-
-  /**
-   * @generated from field: bytes quote = 2;
-   */
-  quote: Uint8Array;
-};
-
-/**
- * Describes the message spx.v1.TokenPair.
- * Use `create(TokenPairSchema)` to create a new message.
- */
-export declare const TokenPairSchema: GenMessage<TokenPair>;
 
 /**
  * @generated from message spx.v1.TokenValue
@@ -2358,15 +2310,6 @@ export enum Role {
    * @generated from enum value: ROLE_NON_WATERFALL_RECIPIENT = 9;
    */
   NON_WATERFALL_RECIPIENT = 9,
-
-  /**
-   * The address is the oracle a swapper uses. Oracles are not accounts;
-   * this relation is how a change of an oracle finds the swappers that
-   * carry a copy of its pairs.
-   *
-   * @generated from enum value: ROLE_ORACLE = 10;
-   */
-  ORACLE = 10,
 }
 
 /**
