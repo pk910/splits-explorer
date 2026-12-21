@@ -277,15 +277,21 @@ Keys under `v1/{chain}/x/` are written without the public-read grant. The schema
 | `x/cursor` | | JSON: last block and its time, number and time of the last batch, frozen flag, number of catalog chunks |
 | `x/contracts/{n}` | 16 | followed contracts: address, account type, block of creation, oracle kind |
 | `x/tokens/{n}` | 17 | what is known about tokens: symbol and decimals |
-| `x/j/{batch}` | 18 | journal of a batch: every file it writes or removes |
+| `x/j/{batch}` | 18 | journal of a batch: every file it writes or removes; exists only while the batch is being written |
 
 The two catalog lists only grow; 5,000 entries to a chunk, the last one rewritten when
 entries are added, a later entry for an address replacing an earlier one.
 
 **Writing.** A batch is the events of a range of blocks. Its files are computed, the
-journal is written, the files are written, then the cursor. Every entry of a journal
-replaces a whole file, so applying a journal twice gives the same store. A batch that
-was interrupted is applied again from its journal.
+journal is written, the files are written (numbered files before the head or feed that
+counts them), then the cursor, then the journal is deleted. The cursor is the last
+entry of the journal. Every entry replaces a whole file, so applying a journal twice
+gives the same store. A batch that was interrupted is applied again from its journal;
+a journal that outlived its cursor is deleted. A journal holds at most 32 MiB of files;
+a range of blocks that gives more is cut in half.
+
+`v1/status` and `v1/feed` are not part of a batch. The process rewrites them from what
+it holds after commits, at most every 10 s and 30 s.
 
 Files a browser reads are written with the `public-read` grant and the cache lifetime
 of the table in section 2.
