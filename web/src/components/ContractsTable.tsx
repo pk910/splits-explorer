@@ -1,0 +1,506 @@
+import React, { useMemo, useState } from 'react'
+
+import { Listbox } from '@headlessui/react'
+import {
+  ChevronDownIcon,
+  ArrowUpIcon,
+  ArrowDownIcon,
+  BarsArrowDownIcon,
+  BarsArrowUpIcon,
+  CheckIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+} from '@heroicons/react/20/solid'
+import {
+  ColumnSort,
+  createColumnHelper,
+  flexRender,
+  getCoreRowModel,
+  getFilteredRowModel,
+  getPaginationRowModel,
+  getSortedRowModel,
+  HeaderContext,
+  SortingState,
+  Table,
+  useReactTable,
+} from '@tanstack/react-table'
+
+import {
+  Filter,
+  RelatedAccountsTableData,
+} from '~/components/RelatedAccountsTable'
+import {
+  AccountLastActivity,
+  AccountName,
+  AccountTotalEarnings,
+} from '~/components/account-preview/AccountPreview'
+import DebouncedInput from '~/components/inputs/DebouncedInput'
+import { useDisplayNames } from '~/hooks/useENS'
+import useParseTokens from '~/hooks/useParseTokens'
+import { customStringify } from '~/utils'
+import {
+  checkForBalance,
+  dedupAccounts,
+  getAccountBalances,
+  getAccountEarnings,
+} from '~/utils/account'
+import { SHOW_USD_VALUES, displayUsd } from '~/utils/pricing'
+
+const PAGE_SIZE = 20
+
+type ContractsTableData = RelatedAccountsTableData & {
+  totalEarnings: number
+  totalBalance: number
+  displayName: string
+}
+
+const ContractsTable = ({
+  relatedContracts,
+  walletFilters,
+  hideSearch = false,
+  hideSort = false,
+}: {
+  relatedContracts: RelatedAccountsTableData[]
+  walletFilters: Filter[]
+  hideSort?: boolean
+  hideSearch?: boolean
+}): JSX.Element => {
+  const initialSorting = [
+    {
+      id: 'lastActivity',
+      desc: true,
+    },
+  ]
+  const [sorting, setSorting] = useState<SortingState>(initialSorting)
+  const currentSort = sorting[0]
+
+  const [globalFilter, setGlobalFilter] = useState('')
+
+  const { parseTokensToCurrency } = useParseTokens()
+
+  const columnHelper = createColumnHelper<ContractsTableData>()
+
+  const serializedData = customStringify(relatedContracts)
+
+  const allAccounts = useMemo(
+    () => dedupAccounts(relatedContracts.map((row) => row.account)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [serializedData],
+  )
+  const accountDisplayNames = useDisplayNames(allAccounts).reduce(
+    (acc, name, index) => {
+      const account = allAccounts[index]
+      acc[`${account.address}-${account.chainId}`] = name
+      return acc
+    },
+    {} as { [address: string]: string },
+  )
+
+  const accountDisplayNamesString = customStringify(accountDisplayNames)
+  const contractsTableData: ContractsTableData[] = useMemo(() => {
+    return relatedContracts.map((row) => {
+      const account = row.account
+      const totalBalance = checkForBalance(getAccountBalances(account))
+        ? parseTokensToCurrency(
+            getAccountBalances(account) ?? {},
+            account.chainId,
+          )
+        : 0
+      const totalEarnings = parseTokensToCurrency(
+        getAccountEarnings(account),
+        account.chainId,
+      )
+      return {
+        ...row,
+        totalEarnings,
+        totalBalance,
+        displayName:
+          accountDisplayNames[`${account.address}-${account.chainId}`] ??
+          row.account.address,
+      }
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [relatedContracts, accountDisplayNamesString])
+
+  const columns = useMemo(() => {
+    return [
+      columnHelper.accessor((row) => row.displayName, {
+        id: 'name',
+        header: 'Name',
+        cell: function NameCell(ctx) {
+          return (
+            <AccountName
+              account={ctx.row.original.account}
+              parentAccountAddress={ctx.row.original.parentAddress}
+            />
+          )
+        },
+        footer: function ContractsFooterCell({
+          table,
+        }: HeaderContext<ContractsTableData, string>) {
+          return (
+            <div className="font-normal">
+              Total: {table.getFilteredRowModel().rows.length} contracts
+            </div>
+          )
+        },
+      }),
+      columnHelper.accessor((row) => row.totalEarnings, {
+        id: 'total',
+        header: 'Total',
+        maxSize: 70,
+        cell: function TotalEarningsCell(ctx) {
+          return (
+            <AccountTotalEarnings
+              totalBalance={ctx.row.original.totalBalance}
+              totalEarnings={ctx.getValue()}
+            />
+          )
+        },
+        footer: function TotalEarningsFooterCell({
+          table,
+        }: HeaderContext<ContractsTableData, number>) {
+          const sumEarned = table
+            .getFilteredRowModel()
+            .rows.reduce((acc, row) => acc + Number(row.getValue('total')), 0)
+          return (
+            <div className="text-right font-normal">
+              {displayUsd(sumEarned)}
+            </div>
+          )
+        },
+      }),
+      columnHelper.accessor((row) => row.account.latestActivity, {
+        id: 'lastActivity',
+        header: 'Last activity',
+        maxSize: 100,
+        cell: function LastActivityCell(ctx) {
+          return <AccountLastActivity account={ctx.row.original.account} />
+        },
+        footer: '',
+      }),
+    ]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const columnFilters = useMemo(() => {
+    const selectedWalletFilters = walletFilters.filter((f) => f.selected)
+    return [
+      ...(selectedWalletFilters.length > 0
+        ? [
+            {
+              id: 'wallets',
+              value: new Set(
+                selectedWalletFilters.map((wallet) => wallet.name),
+              ),
+            },
+          ]
+        : []),
+    ]
+  }, [walletFilters])
+
+  const table = useReactTable<ContractsTableData>({
+    data: contractsTableData,
+    columns,
+    state: {
+      sorting,
+      globalFilter,
+      columnFilters,
+      // The total is a USD amount
+      columnVisibility: { total: SHOW_USD_VALUES },
+    },
+    initialState: {
+      pagination: {
+        pageSize: PAGE_SIZE,
+        pageIndex: 0,
+      },
+    },
+    onSortingChange: setSorting,
+    getCoreRowModel: getCoreRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+    onGlobalFilterChange: setGlobalFilter,
+    getFilteredRowModel: getFilteredRowModel(),
+    getPaginationRowModel: getPaginationRowModel(),
+    enableHiding: true,
+    globalFilterFn: 'includesString',
+  })
+
+  const setSortingId = (id: string) => {
+    setSorting([
+      {
+        id,
+        desc: id === currentSort.id ? !currentSort.desc : true,
+      },
+    ])
+  }
+
+  const numRows = table.getFilteredRowModel().rows.length
+  const showPagination = numRows > PAGE_SIZE
+
+  return (
+    <div className="no-scrollbar w-full overflow-x-scroll">
+      <div className="mt-4 flex items-stretch justify-between">
+        {!hideSearch && (
+          <DebouncedInput
+            value={globalFilter ?? ''}
+            onChange={(value) => setGlobalFilter(String(value))}
+            className="hidden rounded bg-black/5 px-1.5 py-1 text-xs transition placeholder:text-black/40 focus:bg-transparent focus:outline-none focus:ring-1 focus:ring-black/20 lg:flex dark:bg-white/5 dark:placeholder:text-white/40 dark:focus:ring-white/30"
+            placeholder="Search"
+          />
+        )}
+        <div className="flex w-full items-center justify-end space-x-4">
+          {!hideSort && (
+            <div className="hidden lg:flex">
+              <SortDropdown
+                table={table}
+                setSortingId={setSortingId}
+                setSorting={setSorting}
+                currentSort={currentSort}
+              />
+            </div>
+          )}
+          {showPagination && <Pagination table={table} pageSize={PAGE_SIZE} />}
+        </div>
+      </div>
+      <div className="my-2">
+        {table.getRowModel().rows.length === 0 ? (
+          <div className={'p-3.5 text-center text-sm'}>No results</div>
+        ) : (
+          <table className="w-full table-fixed">
+            <thead>
+              {table.getHeaderGroups().map((headerGroup) => (
+                <tr key={headerGroup.id} className="z-10 text-left text-xs">
+                  {headerGroup.headers.map((header) => {
+                    return (
+                      <th
+                        key={header.id}
+                        colSpan={header.colSpan}
+                        style={{ width: header.getSize() }}
+                        className={`border-b border-black/10 font-normal dark:border-white/10`}
+                      >
+                        {header.isPlaceholder ? null : (
+                          <div
+                            {...{
+                              className: `p-2 ${
+                                header.column.getCanSort()
+                                  ? 'cursor-pointer select-none'
+                                  : ''
+                              } ${
+                                header.column.id == 'earned' ||
+                                header.column.id == 'lastActivity' ||
+                                header.column.id == 'total'
+                                  ? 'text-right'
+                                  : ''
+                              }`,
+                              onClick: () => {
+                                if (header.column.getCanSort()) {
+                                  setSortingId(header.column.id)
+                                }
+                              },
+                            }}
+                          >
+                            {flexRender(
+                              header.column.columnDef.header,
+                              header.getContext(),
+                            )}
+                            {{
+                              asc: (
+                                <ArrowUpIcon className="ml-0.5 inline w-3 text-black dark:text-white" />
+                              ),
+                              desc: (
+                                <ArrowDownIcon className="ml-0.5 inline w-3 text-black dark:text-white" />
+                              ),
+                            }[header.column.getIsSorted() as string] ?? null}
+                          </div>
+                        )}
+                      </th>
+                    )
+                  })}
+                </tr>
+              ))}
+            </thead>
+            <tbody className="">
+              {table.getRowModel().rows.map((row) => {
+                return (
+                  <tr
+                    key={row.id}
+                    className="group align-top text-xs even:bg-gray-100/40 dark:even:bg-white/[3%]"
+                  >
+                    {row.getVisibleCells().map((cell) => {
+                      return (
+                        <td
+                          key={cell.id}
+                          className="px-2 py-3.5"
+                          style={{
+                            width: cell.column.getSize(),
+                          }}
+                        >
+                          {flexRender(
+                            cell.column.columnDef.cell,
+                            cell.getContext(),
+                          )}
+                        </td>
+                      )
+                    })}
+                  </tr>
+                )
+              })}
+            </tbody>
+            <tfoot className="sticky bottom-0 bg-white text-left text-xs drop-shadow-[0px_-1px_0px_rgba(0,0,0,0.1)] dark:bg-black dark:drop-shadow-[0px_-1px_0px_rgba(255,255,255,0.1)]">
+              {table.getFooterGroups().map((footerGroup) => (
+                <tr key={footerGroup.id}>
+                  {footerGroup.headers.map((header) => (
+                    <th key={header.id} className="p-2">
+                      {header.isPlaceholder
+                        ? null
+                        : flexRender(
+                            header.column.columnDef.footer,
+                            header.getContext(),
+                          )}
+                    </th>
+                  ))}
+                </tr>
+              ))}
+            </tfoot>
+          </table>
+        )}
+      </div>
+    </div>
+  )
+}
+
+interface ISortDropdownProps<T> {
+  table: Table<T>
+  setSorting: (sorting: SortingState) => void
+  currentSort: ColumnSort
+  setSortingId: (id: string) => void
+}
+
+const SortDropdown = <T,>({
+  table,
+  setSorting,
+  currentSort,
+  setSortingId,
+}: ISortDropdownProps<T>): JSX.Element => {
+  const setSortingDesc = (desc: boolean) => {
+    if (currentSort) {
+      setSorting([{ ...currentSort, desc }])
+    }
+  }
+
+  return (
+    <div className="flex items-center space-x-1">
+      <div className="text-xs text-gray-500 dark:text-gray-400">Sort</div>
+      <Listbox>
+        {({ open }) => (
+          <div className={`relative transition`}>
+            <Listbox.Button
+              className={`group flex items-center rounded p-1 pl-1.5 text-xs transition ${
+                open
+                  ? `bg-black/5 dark:bg-white/10`
+                  : `hover:bg-black/5 dark:hover:bg-white/10`
+              }`}
+            >
+              {(currentSort?.id &&
+                table.getColumn(currentSort?.id)?.columnDef.header) ??
+                'Select sort'}
+              <ChevronDownIcon className="ml-0.5 w-3.5" />
+            </Listbox.Button>
+            <Listbox.Options className="absolute right-0 z-40 mt-0.5 w-32 overflow-hidden rounded bg-black py-1 text-xs text-white focus:outline-none md:shadow-lg dark:bg-[#000]">
+              <div className="px-2 py-1 text-gray-400">Sort By</div>
+              {table.getAllColumns().map((column) => {
+                return (
+                  <Listbox.Option key={column.id} value={column.id}>
+                    <div
+                      className="flex cursor-pointer justify-between px-2 py-1 hover:bg-blue-500"
+                      onClick={() => {
+                        if (currentSort?.id !== column.id) {
+                          setSortingId(column.id)
+                        }
+                      }}
+                      key={column.id}
+                    >
+                      {column.columnDef.header}
+                      {column.id == currentSort?.id && (
+                        <CheckIcon className="w-3.5 text-white" />
+                      )}
+                    </div>
+                  </Listbox.Option>
+                )
+              })}
+              <div className="px-2 py-1 text-gray-400">Order By</div>
+              <Listbox.Option key={1} value={1}>
+                <div
+                  className="flex cursor-pointer items-center justify-between px-2 py-1 hover:bg-blue-500"
+                  onClick={() => setSortingDesc(false)}
+                >
+                  <span>
+                    <BarsArrowUpIcon className="mr-1 inline w-3" />
+                    Increasing
+                  </span>
+                  {currentSort?.desc == false && (
+                    <CheckIcon className="w-3.5" />
+                  )}
+                </div>
+              </Listbox.Option>
+              <Listbox.Option key={2} value={2}>
+                <div
+                  className="flex cursor-pointer items-center justify-between px-2 py-1 hover:bg-blue-500"
+                  onClick={() => setSortingDesc(true)}
+                >
+                  <span>
+                    <BarsArrowDownIcon className="mr-1 inline w-3" />
+                    Decreasing
+                  </span>
+                  {currentSort?.desc == true && <CheckIcon className="w-3.5" />}
+                </div>
+              </Listbox.Option>
+            </Listbox.Options>
+          </div>
+        )}
+      </Listbox>
+    </div>
+  )
+}
+
+interface IPaginationProps<T> {
+  table: Table<T>
+  pageSize: number
+}
+
+const Pagination = <T,>({
+  table,
+  pageSize,
+}: IPaginationProps<T>): JSX.Element => {
+  const numRows = table.getFilteredRowModel().rows.length
+  const pageIndex = table.getState().pagination.pageIndex
+
+  const pageCountStart = pageIndex * pageSize + 1
+  const pageCountEnd = Math.min((pageIndex + 1) * pageSize, numRows)
+  const pageCountTotal = numRows
+  return (
+    <div className="flex items-center justify-end space-x-2 text-xs">
+      <div className="flex">
+        {pageCountStart}-{pageCountEnd} of {pageCountTotal}
+      </div>
+      <div className="flex items-center">
+        <button
+          className="px-1 disabled:cursor-not-allowed disabled:opacity-30"
+          onClick={() => table.previousPage()}
+          disabled={!table.getCanPreviousPage()}
+        >
+          <ChevronLeftIcon className="w-4" />
+        </button>
+        <button
+          className="px-1 disabled:cursor-not-allowed disabled:opacity-30"
+          onClick={() => table.nextPage()}
+          disabled={!table.getCanNextPage()}
+        >
+          <ChevronRightIcon className="w-4" />
+        </button>
+      </div>
+    </div>
+  )
+}
+
+export default ContractsTable

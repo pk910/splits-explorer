@@ -1,0 +1,14 @@
+.large-currency-wrap {
+  display: flex;
+  align-items: flex-start;
+  flex-direction: row;
+
+  // line-height: 1;
+  .cents {
+    vertical-align: initial;
+    top: 0.6em;
+    position: relative;
+    font-size: 0.4em;
+    padding-left: 0.05rem;
+  }
+}

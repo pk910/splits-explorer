@@ -1,0 +1,90 @@
+$white: var(--white);
+$white-hover: var(--white-hover);
+$black: var(--black);
+$black-hover: var(--black-hover);
+
+$gray-text: var(--gray-text);
+$gray-text-08: var(--gray-text-08);
+$gray-text-04: var(--gray-text-04);
+$gray-text-01: var(--gray-text-01);
+$gray-bg: var(--gray-bg);
+$gray-border: var(--gray-border);
+$green: var(--green);
+$green-bg: var(--green-bg);
+$info-blue: var(--info-blue);
+$info-blue-05: var(--info-blue-05);
+
+$border-width: 1px;
+$border-radius: 0.625rem;
+$border-radius-button: 0.5rem;
+
+@mixin sm {
+  @media (min-width: 640px) {
+    @content;
+  }
+}
+@mixin md {
+  @media (min-width: 768px) {
+    @content;
+  }
+}
+@mixin mobile {
+  @media (max-width: 768px) {
+    @content;
+  }
+}
+@mixin mobile {
+  @media (max-width: 768px) {
+    @content;
+  }
+}
+@mixin desktop {
+  @media (min-width: 768px) {
+    @content;
+  }
+}
+@mixin lg {
+  @media (min-width: 1024px) {
+    @content;
+  }
+}
+@mixin xl {
+  @media (min-width: 1280px) {
+    @content;
+  }
+}
+@mixin xxl {
+  @media (min-width: 1536px) {
+    @content;
+  }
+}
+
+@mixin title-s {
+  font-size: 2rem;
+  font-weight: bold;
+  line-height: 1.1;
+}
+@mixin title {
+  font-size: 2.75rem;
+  letter-spacing: -0.02em;
+  font-weight: bold;
+  line-height: 1.1;
+}
+
+@mixin title-l {
+  font-size: 3rem;
+  letter-spacing: -0.02em;
+  font-weight: bold;
+  @include desktop {
+    font-size: 3.3rem;
+  }
+}
+@mixin text-s {
+  font-size: 0.75rem;
+}
+@mixin text {
+  font-size: 1rem;
+}
+@mixin text-l {
+  font-size: 1.5rem;
+}

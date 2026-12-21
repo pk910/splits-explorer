@@ -1,0 +1,44 @@
+'use client'
+
+import React from 'react'
+
+import SearchPage from '~/app/search/search-page'
+import Card from '~/components/Card'
+import OneColumnLayout from '~/components/page-layouts/OneColumnLayout'
+import ActivitySection from '~/components/wallet/ActivitySection'
+import WalletBalances from '~/components/wallet/WalletBalances'
+import { useAppSelector } from '~/hooks/redux'
+import {
+  selectIsLoadingAddress,
+  selectWeb3ConnectedAddress,
+} from '~/store/splitsSlice'
+
+// Search, plus the connected wallet's balances and activity.
+export default function Home(): JSX.Element {
+  const connectedAddress = useAppSelector(selectWeb3ConnectedAddress)
+  const isLoadingConnectedUser = useAppSelector((state) =>
+    selectIsLoadingAddress(state, connectedAddress),
+  )
+
+  const waitingForConnectedUser =
+    isLoadingConnectedUser ||
+    (!!connectedAddress && isLoadingConnectedUser === undefined)
+
+  return (
+    <>
+      <SearchPage />
+      {connectedAddress && (
+        <OneColumnLayout>
+          <div className="flex flex-col-reverse lg:flex-row lg:space-x-8">
+            <Card>
+              <ActivitySection addresses={[connectedAddress]} />
+            </Card>
+            <div className="w-full pb-8 lg:w-72 lg:pb-0">
+              <WalletBalances isLoading={waitingForConnectedUser} />
+            </div>
+          </div>
+        </OneColumnLayout>
+      )}
+    </>
+  )
+}

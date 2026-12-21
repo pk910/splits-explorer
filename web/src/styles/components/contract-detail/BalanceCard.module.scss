@@ -1,0 +1,337 @@
+.wrap {
+  width: 100%;
+  padding: 1rem 1rem;
+  border: $border-width solid $gray-border;
+  background-color: $white;
+  border-radius: $border-radius;
+
+  .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-direction: row;
+    .label {
+      color: $black;
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      gap: 0.5rem;
+      @include text;
+      font-weight: 500;
+      .label-icon {
+        height: 2rem;
+        width: 2rem;
+        background: $gray-text-01;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 1000px;
+        flex: 0 0 2rem;
+        color: $gray-text;
+        svg {
+          height: 1.1rem;
+          width: 1.1rem;
+          color: $gray-text;
+        }
+      }
+    }
+    // margin-bottom: 0.5rem;
+  }
+  .balance {
+    @include title-l;
+  }
+
+  .balance-breakdown {
+    border-top: 1px solid $gray-border;
+    border-bottom: 1px solid $gray-border;
+
+    margin-bottom: 0.5rem;
+    max-height: 15rem;
+    overflow: scroll;
+    scrollbar-width: none;
+    &::-webkit-scrollbar {
+      display: none;
+    }
+
+    .balance-breakdown-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-direction: row;
+      padding: 0.4rem 0;
+      width: 100%;
+      &[data-state='unchecked'] {
+        .checkbox {
+          border: $border-width solid $gray-border;
+        }
+      }
+      &[data-state='checked'] {
+        .checkbox {
+          border: $border-width solid $green;
+          background-color: $green-bg;
+        }
+      }
+      .balance-breakdown-left {
+        display: flex;
+        align-items: center;
+        flex-direction: row;
+        justify-content: flex-start;
+        gap: 0.25rem;
+        img {
+          // margin-right: 0.4rem;
+          margin-left: 0.1rem;
+        }
+      }
+      .balance-breakdown-right {
+        display: flex;
+        align-items: center;
+        flex-direction: row;
+        justify-content: flex-end;
+        gap: 0.25rem;
+        .checkbox {
+          color: green;
+          height: 1.2rem;
+          width: 1.2rem;
+          border-radius: 3px;
+          transition: 160ms ease background;
+          &:hover {
+            background-color: $gray-bg;
+          }
+          &:active {
+            transform: scale(0.95, 0.95);
+          }
+
+          .checkbox-indicator {
+            color: $green;
+            text-align: center;
+            svg {
+              height: 1rem;
+              width: 1rem;
+            }
+            // padding-left: 1px;
+          }
+        }
+      }
+
+      .balance-breakdown-currency {
+        font-weight: 700;
+
+        margin-left: 0.2rem;
+      }
+      .balance-breakdown-amount {
+        font-weight: 500;
+        letter-spacing: -0.02em;
+        font-feature-settings:
+        'tnum' 1,
+        'calt' 0,
+        'ss01' 1,
+        'ss02' 1;
+        // color: $gray-text-08;
+      }
+      .balance-breakdown-usd {
+        color: $gray-text;
+      }
+    }
+    .balance-breakdown-empty {
+      color: $gray-text;
+      justify-content: center;
+    }
+  }
+}
+
+.cta-button {
+  width: 100%;
+  border-radius: $border-radius-button;
+  background-color: $black;
+  color: $white;
+  padding: 0.5rem 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  box-shadow: 0px 2px 4px 2px rgba(0, 0, 0, 0.05);
+  transition: 120ms ease all;
+  margin-top: 1rem;
+  .right-icon {
+    height: 1rem;
+    width: 1rem;
+    svg {
+      height: 1rem;
+      width: 1rem;
+      stroke: 1px $white;
+    }
+  }
+
+  &.disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+    background-color: $gray-text;
+  }
+  .enabled {
+    &:hover {
+      box-shadow: 0px 2px 6px 2px rgba(0, 0, 0, 0.1);
+      // transform: scale(1.04);
+      background: $black-hover;
+    }
+    &:active {
+      transform: scale(0.99, 0.99);
+    }
+  }
+}
+
+.wrap.earnings {
+  .balance {
+    color: $green;
+  }
+  .balance-breakdown {
+    margin-bottom: 0;
+    border-bottom: none;
+  }
+}
+
+.distribute-funds-modal-outer {
+  margin: 0 1rem;
+  z-index: 41;
+  position: relative;
+
+  .distribute-funds-modal-wrap {
+    padding: 1.5rem;
+    padding-bottom: 3rem;
+    max-width: 50rem;
+
+    background-color: $white;
+    border-radius: $border-radius;
+    position: fixed;
+    bottom: 0;
+    left: 0rem;
+    right: 0rem;
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+    box-shadow: 0px 0px 10px 4px rgba(0, 0, 0, 0.04);
+    height: 80vh;
+    overflow: scroll;
+    @include desktop {
+      height: auto;
+      width: 100%;
+      padding: 2rem;
+      border-radius: $border-radius;
+      bottom: auto;
+      padding-bottom: 2rem;
+      left: 50%;
+      top: 50%;
+      right: auto;
+      transform: translate(-50%, -50%);
+    }
+    
+    &.distribute-funds-modal-wrap-single {
+      @include desktop {
+        max-width: 30rem;
+      }
+    }
+  }
+  .divider {
+    width: 90%;
+    height: $border-width;
+    background-color: $gray-border;
+    position: absolute;
+    transform: translate(0, -50%);
+    top: 50%;
+    left: 5%;
+    pointer-events: none;
+    display: none;
+    @include desktop {
+      width: $border-width;
+      height: 90%;
+      top: 5%;
+      left: 50%;
+      transform: translate(-50%, 0);
+      display: block;
+    }
+  }
+  .distribution-options-wrap {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 4rem;
+    @include desktop {
+      gap: 2rem;
+      grid-template-columns: 1fr 1fr;
+    }
+
+    h1 {
+      font-weight: bold;
+      @include desktop {
+        font-weight: bold;
+        @include title-s;
+      }
+
+      margin-bottom: 1rem;
+    }
+    p {
+      color: $gray-text;
+      @include text;
+      margin-bottom: 2rem;
+    }
+    .distribution-option {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .distribute-funds-modal-line-item {
+      display: flex;
+      align-items: center;
+      flex-direction: row;
+      justify-content: space-between;
+
+      margin-bottom: 0.5rem;
+      :first-child {
+        font-weight: bold;
+      }
+      :last-child {
+        color: $gray-text;
+      }
+    }
+  }
+  
+  .distribution-options-wrap-single {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 4rem;
+    @include desktop {
+      max-width: 25rem;
+      margin: 0 auto;
+    }
+
+    h1 {
+      font-weight: bold;
+      @include desktop {
+        font-weight: bold;
+        @include title-s;
+      }
+
+      margin-bottom: 1rem;
+    }
+    p {
+      color: $gray-text;
+      @include text;
+      margin-bottom: 2rem;
+    }
+    .distribution-option {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .distribute-funds-modal-line-item {
+      display: flex;
+      align-items: center;
+      flex-direction: row;
+      justify-content: space-between;
+
+      margin-bottom: 0.5rem;
+      :first-child {
+        font-weight: bold;
+      }
+      :last-child {
+        color: $gray-text;
+      }
+    }
+  }
+}

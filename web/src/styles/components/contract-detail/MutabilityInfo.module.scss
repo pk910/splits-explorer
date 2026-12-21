@@ -1,0 +1,28 @@
+.mutability-warning {
+  color: $info-blue;
+  display: flex;
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+  gap: 0.5rem;
+
+  max-width: 30rem;
+  .mutability-icon-wrap {
+    background-color: $info-blue-05;
+    height: 2rem;
+    width: 2rem;
+    border-radius: 1000px;
+    flex: 0 0 2rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  // needed to not underline a tags in the Address pop-up
+  & > * > a {
+    text-decoration: underline;
+  }
+  svg {
+    height: 1.1rem;
+    width: 1.1rem;
+  }
+}

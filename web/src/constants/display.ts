@@ -1,0 +1,1 @@
+export const DEFAULT_LIST_DISPLAY_LENGTH = 10

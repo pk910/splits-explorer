@@ -1,0 +1,466 @@
+import React, { useCallback, useState } from 'react'
+
+import { compact, entries, keyBy, map, sortBy, uniq, zipObject } from 'lodash'
+import { Check } from 'lucide-react'
+
+import ChainLogo from '~/components/ChainLogo'
+import List from '~/components/List'
+import SnapshotNotice from '~/components/SnapshotNotice'
+import { TokenWithoutMetadata } from '~/components/TokenLogo'
+import {
+  Dialog,
+  DialogTrigger,
+  SplitsDialogContent,
+} from '~/components/ui/dialog'
+import { CHAIN_INFO, SupportedChainId } from '~/constants/chains'
+import { MIN_TOKEN_BALANCE } from '~/constants/splits'
+import { useAppSelector } from '~/hooks/redux'
+import { useDisplayName, useDisplayNames } from '~/hooks/useENS'
+import useParseTokens from '~/hooks/useParseTokens'
+import { useMultiTokenMetadata, useTokenMetadata } from '~/hooks/useTokens'
+import { useWithdrawBalances } from '~/hooks/useWithdrawBalances'
+import {
+  useDashboardAccounts,
+  useUpstreamBalances,
+  useWatchedBalances,
+  useWatchedEarnings,
+} from '~/hooks/utils'
+import {
+  selectAccounts,
+  selectWeb3ConnectedAddress,
+  selectWeb3ConnectedChain,
+} from '~/store/splitsSlice'
+import {
+  BalanceType,
+  DistributeDirection,
+  IAccountType,
+  IBalance,
+  IUser,
+  UserBalance,
+} from '~/types'
+import { parseChainId } from '~/utils'
+import { checkForBalance } from '~/utils/account'
+import { displayBigNumber } from '~/utils/display'
+import { displayUsd } from '~/utils/pricing'
+import { cn } from '~/utils/tailwind-utils'
+import { shouldDisplayTokenInBalances } from '~/utils/tokens'
+import { getUpstreamAccounts } from '~/utils/users'
+
+const WithdrawBalancesDialog = ({ isLoading }: { isLoading: boolean }) => {
+  const [selectedChainId, setSelectedChainId] =
+    useState<WithdrawBalancesDialogContentState>()
+
+  const {
+    splitmainEarningsDict,
+    upstreamBalances,
+    splitmainEarningsValue,
+    upstreamValue,
+    warehouseEarningsDict,
+    warehouseEarningsValue,
+  } = useWatchedEarnings()
+
+  const hasUpstreamBalance = upstreamBalances.some(({ accountBalances }) =>
+    accountBalances.some(({ balance }) => checkForBalance(balance)),
+  )
+
+  const hasBalance =
+    checkForBalance(splitmainEarningsDict) ||
+    checkForBalance(warehouseEarningsDict)
+
+  return (
+    <Dialog onOpenChange={() => setSelectedChainId(undefined)}>
+      <DialogTrigger
+        disabled={isLoading}
+        className={cn('text-left', { 'cursor-wait': isLoading })}
+      >
+        <div className="flex flex-col space-y-3 rounded-xl border border-gray-200 bg-white p-4 transition hover:bg-gray-50 dark:border-gray-800 dark:bg-white/5 dark:hover:bg-white/10">
+          <div className="text-sm font-medium">Protocol Balance</div>
+          {isLoading ? (
+            <div className="h-10 w-32 animate-pulse rounded-md bg-black/5 dark:bg-white/5" />
+          ) : (
+            <div className="text-4xl font-semibold">
+              {displayUsd(
+                splitmainEarningsValue + upstreamValue + warehouseEarningsValue,
+              )}
+            </div>
+          )}
+          <div className="text-sm text-gray-500 dark:text-gray-400">
+            {hasBalance || hasUpstreamBalance
+              ? 'Available to withdraw →'
+              : 'No balances to withdraw'}
+          </div>
+        </div>
+      </DialogTrigger>
+      <WithdrawBalancesDialogContent
+        chainId={selectedChainId}
+        setChainId={setSelectedChainId}
+      />
+    </Dialog>
+  )
+}
+
+type WithdrawBalancesDialogContentState = SupportedChainId | undefined
+
+const WithdrawBalancesDialogContent = ({
+  chainId,
+  setChainId,
+}: {
+  chainId: WithdrawBalancesDialogContentState
+  setChainId: (chainId: WithdrawBalancesDialogContentState) => void
+}) => {
+  const dashboardAccounts = useDashboardAccounts(chainId)
+  const accounts = useAppSelector((state) =>
+    selectAccounts(state, dashboardAccounts),
+  )
+
+  const connectedChain = useAppSelector(selectWeb3ConnectedChain)
+  const isChainMismatch = connectedChain?.id !== chainId
+
+  const {
+    withdrawBalances,
+    isProcessing,
+    gasEstimate,
+    hasWithdraws,
+    selectedUpstreamAccountBalances,
+    selectedUpstreamAccountBalancesV2Pull,
+    selectedUpstreamAccountBalancesV2Push,
+    selectedUserBalances,
+    selectedWarehouseUserBalances,
+    addWithdraw,
+    addWarehouseWithdraw,
+    addPendingBalance,
+  } = useWithdrawBalances(chainId)
+
+  const { balances } = useWatchedBalances()
+
+  const onSubmit = useCallback(async () => {
+    withdrawBalances(() => {})
+  }, [withdrawBalances])
+
+  const isWithdrawDisabled =
+    isChainMismatch || !hasWithdraws || !gasEstimate || isProcessing
+
+  if (!chainId) {
+    return (
+      <SplitsDialogContent id="withdrawBalancesNetworks" title="Withdraw">
+        <>
+          <div>Select a network to withdraw from</div>
+          <List
+            header="Networks"
+            items={entries(balances).map(([chainId, balance]) => ({
+              content: (
+                <ChainLogo
+                  withLabel
+                  chainId={parseChainId(chainId) as SupportedChainId}
+                />
+              ),
+              meta: displayUsd(balance),
+              onClick: () => setChainId(parseChainId(chainId)),
+            }))}
+          />
+        </>
+      </SplitsDialogContent>
+    )
+  }
+
+  return (
+    <SplitsDialogContent
+      id="withdrawBalances"
+      onBack={() => setChainId(undefined)}
+      title={`Withdraw on ${CHAIN_INFO[chainId].label}`}
+      transactionButton={{
+        text: 'Withdraw',
+        onClick: onSubmit,
+        size: 'sm',
+        isDisabled: isWithdrawDisabled,
+        isLoading: isProcessing,
+        gasEstimate,
+        chainId,
+      }}
+    >
+      <>
+        <SnapshotNotice chainId={chainId} />
+        {compact(accounts).map(
+          // TODO: filter out accounts with no balances
+          (account, index) => (
+            <WithdrawBalancesAccount
+              key={`watched-account-${index}`}
+              account={account}
+              selectedBalances={selectedUserBalances[account.address] ?? {}}
+              selectedWarehouseBalances={
+                selectedWarehouseUserBalances[account.address] ?? {}
+              }
+              isActionProcessing={isProcessing}
+              onSelectBalance={(address, token, type) => {
+                if (type === BalanceType.Main) addWithdraw(address, token)
+                else if (type === BalanceType.Warehouse)
+                  addWarehouseWithdraw(address, token)
+                else {
+                  addWithdraw(address, token)
+                  addWarehouseWithdraw(address, token)
+                }
+              }}
+              selectedUpstreamAccountBalances={
+                selectedUpstreamAccountBalances[account.address] ?? {}
+              }
+              selectedUpstreamAccountBalancesV2Pull={
+                selectedUpstreamAccountBalancesV2Pull[account.address] ?? {}
+              }
+              selectedUpstreamAccountBalancesV2Push={
+                selectedUpstreamAccountBalancesV2Push[account.address] ?? {}
+              }
+              onSelectUpstreamAccountBalance={(
+                type,
+                upstreamAddress,
+                token,
+                distributeDirection,
+              ) => {
+                addPendingBalance(
+                  account.address,
+                  upstreamAddress,
+                  type,
+                  token,
+                  distributeDirection,
+                )
+              }}
+            />
+          ),
+        )}
+      </>
+    </SplitsDialogContent>
+  )
+}
+
+const TokenBalance = ({
+  token,
+  amount,
+  chainId,
+}: {
+  token: string
+  amount: bigint
+  chainId: SupportedChainId
+}): JSX.Element => {
+  const tokenMetadata = useTokenMetadata(token, chainId)
+  return (
+    <div className="flex items-center">
+      {displayBigNumber({ amount, tokenDecimals: tokenMetadata?.decimals })}{' '}
+      {tokenMetadata?.symbol}
+    </div>
+  )
+}
+
+const CheckCircle = ({ isSelected }: { isSelected: boolean }) => {
+  return (
+    <div className="px-0.5">
+      {isSelected ? (
+        <Check
+          className="h-4 w-4 rounded bg-blue-500 p-0.5 text-white"
+          strokeWidth={3}
+        />
+      ) : (
+        <div className="h-4 w-4 rounded border-2 border-gray-300 transition group-hover:border-black dark:border-gray-500 group-hover:dark:border-white" />
+      )}
+    </div>
+  )
+}
+
+const DisplayBalance = ({
+  balance,
+  chainId,
+}: {
+  balance: IBalance
+  chainId: SupportedChainId
+}): JSX.Element => {
+  const { parseTokensToCurrency } = useParseTokens()
+  return <div>{displayUsd(parseTokensToCurrency(balance, chainId))}</div>
+}
+
+const WithdrawBalancesAccount = ({
+  account,
+  selectedBalances,
+  selectedWarehouseBalances,
+  onSelectBalance,
+  selectedUpstreamAccountBalances,
+  selectedUpstreamAccountBalancesV2Pull,
+  selectedUpstreamAccountBalancesV2Push,
+  onSelectUpstreamAccountBalance,
+  isActionProcessing,
+}: {
+  account: IAccountType
+  selectedBalances: { [token: string]: boolean }
+  selectedWarehouseBalances: { [token: string]: boolean }
+  onSelectBalance: (address: string, token: string, type: BalanceType) => void
+  selectedUpstreamAccountBalances: {
+    [address: string]: { tokens: { [token: string]: boolean } }
+  }
+  selectedUpstreamAccountBalancesV2Pull: {
+    [address: string]: { tokens: { [token: string]: boolean } }
+  }
+  selectedUpstreamAccountBalancesV2Push: {
+    [address: string]: { tokens: { [token: string]: boolean } }
+  }
+  onSelectUpstreamAccountBalance: (
+    type: string,
+    upstreamAddress: string,
+    token: string,
+    distributeDirection: DistributeDirection,
+  ) => void
+  isActionProcessing: boolean
+}): JSX.Element => {
+  const user = account as IUser
+  const chainId = account.chainId
+  const connectedAddress = useAppSelector(selectWeb3ConnectedAddress)
+
+  const { userBalances } = useUpstreamBalances({ users: [user] })
+
+  const upstreamBalances = userBalances[0].accountBalances
+    .filter(({ balance }) => checkForBalance(balance))
+    .flatMap(
+      ({
+        balance: upstreamBalance,
+        address,
+        percentEarning,
+        type,
+        direction,
+        owner,
+        paused,
+      }) => {
+        return Object.entries(upstreamBalance)
+          .filter(([, amount]) => amount > MIN_TOKEN_BALANCE)
+          .map(([token, amount]) => {
+            return {
+              amount,
+              token,
+              percentEarning,
+              type,
+              address,
+              direction,
+              paused: owner !== connectedAddress && paused,
+            }
+          })
+      },
+    )
+
+  const upstreamAccounts = getUpstreamAccounts(user)
+  const upstreamAccountDisplayNames = useDisplayNames(upstreamAccounts)
+  const upstreamAccountDisplayNamesDict = zipObject(
+    map(upstreamAccounts, 'address'),
+    map(upstreamAccounts, (_, index) => upstreamAccountDisplayNames[index]),
+  )
+
+  const { parseTokenToCurrency } = useParseTokens()
+
+  const balances: UserBalance = {}
+  Object.keys(user.splitmainBalances)
+    .filter((token) => user.splitmainBalances[token] > MIN_TOKEN_BALANCE)
+    .reduce((acc: UserBalance, token): UserBalance => {
+      acc[token] = {
+        token,
+        amount: user.splitmainBalances[token],
+        type: BalanceType.Main,
+      }
+      return acc
+    }, balances)
+
+  Object.keys(account.warehouseBalances)
+    .filter((token) => account.warehouseBalances[token] > MIN_TOKEN_BALANCE)
+    .reduce((acc: UserBalance, token): UserBalance => {
+      if (token in acc) {
+        acc[token].amount += account.warehouseBalances[token]
+        acc[token].type = BalanceType.Both
+      } else {
+        acc[token] = {
+          token,
+          amount: account.warehouseBalances[token],
+          type: BalanceType.Warehouse,
+        }
+      }
+      return acc
+    }, balances)
+
+  const allBalanceTokens = uniq(
+    map([...Object.values(balances), ...upstreamBalances], 'token'),
+  )
+  const allTokenMetadata = useMultiTokenMetadata(allBalanceTokens, chainId)
+  const tokenMetadata = keyBy(allTokenMetadata, 'address')
+
+  const balanceListItems = sortBy(balances, ({ token, amount }) => {
+    return -parseTokenToCurrency(token, amount, chainId)
+  })
+    .filter(({ token }) =>
+      shouldDisplayTokenInBalances(token, chainId, tokenMetadata[token]),
+    )
+    .map(({ token, amount, type }, index) => {
+      const upstreamSelected = Object.values(selectedUpstreamAccountBalances)
+        .concat(Object.values(selectedUpstreamAccountBalancesV2Pull))
+        .some((b) => b.tokens[token])
+
+      const isSelected =
+        selectedBalances[token] ||
+        selectedWarehouseBalances[token] ||
+        upstreamSelected
+      return {
+        id: `selectable-list-item-${index}`,
+        content: (
+          <TokenBalance token={token} amount={amount} chainId={chainId} />
+        ),
+        image: (
+          <TokenWithoutMetadata token={token} size={20} chainId={chainId} />
+        ),
+        onClick: () => onSelectBalance(user.address, token, type),
+        actionIcon: <CheckCircle isSelected={isSelected} />,
+        isDisabled: upstreamSelected,
+        isProcessing: isActionProcessing,
+        meta: (
+          <DisplayBalance balance={{ [token]: amount }} chainId={chainId} />
+        ),
+        tooltip: upstreamSelected ? 'Pending balance selected' : '',
+      }
+    })
+
+  const upstreamBalanceListItems = sortBy(
+    upstreamBalances,
+    ({ token, amount }) => {
+      return -parseTokenToCurrency(token, amount, chainId)
+    },
+  )
+    .filter(({ token }) =>
+      shouldDisplayTokenInBalances(token, chainId, tokenMetadata[token]),
+    )
+    .map(({ token, amount, type, address, direction, paused }, index) => {
+      const upstreamSelected =
+        selectedUpstreamAccountBalances[address]?.tokens[token] ||
+        selectedUpstreamAccountBalancesV2Push[address]?.tokens[token] ||
+        selectedUpstreamAccountBalancesV2Pull[address]?.tokens[token]
+
+      return {
+        id: `selectable-list-item-${address}-${token}-${index}`,
+        content: (
+          <TokenBalance token={token} amount={amount} chainId={chainId} />
+        ),
+        image: (
+          <TokenWithoutMetadata token={token} size={20} chainId={chainId} />
+        ),
+        onClick: () =>
+          onSelectUpstreamAccountBalance(type, address, token, direction),
+        actionIcon: <CheckCircle isSelected={upstreamSelected} />,
+        subtitle: upstreamAccountDisplayNamesDict[address],
+        meta: (
+          <DisplayBalance balance={{ [token]: amount }} chainId={chainId} />
+        ),
+        isProcessing: isActionProcessing,
+        isDisabled: paused,
+        tooltip: paused ? 'Upstream Split is paused' : undefined,
+      }
+    })
+
+  return (
+    <List
+      header={useDisplayName(account.address)}
+      items={[...balanceListItems, ...upstreamBalanceListItems]}
+      emptyListText="No balances to withdraw"
+    />
+  )
+}
+
+export default WithdrawBalancesDialog

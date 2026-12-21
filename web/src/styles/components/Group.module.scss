@@ -1,0 +1,73 @@
+$groupGap: 0.125rem;
+$groupBorderRadius: 0.5rem;
+
+.wrap {
+  display: flex;
+  flex-direction: column;
+  gap: $groupGap;
+  & > :global(.Button),
+  & > * > :global(.Button) {
+    border-radius: 0;
+  }
+  :global(.Input) {
+    border-radius: 0;
+  }
+  & > :first-child {
+    border-top-left-radius: $groupBorderRadius;
+    border-top-right-radius: $groupBorderRadius;
+
+    :global(.InputButton) {
+      border-top-right-radius: $groupBorderRadius;
+    }
+    :global(.SelectInputButton),
+    :global(.Input) {
+      border-top-left-radius: $groupBorderRadius;
+      border-top-right-radius: $groupBorderRadius;
+    }
+    & > :global(.Button),
+    & > * > :global(.Button) {
+      border-top-left-radius: $groupBorderRadius;
+      border-top-right-radius: $groupBorderRadius;
+    }
+    &:global(.SplitAddressEntry > .Input) {
+      border-top-left-radius: $groupBorderRadius;
+      border-top-right-radius: 0rem;
+    }
+    &:global(.SplitAddressEntry > div .Input) {
+      border-top-left-radius: 0;
+      border-top-right-radius: 0rem;
+    }
+    &:global(.SplitAddressEntry > .Button) {
+      border-top-left-radius: 0rem;
+      border-top-right-radius: $groupBorderRadius;
+    }
+  }
+  & > :last-child {
+    border-bottom-left-radius: $groupBorderRadius;
+    border-bottom-right-radius: $groupBorderRadius;
+    :global(.InputButton) {
+      border-bottom-right-radius: $groupBorderRadius;
+    }
+    :global(.SelectInputButton),
+    :global(.Input) {
+      border-bottom-left-radius: $groupBorderRadius;
+      border-bottom-right-radius: $groupBorderRadius;
+    }
+    & > :global(.Button),
+    & > * > :global(.Button) {
+      border-bottom-left-radius: $groupBorderRadius;
+      border-bottom-right-radius: $groupBorderRadius;
+    }
+  }
+  :global(.InputRow) {
+    :global(.SelectInputButton),
+    :global(.Input) {
+      border-bottom-left-radius: 0;
+      border-top-left-radius: 0;
+    }
+  }
+  :global(.SplitTableFooter .Button) {
+    border-bottom-left-radius: $groupBorderRadius;
+    border-bottom-right-radius: $groupBorderRadius;
+  }
+}

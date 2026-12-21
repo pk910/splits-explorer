@@ -1,0 +1,236 @@
+html {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
+    'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
+    sans-serif;
+  -webkit-font-smoothing: antialiased !important;
+  text-rendering: optimizeLegibility;
+  font-weight: 400;
+}
+
+@supports (font-variation-settings: normal) {
+  html {
+    font-feature-settings:
+      'calt' 0,
+      'ss01' 1,
+      'ss02' 1;
+  }
+  .font-tabular {
+    font-feature-settings:
+      'tnum' 1,
+      'calt' 0,
+      'ss01' 1,
+      'ss02' 1;
+  }
+}
+
+:root {
+  touch-action: pan-x pan-y;
+  height: 100%;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+  }
+}
+
+:root {
+  touch-action: pan-x pan-y;
+  height: 100%;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+  }
+}
+
+:root {
+  --white: #fff;
+  --white-hover: #fbfdfd;
+  --black: #000;
+  --black-hover: #06162c;
+
+  --gray-text: #6b7280;
+  --gray-text-08: #6b7280cc;
+  --gray-text-04: #6b728066;
+  --gray-text-01: #6b728019;
+  --gray-bg: #f9fafb;
+  --gray-border: #e5e7eb;
+
+  --green: #22c55e;
+  --green-bg: #22c55e40;
+
+  --info-blue: #3b82f6;
+  --info-blue-05: #eff6ff;
+
+  @media (prefers-color-scheme: dark) {
+    --white: #000;
+    --white-hover: #1b1f24;
+    --black: #fff;
+    --black-hover: #fbfdfd;
+
+    --gray-text: #a1a6af;
+    --gray-border: #2c2c2c;
+    --gray-bg: #2e303b;
+    --gray-text-01: #f5f5f53d;
+    --info-blue: #2fb4ff;
+    --info-blue-05: #009df552;
+  }
+}
+@media (prefers-color-scheme: dark) {
+  body {
+    background-color: #101010;
+  }
+}
+
+@media (prefers-color-scheme: light) {
+  body {
+    background-color: #fafafa;
+  }
+}
+
+/* Chrome, Safari, Edge, Opera */
+input::-webkit-outer-spin-button,
+input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+/* Firefox */
+input[type='number'] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.blurred {
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+/* Hide scrollbar for Chrome, Safari and Opera */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Hide scrollbar for IE, Edge and Firefox */
+.no-scrollbar {
+  -ms-overflow-style: none; /* IE and Edge */
+  scrollbar-width: none; /* Firefox */
+}
+
+/* For WebKit (Chrome, Safari) */
+input:-webkit-autofill,
+input:-webkit-internal-autofill-selected {
+  background-color: red !important;
+}
+
+@media (prefers-color-scheme: light) {
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus,
+  input:-webkit-autofill:active {
+    -webkit-box-shadow: 0 0 0 30px rgba(255, 255, 255, 1) inset !important;
+    border-radius: 4px;
+  }
+  input:-webkit-autofill {
+    -webkit-text-fill-color: black !important;
+  }
+}
+@media (prefers-color-scheme: dark) {
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus,
+  input:-webkit-autofill:active {
+    -webkit-box-shadow: 0 0 0 30px rgb(32, 32, 32) inset !important;
+    border-radius: 4px;
+  }
+  input:-webkit-autofill {
+    -webkit-text-fill-color: white !important;
+  }
+}
+
+/* For Firefox */
+input:-moz-autofill,
+input:-moz-auto-filled {
+  background-color: inherit !important;
+}
+
+/* 
+  REM Scaling 
+  Note that while using rem scaling, all values in CSS
+  should also use rem, as they will scale fluidly with
+  the rest of the design based on screen size.
+*/
+html {
+  font-size: 16px;
+}
+
+/* scale evenly for really small screens */
+@media (max-width: 374px) {
+  /* 16 / 374 * 100vw = 4vw*/
+  html {
+    font-size: 4vw;
+  }
+}
+
+/* tailwind: sm */
+@media (min-width: 640px) {
+  html {
+    font-size: 16px;
+  }
+}
+/* tailwind: md */
+@media (min-width: 768px) {
+  html {
+    font-size: 14px;
+  }
+}
+/* tailwind: lg */
+@media (min-width: 1024px) {
+  html {
+    font-size: 16px;
+  }
+}
+/* tailwind: xl */
+@media (min-width: 1280px) {
+  html {
+    font-size: 16px;
+  }
+}
+/* tailwind: 2xl */
+@media (min-width: 1536px) {
+  html {
+    font-size: 16px;
+  }
+}
+
+@media (min-width: 1924px) {
+  html {
+    font-size: 18px;
+  }
+}
+@media (min-width: 2312px) {
+  html {
+    font-size: 19px;
+  }
+}
+
+/* Global Font Sizing Classnames*/
+.subtext,
+.text-s {
+  @include text-s;
+}
+
+.text {
+  @include text;
+}
+.text-l {
+  @include text-l;
+}
+.title {
+  @include title;
+}
+.title-l {
+  @include title-l;
+}

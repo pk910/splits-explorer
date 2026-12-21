@@ -1,0 +1,19 @@
+{
+  "name": "Splits Additional Tokens",
+  "timestamp": "2023-01-04T19:55:32.200Z",
+  "version": {
+    "major": 1,
+    "minor": 0,
+    "patch": 0
+  },
+  "tags": {},
+  "tokens": [
+    {
+      "chainId": 5,
+      "address": "0xBA62BCfcAaFc6622853cca2BE6Ac7d845BC0f2Dc",
+      "name": "FaucetToken",
+      "symbol": "FAU",
+      "decimals": 18
+    }
+  ]
+}

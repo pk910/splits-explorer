@@ -1,0 +1,381 @@
+import React, { useState } from 'react'
+
+import { PaperAirplaneIcon } from '@heroicons/react/20/solid'
+import * as Checkbox from '@radix-ui/react-checkbox'
+import { WalletIcon, SplitIcon, CheckIcon } from 'lucide-react'
+import { toast } from 'sonner'
+
+import DepositFundsModal from '~/components/DepositFundsModal'
+import Message from '~/components/Message'
+import SplitsToggle from '~/components/SplitsToggle'
+import TokenLogo from '~/components/TokenLogo'
+import Tooltip from '~/components/Tooltip'
+import LargeCurrencySmallCents from '~/components/contract-detail/LargeCurrencySmallCents'
+import CustomSplitIcon from '~/components/custom-icons/CustomSplitIcon'
+import Button from '~/components/ui/button'
+import TransactionButton from '~/components/wallet/TransactionButton'
+import { SupportedChainId } from '~/constants/chains'
+import {
+  DISTRIBUTOR_FEE_MAX_DECIMALS,
+  MIN_TOKEN_BALANCE,
+} from '~/constants/splits'
+import { useAppSelector } from '~/hooks/redux'
+import useParseTokens from '~/hooks/useParseTokens'
+import { useMultiTokenMetadata } from '~/hooks/useTokens'
+import { useSplitsShowZeroBalance } from '~/hooks/utils'
+import { selectWeb3ConnectedAddress } from '~/store/splitsSlice'
+import { ITokenMetadata } from '~/store/tokensSlice'
+import styles from '~/styles/components/contract-detail/BalanceCard.module.scss'
+import { IBalance, IAddress, SplitType } from '~/types'
+import { displayBigNumberShorthand, displayPercentage } from '~/utils/display'
+import { SHOW_USD_VALUES, displayUsd } from '~/utils/pricing'
+import { cn } from '~/utils/tailwind-utils'
+import { shouldDisplayTokenInBalances } from '~/utils/tokens'
+
+type BalanceBreakdownItem = {
+  tokenMetadata: ITokenMetadata
+  tokenAmount: bigint
+  amountUSD: number
+}
+const scaleDownLargeNumber = (balance: number): number => {
+  // Scale down 0.1 for every digit after the $100,000 place
+  return Math.max(0.3, Math.min(1, 1 - (displayUsd(balance).length - 10) / 10))
+}
+
+const BalanceBreakdown = ({
+  balances,
+  isClickable = true,
+  showTokenAmount = false,
+  selectedTokens = [],
+  onSelectItem = () => {},
+}: {
+  balances: BalanceBreakdownItem[]
+  isClickable?: boolean
+  showTokenAmount?: boolean
+  selectedTokens?: string[]
+  onSelectItem?: (item: BalanceBreakdownItem) => void
+}) => {
+  return (
+    <div className={styles['balance-breakdown']}>
+      {balances.length ? (
+        balances.map((lineItem) => {
+          const { tokenMetadata, amountUSD, tokenAmount } = lineItem
+          return (
+            <Checkbox.Root
+              key={tokenMetadata.address}
+              className={styles['balance-breakdown-item']}
+              name={tokenMetadata.address}
+              style={{ cursor: isClickable ? 'pointer' : 'default' }}
+              checked={selectedTokens.includes(tokenMetadata.address)}
+              onCheckedChange={() => {
+                if (isClickable) {
+                  onSelectItem(lineItem)
+                }
+              }}
+            >
+              <div className={styles['balance-breakdown-left']}>
+                <TokenLogo tokenMetadata={tokenMetadata} size={22} />
+
+                {showTokenAmount ? (
+                  <>
+                    <span className={styles['balance-breakdown-amount']}>
+                      {displayBigNumberShorthand({
+                        amount: tokenAmount,
+                        tokenDecimals: tokenMetadata?.decimals,
+                      })}
+                    </span>
+                    <span className={styles['balance-breakdown-currency']}>
+                      {tokenMetadata?.symbol}
+                    </span>
+                  </>
+                ) : (
+                  <Tooltip
+                    content={displayBigNumberShorthand({
+                      amount: tokenAmount,
+                      tokenDecimals: tokenMetadata?.decimals,
+                    })}
+                  >
+                    <span className={styles['balance-breakdown-currency']}>
+                      {tokenMetadata?.symbol}
+                    </span>
+                  </Tooltip>
+                )}
+              </div>
+              <div className={styles['balance-breakdown-right']}>
+                <div className={styles['balance-breakdown-usd']}>
+                  {SHOW_USD_VALUES ? (
+                    <LargeCurrencySmallCents amount={amountUSD} percent={60} />
+                  ) : (
+                    displayBigNumberShorthand({
+                      amount: tokenAmount,
+                      tokenDecimals: tokenMetadata?.decimals,
+                    })
+                  )}
+                </div>
+                {isClickable && (
+                  <div className={styles.checkbox}>
+                    <Checkbox.Indicator
+                      className={styles['checkbox-indicator']}
+                    >
+                      <CheckIcon />
+                    </Checkbox.Indicator>
+                  </div>
+                )}
+              </div>
+            </Checkbox.Root>
+          )
+        })
+      ) : (
+        <div
+          className={cn(
+            styles['balance-breakdown-item'],
+            styles['balance-breakdown-empty'],
+          )}
+        >
+          No ETH or ERC-20 Tokens
+        </div>
+      )}
+    </div>
+  )
+}
+
+const BalanceCard = ({
+  balances,
+  splitAddress,
+  ownerAddress,
+  distributionsPaused,
+  distributorFee,
+  chainId,
+  onHoverCTAStart,
+  onHoverCTAEnd,
+  onCTAClick,
+  selectedTokens = [], // maybe move these logic to redux
+  setSelectedTokens = () => {},
+  isEarnings = false,
+  splitType,
+  totalOwnership,
+}: {
+  balances: IBalance
+  splitAddress: IAddress
+  ownerAddress: IAddress
+  distributionsPaused: boolean
+  distributorFee?: number
+  chainId: SupportedChainId
+  onHoverCTAStart?: () => void
+  onHoverCTAEnd?: () => void
+  onCTAClick?: (distributionTokens: string[]) => void
+  selectedTokens?: string[] // maybe move these logic to redux
+  setSelectedTokens?: (nextState: string[]) => void
+  isEarnings?: boolean
+  splitType: SplitType
+  totalOwnership: number
+}) => {
+  const connectedAddress = useAppSelector(selectWeb3ConnectedAddress)
+  const { getShowZeroBalance, setShowZeroBalance } = useSplitsShowZeroBalance()
+  const showZeroBalance = getShowZeroBalance(splitAddress, chainId)
+
+  const isOwner = !!connectedAddress && connectedAddress === ownerAddress
+
+  const { parseTokenToCurrency } = useParseTokens()
+  const [isDepositFundsModalOpen, setIsDepositFundsModalOpen] =
+    useState<boolean>(false)
+
+  let totalBalanceUSD = 0
+  const tokenMetadataArray = useMultiTokenMetadata(
+    Object.keys(balances),
+    chainId,
+  )
+  // Prices load async — don't render a stale $0 while waiting
+  const pricesLoading = tokenMetadataArray.some(
+    (t) => !t || t.price === undefined,
+  )
+  const computedBalances: BalanceBreakdownItem[] = []
+  tokenMetadataArray.forEach((tokenMetadata) => {
+    const tokenAddress = tokenMetadata?.address
+    if (tokenMetadata) {
+      if (tokenAddress) {
+        const tokenAmount = balances[tokenAddress]
+        const amountUSD = parseTokenToCurrency(
+          tokenAddress,
+          tokenAmount,
+          chainId,
+        )
+        const shouldDisplay = shouldDisplayTokenInBalances(
+          tokenMetadata.address,
+          chainId,
+          tokenMetadata,
+          // Without prices every value is 0, so only hide by value with prices
+          SHOW_USD_VALUES && !showZeroBalance,
+          amountUSD,
+        )
+        if (shouldDisplay) {
+          totalBalanceUSD += amountUSD
+          computedBalances.push({
+            tokenMetadata,
+            tokenAmount,
+            amountUSD,
+          })
+        }
+      }
+    }
+  })
+
+  const filteredBalances = computedBalances
+    .filter(({ tokenAmount }) => tokenAmount > MIN_TOKEN_BALANCE)
+    .sort((a, b) => b.amountUSD - a.amountUSD)
+
+  const depositDisabled = !connectedAddress
+  const handleDistribute = () => {
+    if (onCTAClick && selectedTokens.length) {
+      onCTAClick(selectedTokens)
+    } else {
+      toast.warning('No tokens selected.')
+    }
+  }
+
+  const cannotDistributePausedSplit = !isOwner && distributionsPaused
+
+  return (
+    <div className={cn(styles['wrap'], { [styles['earnings']]: isEarnings })}>
+      {isEarnings ? (
+        <div className={styles['top']}>
+          <div className={styles['label']}>
+            <div
+              className={styles['label-icon']}
+              style={{ transform: 'rotate(90deg)' }}
+            >
+              <SplitIcon />
+            </div>
+            Total Distributions
+          </div>
+        </div>
+      ) : (
+        <div className={styles['top']}>
+          <div className={styles['label']}>
+            <div className={styles['label-icon']}>
+              <WalletIcon />
+            </div>
+            Balance
+          </div>
+          {!isEarnings && (
+            <Tooltip
+              position="bottom"
+              content={
+                connectedAddress
+                  ? 'Deposit funds'
+                  : 'Connect wallet to deposit funds'
+              }
+            >
+              <Button
+                size="sm"
+                suffix={<PaperAirplaneIcon />}
+                variant="tertiary"
+                isDisabled={depositDisabled}
+                onClick={() => {
+                  if (!depositDisabled) {
+                    setIsDepositFundsModalOpen(true)
+                  }
+                }}
+              >
+                Deposit
+              </Button>
+            </Tooltip>
+          )}
+        </div>
+      )}
+      {SHOW_USD_VALUES && (
+        <h1
+          className={styles['balance']}
+          style={{
+            transform: `scale(${scaleDownLargeNumber(totalBalanceUSD)})`,
+          }}
+        >
+          {pricesLoading ? (
+            <div className="mx-auto h-10 w-32 animate-pulse rounded bg-black/5 dark:bg-white/5" />
+          ) : (
+            <LargeCurrencySmallCents amount={totalBalanceUSD} align="center" />
+          )}
+        </h1>
+      )}
+      {!isEarnings && SHOW_USD_VALUES && (
+        <div className="my-2 flex items-center justify-end space-x-2 text-sm text-gray-500">
+          <div>Show $0.00 balances</div>
+          <SplitsToggle
+            isEnabled={showZeroBalance ?? false}
+            setValue={(enabled) => {
+              setShowZeroBalance(splitAddress, chainId, enabled)
+            }}
+          />
+        </div>
+      )}
+      <BalanceBreakdown
+        balances={filteredBalances}
+        isClickable={!isEarnings}
+        showTokenAmount
+        selectedTokens={selectedTokens}
+        onSelectItem={(checkedItem: BalanceBreakdownItem) => {
+          setSelectedTokens(
+            selectedTokens.includes(checkedItem.tokenMetadata.address)
+              ? selectedTokens.filter(
+                  (a) => a !== checkedItem.tokenMetadata.address,
+                )
+              : [...selectedTokens, checkedItem.tokenMetadata.address],
+          )
+        }}
+      />
+      <div className="flex flex-col gap-4">
+        {!!distributorFee && (
+          <Message className="text-xs">
+            <>
+              <strong>
+                {displayPercentage(
+                  distributorFee,
+                  DISTRIBUTOR_FEE_MAX_DECIMALS,
+                  totalOwnership,
+                )}
+              </strong>{' '}
+              distribution bounty
+            </>
+          </Message>
+        )}
+        {!isEarnings && (
+          <TransactionButton
+            fullWidth
+            chainId={chainId}
+            isDisabled={!selectedTokens.length || cannotDistributePausedSplit}
+            disabledReason={
+              cannotDistributePausedSplit
+                ? 'Split distributions are paused'
+                : 'No tokens selected'
+            }
+            onMouseOver={() => {
+              if (selectedTokens.length && onHoverCTAStart) {
+                onHoverCTAStart()
+              }
+            }}
+            onMouseOut={onHoverCTAEnd}
+            onClick={handleDistribute}
+          >
+            <div className="flex w-full flex-row items-center justify-between">
+              <div>
+                {connectedAddress
+                  ? 'Distribute Balance' +
+                    (selectedTokens.length === 1 ? '' : 's')
+                  : 'Connect Wallet'}
+              </div>
+              <CustomSplitIcon />
+            </div>
+          </TransactionButton>
+        )}
+      </div>
+      {isDepositFundsModalOpen && (
+        <DepositFundsModal
+          id={splitAddress}
+          setIsFormOpen={setIsDepositFundsModalOpen}
+          type={splitType}
+        />
+      )}
+    </div>
+  )
+}
+export default BalanceCard

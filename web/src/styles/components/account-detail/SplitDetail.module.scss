@@ -1,0 +1,9 @@
+.wrap {
+  padding: 0;
+  .feed {
+    padding: 1rem 1rem;
+    @include desktop {
+      padding: 1rem 2rem;
+    }
+  }
+}

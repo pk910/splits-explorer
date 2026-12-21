@@ -1,0 +1,21 @@
+.wrap {
+  display: flex;
+  align-items: center;
+  flex-direction: row;
+  justify-content: flex-start;
+  height: 100%;
+  background-color: $gray-border;
+  // background-color: rgba(0,0,0,0.2);
+  // margin-bottom: 1rem;
+  border-radius: $border-radius-button;
+  overflow: hidden;
+  // border: $border-width solid $gray-border;
+  .line {
+    height: 100%;
+    position: relative;
+    border-right: 1px solid rgba(255, 255, 255, 0.6);
+    &:last-child {
+      border-right: none;
+    }
+  }
+}
