@@ -1,0 +1,72 @@
+{
+  "account": {
+    "type": "ACCOUNT_TYPE_SPLIT_V2",
+    "createdBlock": "12511163"
+  },
+  "split": {
+    "controller": "HO45YhIm/NCkLNtiV5WcyQ47MDs=",
+    "pendingController": "AAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    "direction": "DIRECTION_PULL",
+    "creator": "HO45YhIm/NCkLNtiV5WcyQ47MDs=",
+    "totalAllocation": "D0JA"
+  },
+  "members": {
+    "count": 1,
+    "entries": 1,
+    "totalShare": "D0JA",
+    "rows": [
+      {
+        "address": "HO45YhIm/NCkLNtiV5WcyQ47MDs=",
+        "type": "ACCOUNT_TYPE_USER",
+        "share": "D0JA"
+      }
+    ]
+  },
+  "relations": {
+    "count": 1,
+    "rows": [
+      {
+        "contract": "yaXEJ61DWucuFeKK+PU1v2DygEU=",
+        "contractType": "ACCOUNT_TYPE_VESTING",
+        "role": "ROLE_BENEFICIARY",
+        "sinceBlock": "12512153"
+      }
+    ]
+  },
+  "activity": {
+    "next": "3",
+    "lines": [
+      {
+        "seq": "2",
+        "kind": "EVENT_KIND_SPLIT_SET",
+        "block": "12511163",
+        "timestamp": "1711811673",
+        "txHash": "MEfU3GUMoz1BqJbPg8j3QxM4e0QsLWWtX9kvZQC6PP0=",
+        "logIndex": 123,
+        "detail": true,
+        "variant": "VARIANT_CREATED",
+        "count": 1
+      },
+      {
+        "seq": "1",
+        "kind": "EVENT_KIND_OWNERSHIP_TRANSFERRED",
+        "block": "12511163",
+        "timestamp": "1711811673",
+        "txHash": "MEfU3GUMoz1BqJbPg8j3QxM4e0QsLWWtX9kvZQC6PP0=",
+        "logIndex": 122,
+        "oldValue": "AAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "newValue": "HO45YhIm/NCkLNtiV5WcyQ47MDs="
+      },
+      {
+        "kind": "EVENT_KIND_CONTROL_TRANSFER",
+        "block": "12511163",
+        "timestamp": "1711811673",
+        "txHash": "MEfU3GUMoz1BqJbPg8j3QxM4e0QsLWWtX9kvZQC6PP0=",
+        "logIndex": 122,
+        "variant": "VARIANT_TRANSFER",
+        "oldValue": "AAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "newValue": "HO45YhIm/NCkLNtiV5WcyQ47MDs="
+      }
+    ]
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "account": {
+    "type": "ACCOUNT_TYPE_VESTING",
+    "createdBlock": "12512153"
+  },
+  "vesting": {
+    "beneficiary": "6gQVLFQq/WuZ/f+EDMVAFPMcklE=",
+    "beneficiaryType": "ACCOUNT_TYPE_SPLIT_V2",
+    "period": "B4YVYA=="
+  },
+  "activity": {
+    "next": "1",
+    "lines": [
+      {
+        "kind": "EVENT_KIND_VESTING_MODULE_CREATED",
+        "block": "12512153",
+        "timestamp": "1711813653",
+        "txHash": "DHv0GNsajx/bvejkE9gm0c/KkZjiXNTvWdp7QFPt2Bk=",
+        "logIndex": 161
+      }
+    ]
+  }
+}

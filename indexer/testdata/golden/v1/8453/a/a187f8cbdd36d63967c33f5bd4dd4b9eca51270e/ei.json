@@ -1,0 +1,27 @@
+{
+  "chunks": [
+    {
+      "firstTimestamp": "1715138261"
+    },
+    {
+      "firstSeq": "250",
+      "firstTimestamp": "1740585231"
+    },
+    {
+      "firstSeq": "500",
+      "firstTimestamp": "1744137445"
+    },
+    {
+      "firstSeq": "750",
+      "firstTimestamp": "1751645035"
+    },
+    {
+      "firstSeq": "1000",
+      "firstTimestamp": "1756040219"
+    },
+    {
+      "firstSeq": "1250",
+      "firstTimestamp": "1761003661"
+    }
+  ]
+}

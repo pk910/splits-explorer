@@ -1,0 +1,230 @@
+{
+  "account": {
+    "type": "ACCOUNT_TYPE_ORACLE",
+    "createdBlock": "7784836"
+  },
+  "oracle": {
+    "kind": "ORACLE_KIND_CHAINLINK",
+    "owner": "AAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    "paused": false,
+    "sequencerFeed": "vPhSJPwHVrn6Rap4klMLR+ELZDM=",
+    "pairs": [
+      {
+        "quote": 1,
+        "feeds": [
+          {
+            "aggregator": "gGtKwEUBwpdpBR5CeDzwTc5BRAs=",
+            "decimals": "Eg==",
+            "staleAfter": "AVGA",
+            "mul": true
+          }
+        ]
+      },
+      {
+        "quote": 2,
+        "inverted": true,
+        "feeds": [
+          {
+            "aggregator": "AdeBgnK54kg1fRMFeqsLQXrzHoF9",
+            "decimals": "CA==",
+            "staleAfter": "BLA="
+          },
+          {
+            "aggregator": "WR55I5p9Z5N47IyEflA4FQNkx48=",
+            "decimals": "CA==",
+            "staleAfter": "AVGA",
+            "mul": true
+          }
+        ]
+      },
+      {
+        "quote": 3,
+        "inverted": true,
+        "feeds": [
+          {
+            "aggregator": "AdeBgnK54kg1fRMFeqsLQXrzHoF9",
+            "decimals": "CA==",
+            "staleAfter": "BLA="
+          },
+          {
+            "aggregator": "foYAmPWLv8hkikMRs3Sx1mmivGs=",
+            "decimals": "CA==",
+            "staleAfter": "AVGA",
+            "mul": true
+          }
+        ]
+      },
+      {
+        "base": 1,
+        "inverted": true,
+        "feeds": [
+          {
+            "aggregator": "gGtKwEUBwpdpBR5CeDzwTc5BRAs=",
+            "decimals": "Eg==",
+            "staleAfter": "AVGA",
+            "mul": true
+          }
+        ]
+      },
+      {
+        "base": 1,
+        "quote": 2,
+        "feeds": [
+          {
+            "aggregator": "AVkeeSOafWeTeOyMhH5QOBUDZMeP",
+            "decimals": "CA==",
+            "staleAfter": "AVGA"
+          },
+          {
+            "aggregator": "cQQd3a01lfnO09zPvj0fSwoWu3A=",
+            "decimals": "CA==",
+            "staleAfter": "BLA=",
+            "mul": true
+          }
+        ]
+      },
+      {
+        "base": 1,
+        "quote": 3,
+        "feeds": [
+          {
+            "aggregator": "AX6GAJj1i7/IZIpDEbN0sdZporxr",
+            "decimals": "CA==",
+            "staleAfter": "AVGA"
+          },
+          {
+            "aggregator": "cQQd3a01lfnO09zPvj0fSwoWu3A=",
+            "decimals": "CA==",
+            "staleAfter": "BLA=",
+            "mul": true
+          }
+        ]
+      },
+      {
+        "base": 2,
+        "feeds": [
+          {
+            "aggregator": "AdeBgnK54kg1fRMFeqsLQXrzHoF9",
+            "decimals": "CA==",
+            "staleAfter": "BLA="
+          },
+          {
+            "aggregator": "WR55I5p9Z5N47IyEflA4FQNkx48=",
+            "decimals": "CA==",
+            "staleAfter": "AVGA",
+            "mul": true
+          }
+        ]
+      },
+      {
+        "base": 2,
+        "quote": 1,
+        "inverted": true,
+        "feeds": [
+          {
+            "aggregator": "AVkeeSOafWeTeOyMhH5QOBUDZMeP",
+            "decimals": "CA==",
+            "staleAfter": "AVGA"
+          },
+          {
+            "aggregator": "cQQd3a01lfnO09zPvj0fSwoWu3A=",
+            "decimals": "CA==",
+            "staleAfter": "BLA=",
+            "mul": true
+          }
+        ]
+      },
+      {
+        "base": 2,
+        "quote": 3,
+        "feeds": [
+          {
+            "aggregator": "AX6GAJj1i7/IZIpDEbN0sdZporxr",
+            "decimals": "CA==",
+            "staleAfter": "AVGA"
+          },
+          {
+            "aggregator": "WR55I5p9Z5N47IyEflA4FQNkx48=",
+            "decimals": "CA==",
+            "staleAfter": "AVGA",
+            "mul": true
+          }
+        ]
+      },
+      {
+        "base": 3,
+        "feeds": [
+          {
+            "aggregator": "AdeBgnK54kg1fRMFeqsLQXrzHoF9",
+            "decimals": "CA==",
+            "staleAfter": "BLA="
+          },
+          {
+            "aggregator": "foYAmPWLv8hkikMRs3Sx1mmivGs=",
+            "decimals": "CA==",
+            "staleAfter": "AVGA",
+            "mul": true
+          }
+        ]
+      },
+      {
+        "base": 3,
+        "quote": 1,
+        "inverted": true,
+        "feeds": [
+          {
+            "aggregator": "AX6GAJj1i7/IZIpDEbN0sdZporxr",
+            "decimals": "CA==",
+            "staleAfter": "AVGA"
+          },
+          {
+            "aggregator": "cQQd3a01lfnO09zPvj0fSwoWu3A=",
+            "decimals": "CA==",
+            "staleAfter": "BLA=",
+            "mul": true
+          }
+        ]
+      },
+      {
+        "base": 3,
+        "quote": 2,
+        "inverted": true,
+        "feeds": [
+          {
+            "aggregator": "AX6GAJj1i7/IZIpDEbN0sdZporxr",
+            "decimals": "CA==",
+            "staleAfter": "AVGA"
+          },
+          {
+            "aggregator": "WR55I5p9Z5N47IyEflA4FQNkx48=",
+            "decimals": "CA==",
+            "staleAfter": "AVGA",
+            "mul": true
+          }
+        ]
+      }
+    ]
+  },
+  "tokens": [
+    {
+      "address": "KuPx7H8fUBLP6rAYW/x6o88N7CI=",
+      "symbol": "cbETH",
+      "decimals": 18
+    },
+    {
+      "address": "QgAAAAAAAAAAAAAAAAAAAAAAAAY=",
+      "symbol": "WETH",
+      "decimals": 18
+    },
+    {
+      "address": "UMVyWUmm8McubEpkHyQEmpF9sMs=",
+      "symbol": "DAI",
+      "decimals": 18
+    },
+    {
+      "address": "gzWJ/NbttuCPTHwy1PcbVL2gKRM=",
+      "symbol": "USDC",
+      "decimals": 6
+    }
+  ]
+}

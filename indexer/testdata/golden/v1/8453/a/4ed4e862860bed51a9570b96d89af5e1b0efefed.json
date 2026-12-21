@@ -1,0 +1,40 @@
+{
+  "account": {
+    "type": "ACCOUNT_TYPE_USER",
+    "createdBlock": "13214686"
+  },
+  "oracle": {
+    "kind": "ORACLE_KIND_UNKNOWN"
+  },
+  "relations": {
+    "count": 1,
+    "rows": [
+      {
+        "contract": "kCDkYDho/rulr43LMW0geQE32lk=",
+        "contractType": "ACCOUNT_TYPE_SPLIT",
+        "role": "ROLE_RECIPIENT",
+        "index": 1,
+        "share": "JxA=",
+        "shareTotal": "D0JA",
+        "sinceBlock": "13214686"
+      }
+    ]
+  },
+  "activity": {
+    "next": "1",
+    "lines": [
+      {
+        "kind": "EVENT_KIND_RECIPIENT_ADDED",
+        "block": "13214686",
+        "timestamp": "1713218719",
+        "txHash": "Rf+qwG9quzdGjf7VGRkLLZzy8wP0YlaEM51PeA1rgYQ=",
+        "logIndex": 78,
+        "contract": "kCDkYDho/rulr43LMW0geQE32lk=",
+        "contractType": "ACCOUNT_TYPE_SPLIT",
+        "share": "JxA=",
+        "shareTotal": "D0JA",
+        "index": 1
+      }
+    ]
+  }
+}

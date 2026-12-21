@@ -1,38 +1,46 @@
 # Golden files
 
-Real objects of the imported Splits snapshot (dump of 2026-12-15), for testing
-other readers of the SPX format against the Go reference implementation.
+Files of a store in the format of `docs/format.md`, taken from chain base (8453) at block 70888919
+with `splits-import golden --chain base`. A file with key `K` is `K.obj`, exactly as it is
+stored, so this directory can be read as a folder store. `K.json` is the message of the
+file in the JSON form of Protocol Buffers: field names in lower camel case, bytes in
+base64, 64-bit numbers as strings, fields with their default value left out.
 
-Each object sits under its store key with a suffix: `.spx` for SPX containers,
-`.json` for the manifest and cursors. Next to each account head,
-`<address>.inspect.json` is what `splits-indexer inspect <chain> <address>
---events 1200 --raw` prints: the folded state, the folded relations, and the
-newest 1,200 events, newest first. 1,200 is more than one sealed chunk, so a
-reader has to cross from the head into a chunk.
+Of a list with many numbered files the first 3 and the last are here; the head still
+names all of them.
 
-Regenerate with `splits-import golden --config <store config> <chain>:<address>...`.
-
-| Chain | Address | What it is |
-|---|---|---|
-| optimism (10) | `0x0b4948450841127fbafeddbb781eab9b6e68dc62` | v1 split |
-| optimism | `0x843429422ebeec7aaefe8b244f334783007a3a4a` | v2 push split |
-| optimism | `0x8b3873f461afa17d769e33ea89fd3a6f0d4eb73f` | v2 pull split |
-| base (8453) | `0xddd08d539a0ee579691f5fdd3035f106b63642d3` | split with 2,000 recipients; its two events are sealed early because of their size |
-| optimism | `0x8904d1fbfc9c88792aaae8f452ac57e1ba2130fc` | waterfall |
-| optimism | `0x00555f4102094ab80bc250f32d8ec0326e9e981a` | vesting module |
-| optimism | `0x5c64dee7379fc1724ad6e450b1658010b24b01c6` | liquid split |
-| optimism | `0x71afe01187e7e865e3c59e1237f9ffaa5e2efad1` | swapper |
-| optimism | `0x86a4da02e3a22d3647001a7a713c7728067a592d` | pass-through wallet |
-| xdai (100) | `0x38c7720238a2c123814aaf1a3d0e31e0093af046` | user with nine relations |
-| optimism | `0x57ab1bb893577b2e3f91f979855ec6d913d643ef` | user with 1,168 events: one sealed event chunk, 139 relations |
-| mainnet (1) | `0x0000000000000000000000000000000000000000` | the zero address: a large state object, eight sealed event chunks, negative amounts |
-
-Per chain named above there is also its activity feed: `feed.spx` with its sealed
-chunks `feed/{seq}.spx`, and `feed.inspect.json`, what `splits-indexer inspect <chain>
-feed --events 1200` prints (newest entries first). The Optimism feed has four
-sealed chunks; the accounts of its five newest entries are included (v1 splits
-`0xf3f8ac29…`, `0x5db505e9…`, `0xb6092084…`, `0xd108d1e9…`, `0x329f6963…`), so that
-entries can be resolved to events. The xdai feed is a head without chunks.
-
-Also here: `v1/manifest.json`, and per chain named above `cursor.json` and the
-token registry (`reg/tokens.spx`, with sealed chunks where it has them).
+| File | What it is |
+|---|---|
+| `v1/8453/a/c2d7c2d008d7fcc21fe8ebddee1cc1cc0fcb9f96` | head of a contract of type split |
+| `v1/8453/a/ea04152c542afd6b99fdff840cc54014f31c9251` | head of a contract of type split_v2 |
+| `v1/8453/a/d4d824e2597f347c7ccf6a060a7763936d340ca8` | head of a contract of type split_v2o1 |
+| `v1/8453/a/cfa4434e22283d81a826ca1a31d7af44528e9fcb` | head of a contract of type split_v2o2 |
+| `v1/8453/a/02fa29cfa0cdf8aed0029e53beaab09cf22ac551` | head of a contract of type liquid_split |
+| `v1/8453/a/3511373c3c78cd04c86c87628238435d7f3e6c4f` | head of a contract of type waterfall |
+| `v1/8453/a/c9a5c427ad435ae72e15e28af8f535bf60f28045` | head of a contract of type vesting |
+| `v1/8453/a/693c49a6296d90e8a8936ad4836a680f551bb97d` | head of a contract of type swapper |
+| `v1/8453/a/261fe804ff1f7909c27106de7030d5a33e72e1bd` | head of a contract of type pass_through_wallet |
+| `v1/8453/a/1bbe055ad3204fa4468b4e6d3a3c59b9d9ac8c19` | head of a user, a member of the first split |
+| `v1/8453/a/6b99b2e868b6e3b8b259e296c4c6abffbb1aab94` | head of an oracle of kind uniswap_v3_twap |
+| `v1/8453/a/750d89198220a8e4aed26e3c0a44706269cc28b7` | head of an oracle of kind chainlink |
+| `v1/8453/a/4ed4e862860bed51a9570b96d89af5e1b0efefed` | head of an oracle of kind unknown |
+| `v1/8453/a/a187f8cbdd36d63967c33f5bd4dd4b9eca51270e` | head of an address with numbered files (type split_v2) |
+| `v1/8453/a/a187f8cbdd36d63967c33f5bd4dd4b9eca51270e/e/0` | activity chunk 0 of 6 of that address |
+| `v1/8453/a/a187f8cbdd36d63967c33f5bd4dd4b9eca51270e/e/1` | activity chunk 1 of 6 of that address |
+| `v1/8453/a/a187f8cbdd36d63967c33f5bd4dd4b9eca51270e/e/2` | activity chunk 2 of 6 of that address |
+| `v1/8453/a/a187f8cbdd36d63967c33f5bd4dd4b9eca51270e/e/5` | activity chunk 5 of 6 of that address |
+| `v1/8453/a/a187f8cbdd36d63967c33f5bd4dd4b9eca51270e/ei` | index of the activity chunks of that address |
+| `v1/8453/a/a187f8cbdd36d63967c33f5bd4dd4b9eca51270e/d/2` | detail of event 2 of that address (337 details) |
+| `v1/8453/a/a187f8cbdd36d63967c33f5bd4dd4b9eca51270e/d/5` | detail of event 5 of that address (337 details) |
+| `v1/8453/a/a187f8cbdd36d63967c33f5bd4dd4b9eca51270e/d/8` | detail of event 8 of that address (337 details) |
+| `v1/8453/a/a187f8cbdd36d63967c33f5bd4dd4b9eca51270e/d/1427` | detail of event 1427 of that address (337 details) |
+| `v1/8453/a/a187f8cbdd36d63967c33f5bd4dd4b9eca51270e/m/0` | members page 0 of 1 of that address |
+| `v1/8453/a/a187f8cbdd36d63967c33f5bd4dd4b9eca51270e/r/0` | relations chunk 0 of 1 of that address |
+| `v1/8453/a/a187f8cbdd36d63967c33f5bd4dd4b9eca51270e/t/0` | totals page 0 of 1 of that address |
+| `v1/8453/feed` | feed of chain base |
+| `v1/8453/feed/0` | chunk 0 of 2837 of that feed |
+| `v1/8453/feed/1` | chunk 1 of 2837 of that feed |
+| `v1/8453/feed/2` | chunk 2 of 2837 of that feed |
+| `v1/8453/feed/2836` | chunk 2836 of 2837 of that feed |
+| `v1/feed` | feed over all chains |
+| `v1/status` | the status of all chains (JSON as stored) |

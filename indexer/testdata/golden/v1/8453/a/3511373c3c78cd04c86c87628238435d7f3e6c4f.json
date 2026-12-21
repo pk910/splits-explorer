@@ -1,0 +1,39 @@
+{
+  "account": {
+    "type": "ACCOUNT_TYPE_WATERFALL",
+    "createdBlock": "7852863"
+  },
+  "waterfall": {
+    "nonWaterfallRecipient": "y3UExMuYboCrSYO0QmM4HyEnNII=",
+    "tranches": [
+      {
+        "size": "AWNFeF2KAAA=",
+        "recipient": "y3UExMuYboCrSYO0QmM4HyEnNII=",
+        "recipientType": "ACCOUNT_TYPE_USER"
+      },
+      {
+        "start": "AWNFeF2KAAA=",
+        "recipient": "FEIU+9XYKXAlwq+Ci3r3SwNW+og=",
+        "recipientType": "ACCOUNT_TYPE_USER"
+      }
+    ]
+  },
+  "tokens": [
+    {
+      "address": "AAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    }
+  ],
+  "activity": {
+    "next": "1",
+    "lines": [
+      {
+        "kind": "EVENT_KIND_WATERFALL_MODULE_CREATED",
+        "block": "7852863",
+        "timestamp": "1702495073",
+        "txHash": "+a6mlBER4xrwYyakT9pUvqE6hPU2QuA8OqmhknJU6xM=",
+        "logIndex": 14,
+        "count": 2
+      }
+    ]
+  }
+}

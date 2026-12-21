@@ -1,0 +1,59 @@
+{
+  "account": {
+    "type": "ACCOUNT_TYPE_PASS_THROUGH_WALLET",
+    "parent": "PARENT_KIND_DIVERSIFIER",
+    "createdBlock": "11660955"
+  },
+  "passThroughWallet": {
+    "owner": "3iakwuad8S2Y7NONwgS1vfhQqAw=",
+    "passThroughAccount": "XBzKm62grP1c8wOlcn967/Yx+uQ=",
+    "passThroughAccountType": "ACCOUNT_TYPE_SPLIT"
+  },
+  "relations": {
+    "count": 3,
+    "rows": [
+      {
+        "contract": "jzQXyh/dSyarhjmlA1kW9IICfuE=",
+        "contractType": "ACCOUNT_TYPE_SWAPPER",
+        "role": "ROLE_OWNER",
+        "sinceBlock": "11660955"
+      },
+      {
+        "contract": "XBzKm62grP1c8wOlcn967/Yx+uQ=",
+        "contractType": "ACCOUNT_TYPE_SPLIT",
+        "role": "ROLE_CONTROLLER",
+        "sinceBlock": "11660955"
+      },
+      {
+        "contract": "K3XEOdoSbtu8au45lKSIOzRhc2E=",
+        "contractType": "ACCOUNT_TYPE_SWAPPER",
+        "role": "ROLE_OWNER",
+        "sinceBlock": "11660955"
+      }
+    ]
+  },
+  "activity": {
+    "next": "2",
+    "lines": [
+      {
+        "seq": "1",
+        "kind": "EVENT_KIND_PASS_THROUGH_ACCOUNT_UPDATED",
+        "block": "11660955",
+        "timestamp": "1710111257",
+        "txHash": "fH7dTFpEVGWnuhQU3NNRSA9BSb2itm9tkTkiE8QD/GY=",
+        "logIndex": 23,
+        "oldValue": "AAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "newValue": "XBzKm62grP1c8wOlcn967/Yx+uQ="
+      },
+      {
+        "kind": "EVENT_KIND_PASS_THROUGH_WALLET_CREATED",
+        "block": "11660955",
+        "timestamp": "1710111257",
+        "txHash": "fH7dTFpEVGWnuhQU3NNRSA9BSb2itm9tkTkiE8QD/GY=",
+        "logIndex": 17,
+        "party": "AAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "partyType": "ACCOUNT_TYPE_USER"
+      }
+    ]
+  }
+}

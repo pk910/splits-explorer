@@ -1,0 +1,21 @@
+{
+  "distribution": {
+    "payments": [
+      {
+        "recipient": "ecLXJVLfHF1VG4EuypBqkM6dhAo=",
+        "recipientType": "ACCOUNT_TYPE_USER",
+        "amount": "AxcIrgBFQ///"
+      },
+      {
+        "recipient": "rf5iTP6sgOZc080LNXlR991H3K4=",
+        "recipientType": "ACCOUNT_TYPE_SPLIT_V2",
+        "amount": "vpJRGLVvOPYAAA=="
+      },
+      {
+        "recipient": "1atVLJ3moLo9TIjwdsABT5N+IX8=",
+        "recipientType": "ACCOUNT_TYPE_USER",
+        "amount": "FSyzrWl+IsYAAA=="
+      }
+    ]
+  }
+}

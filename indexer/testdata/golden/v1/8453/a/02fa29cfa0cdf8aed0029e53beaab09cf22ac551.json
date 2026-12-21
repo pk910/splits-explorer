@@ -1,0 +1,34 @@
+{
+  "account": {
+    "type": "ACCOUNT_TYPE_LIQUID_SPLIT",
+    "createdBlock": "2401624"
+  },
+  "liquidSplit": {
+    "split": "61cqb1b9nxCa8cFWyh4PqU2ZANU=",
+    "distributorFee": "JxA="
+  },
+  "relations": {
+    "count": 1,
+    "rows": [
+      {
+        "contract": "61cqb1b9nxCa8cFWyh4PqU2ZANU=",
+        "contractType": "ACCOUNT_TYPE_SPLIT",
+        "parent": "PARENT_KIND_LIQUID_SPLIT",
+        "role": "ROLE_CONTROLLER",
+        "sinceBlock": "2401624"
+      }
+    ]
+  },
+  "activity": {
+    "next": "1",
+    "lines": [
+      {
+        "kind": "EVENT_KIND_LIQUID_SPLIT_CREATED",
+        "block": "2401624",
+        "timestamp": "1691592595",
+        "txHash": "xWJqtc21hfIT1Nz+kxS95Gf87TN/lXS3r6r7L1x2T7c=",
+        "logIndex": 21
+      }
+    ]
+  }
+}

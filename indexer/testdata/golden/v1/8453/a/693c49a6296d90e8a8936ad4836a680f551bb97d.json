@@ -1,0 +1,39 @@
+{
+  "account": {
+    "type": "ACCOUNT_TYPE_SWAPPER",
+    "createdBlock": "8309025"
+  },
+  "swapper": {
+    "owner": "eu1IsxapOt9SIOecMS7ezpVeDgA=",
+    "beneficiary": "eu1IsxapOt9SIOecMS7ezpVeDgA=",
+    "oracle": "a5my6Gi247iyWeKWxMar/7saq5Q=",
+    "defaultOfferFactor": "Dxsw",
+    "overrides": [
+      {
+        "offerFactor": "Dz5Y"
+      }
+    ]
+  },
+  "tokens": [
+    {
+      "address": "AAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    }
+  ],
+  "activity": {
+    "next": "1",
+    "lines": [
+      {
+        "kind": "EVENT_KIND_SWAPPER_CREATED",
+        "block": "8309025",
+        "timestamp": "1703407397",
+        "txHash": "6H0ARwSOC5b0+eMk8ug65tt0rdxpHvUNITjLaC4FnmA=",
+        "logIndex": 25,
+        "party": "eu1IsxapOt9SIOecMS7ezpVeDgA=",
+        "partyType": "ACCOUNT_TYPE_USER",
+        "amounts": [
+          {}
+        ]
+      }
+    ]
+  }
+}

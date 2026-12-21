@@ -1,0 +1,83 @@
+{
+  "account": {
+    "type": "ACCOUNT_TYPE_SPLIT_V2O1",
+    "createdBlock": "24769530"
+  },
+  "split": {
+    "controller": "AAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    "pendingController": "AAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    "direction": "DIRECTION_PUSH",
+    "creator": "AAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    "totalAllocation": "D0JA"
+  },
+  "members": {
+    "count": 2,
+    "entries": 2,
+    "totalShare": "D0JA",
+    "rows": [
+      {
+        "address": "hrx8/KpMYnZNTYavPbdeBALfbRo=",
+        "type": "ACCOUNT_TYPE_USER",
+        "share": "B6Eg",
+        "index": 1
+      },
+      {
+        "address": "i/Ev1w8Y7i2rKBuTPeHhYSPC+5o=",
+        "type": "ACCOUNT_TYPE_USER",
+        "share": "B6Eg"
+      }
+    ]
+  },
+  "activity": {
+    "next": "5",
+    "lines": [
+      {
+        "seq": "4",
+        "kind": "EVENT_KIND_SPLIT_SET",
+        "block": "24769530",
+        "timestamp": "1736328407",
+        "txHash": "5A24ge58imbo2sxd/tLky0xxoCFZctjbZfusBiR+aTE=",
+        "logIndex": 119,
+        "detail": true,
+        "variant": "VARIANT_CREATED",
+        "count": 2
+      },
+      {
+        "seq": "3",
+        "kind": "EVENT_KIND_OWNERSHIP_TRANSFERRED",
+        "block": "24769530",
+        "timestamp": "1736328407",
+        "txHash": "5A24ge58imbo2sxd/tLky0xxoCFZctjbZfusBiR+aTE=",
+        "logIndex": 118,
+        "oldValue": "AAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "newValue": "AAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      },
+      {
+        "seq": "2",
+        "kind": "EVENT_KIND_CONTROL_TRANSFER",
+        "block": "24769530",
+        "timestamp": "1736328407",
+        "txHash": "5A24ge58imbo2sxd/tLky0xxoCFZctjbZfusBiR+aTE=",
+        "logIndex": 118,
+        "variant": "VARIANT_TRANSFER",
+        "oldValue": "AAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      },
+      {
+        "seq": "1",
+        "kind": "EVENT_KIND_DISTRIBUTOR_FEE_UPDATED",
+        "block": "24769530",
+        "timestamp": "1736328407",
+        "txHash": "5A24ge58imbo2sxd/tLky0xxoCFZctjbZfusBiR+aTE=",
+        "logIndex": 117
+      },
+      {
+        "kind": "EVENT_KIND_SPLIT_SET",
+        "block": "24769530",
+        "timestamp": "1736328407",
+        "txHash": "5A24ge58imbo2sxd/tLky0xxoCFZctjbZfusBiR+aTE=",
+        "logIndex": 117,
+        "variant": "VARIANT_UPDATED"
+      }
+    ]
+  }
+}

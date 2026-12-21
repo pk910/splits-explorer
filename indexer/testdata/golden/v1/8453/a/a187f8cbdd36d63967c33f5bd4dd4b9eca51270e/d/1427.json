@@ -1,0 +1,41 @@
+{
+  "distribution": {
+    "payments": [
+      {
+        "recipient": "DTCz+2E4eds7czZzKT3jKQot6ew=",
+        "recipientType": "ACCOUNT_TYPE_SPLIT_V2O1",
+        "amount": "c3SbV1vvwfuv"
+      },
+      {
+        "recipient": "HDwnvuKNOpEKiVzOVIZi0bfq3Ck=",
+        "recipientType": "ACCOUNT_TYPE_SPLIT_V2",
+        "amount": "wG0C5u6PmKN5"
+      },
+      {
+        "recipient": "JmkLIB3/uEX2vPpUu0/pS0bkpNQ=",
+        "recipientType": "ACCOUNT_TYPE_SPLIT_V2O1",
+        "amount": "wG0C5u6PmKN5"
+      },
+      {
+        "recipient": "Td7fnl4QGp2GX7xUAYKevZ/aE3A=",
+        "recipientType": "ACCOUNT_TYPE_USER",
+        "amount": "AYDaBc3dHzFG8w=="
+      },
+      {
+        "recipient": "XvMbY+AP3Iz9QBSidtIEJf8XZVc=",
+        "recipientType": "ACCOUNT_TYPE_SPLIT_V2O1",
+        "amount": "TPhnj5Kf1qfK"
+      },
+      {
+        "recipient": "t6vucypL99/9SBREI+f5stDEYiw=",
+        "recipientType": "ACCOUNT_TYPE_SPLIT_V2",
+        "amount": "A8IhDoKozfsxYA=="
+      },
+      {
+        "recipient": "3344/zTwQXUwtv7RVeTvdLKmNJI=",
+        "recipientType": "ACCOUNT_TYPE_USER",
+        "amount": "HBSTlwOsR9c="
+      }
+    ]
+  }
+}

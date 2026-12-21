@@ -1,0 +1,310 @@
+{
+  "rows": [
+    {
+      "contract": "AfmwipRhcJZ4MwQvQMVGC5K7FVo=",
+      "contractType": "ACCOUNT_TYPE_VESTING",
+      "role": "ROLE_BENEFICIARY",
+      "sinceBlock": "25814522"
+    },
+    {
+      "contract": "keQZZewcIZu2IN9DleVCte3JqTM=",
+      "contractType": "ACCOUNT_TYPE_VESTING",
+      "role": "ROLE_BENEFICIARY",
+      "sinceBlock": "25814492"
+    },
+    {
+      "contract": "AFVfQQIJSrgLwlDzLY7AMm6emBo=",
+      "contractType": "ACCOUNT_TYPE_VESTING",
+      "role": "ROLE_BENEFICIARY",
+      "sinceBlock": "25814473"
+    },
+    {
+      "contract": "WeUmS/raus/hiHcO+DdbPPtWess=",
+      "contractType": "ACCOUNT_TYPE_VESTING",
+      "role": "ROLE_BENEFICIARY",
+      "sinceBlock": "25814448"
+    },
+    {
+      "contract": "xyNHb/OEA9wiRL03xGeL/Zt9ZtI=",
+      "contractType": "ACCOUNT_TYPE_VESTING",
+      "role": "ROLE_BENEFICIARY",
+      "sinceBlock": "25814425"
+    },
+    {
+      "contract": "/5nOOBZWy8ZC5H2tYZmrjcO/IYM=",
+      "contractType": "ACCOUNT_TYPE_VESTING",
+      "role": "ROLE_BENEFICIARY",
+      "sinceBlock": "25814392"
+    },
+    {
+      "contract": "kTV3oTxCoriEgSDe8tvA+/TdL7w=",
+      "contractType": "ACCOUNT_TYPE_VESTING",
+      "role": "ROLE_BENEFICIARY",
+      "sinceBlock": "25814365"
+    },
+    {
+      "contract": "7v+taumrw50rWzXvSsJuU38bwbU=",
+      "contractType": "ACCOUNT_TYPE_VESTING",
+      "role": "ROLE_BENEFICIARY",
+      "sinceBlock": "25754423"
+    },
+    {
+      "contract": "VI3bRAVEsP5m5Qf0G4kR3D42+vg=",
+      "contractType": "ACCOUNT_TYPE_VESTING",
+      "role": "ROLE_BENEFICIARY",
+      "sinceBlock": "25754394"
+    },
+    {
+      "contract": "nuB2ukNU4auYCKe9GYy+mg8V5og=",
+      "contractType": "ACCOUNT_TYPE_VESTING",
+      "role": "ROLE_BENEFICIARY",
+      "sinceBlock": "25754250"
+    },
+    {
+      "contract": "HDwnvuKNOpEKiVzOVIZi0bfq3Ck=",
+      "contractType": "ACCOUNT_TYPE_SPLIT_V2",
+      "role": "ROLE_RECIPIENT",
+      "index": 18,
+      "share": "AYag",
+      "shareTotal": "DrsY",
+      "sinceBlock": "25631067",
+      "ended": true
+    },
+    {
+      "contract": "JmkLIB3/uEX2vPpUu0/pS0bkpNQ=",
+      "contractType": "ACCOUNT_TYPE_SPLIT_V2O1",
+      "role": "ROLE_RECIPIENT",
+      "index": 3,
+      "share": "AYag",
+      "shareTotal": "D0JA",
+      "sinceBlock": "25629399"
+    },
+    {
+      "contract": "t6vucypL99/9SBREI+f5stDEYiw=",
+      "contractType": "ACCOUNT_TYPE_SPLIT_V2",
+      "role": "ROLE_RECIPIENT",
+      "share": "AYag",
+      "shareTotal": "D0JA",
+      "sinceBlock": "25628566"
+    },
+    {
+      "contract": "xfiiVXuDzSSsruZrwp2XgpBw6r0=",
+      "contractType": "ACCOUNT_TYPE_SPLIT_V2O1",
+      "role": "ROLE_RECIPIENT",
+      "index": 19,
+      "share": "AYag",
+      "shareTotal": "D0JA",
+      "sinceBlock": "25628130"
+    },
+    {
+      "contract": "9AU7CunQIhnXYPUc+P6o2oPgVuI=",
+      "contractType": "ACCOUNT_TYPE_SPLIT_V2O1",
+      "role": "ROLE_RECIPIENT",
+      "index": 14,
+      "share": "AYag",
+      "shareTotal": "DkcU",
+      "sinceBlock": "25627602",
+      "ended": true
+    },
+    {
+      "contract": "5B6AygKJZhKc/m1+9cyn8RneyYY=",
+      "contractType": "ACCOUNT_TYPE_SPLIT",
+      "role": "ROLE_RECIPIENT",
+      "index": 1,
+      "share": "BRYV",
+      "shareTotal": "D0JA",
+      "sinceBlock": "20566631"
+    },
+    {
+      "contract": "wB5R+UJBZFlXQMzLzH2oDYa53qY=",
+      "contractType": "ACCOUNT_TYPE_SPLIT",
+      "role": "ROLE_RECIPIENT",
+      "index": 1,
+      "share": "w1A=",
+      "shareTotal": "D0JA",
+      "sinceBlock": "19704398"
+    },
+    {
+      "contract": "nULZeHEidTqHLPMFBjOmJF3gklk=",
+      "contractType": "ACCOUNT_TYPE_SPLIT",
+      "role": "ROLE_RECIPIENT",
+      "share": "Dbug",
+      "shareTotal": "D0JA",
+      "sinceBlock": "19128751"
+    },
+    {
+      "contract": "8zDwhMlgVLXQdzEzqX001BvNb2M=",
+      "contractType": "ACCOUNT_TYPE_SPLIT",
+      "role": "ROLE_RECIPIENT",
+      "index": 1,
+      "share": "Dbug",
+      "shareTotal": "D0JA",
+      "sinceBlock": "19127895"
+    },
+    {
+      "contract": "Q5abFLoMfFocPY5gCA0XY/y0wNI=",
+      "contractType": "ACCOUNT_TYPE_SPLIT_V2",
+      "role": "ROLE_RECIPIENT",
+      "index": 2,
+      "share": "w1A=",
+      "shareTotal": "D0JA",
+      "sinceBlock": "17882627"
+    },
+    {
+      "contract": "Fxj/0Hw1GjHraoHXkGXXh4n71hU=",
+      "contractType": "ACCOUNT_TYPE_SPLIT",
+      "role": "ROLE_RECIPIENT",
+      "index": 1,
+      "share": "Dbug",
+      "shareTotal": "D0JA",
+      "sinceBlock": "17878313"
+    },
+    {
+      "contract": "cQRmzMc/UH2ymruWsCI2WfUIcUY=",
+      "contractType": "ACCOUNT_TYPE_SPLIT",
+      "role": "ROLE_RECIPIENT",
+      "index": 1,
+      "share": "B6Eg",
+      "shareTotal": "D0JA",
+      "sinceBlock": "16068294"
+    },
+    {
+      "contract": "tNcsnJuOgFsvwu22KtQY1z5VSvM=",
+      "contractType": "ACCOUNT_TYPE_SPLIT",
+      "role": "ROLE_RECIPIENT",
+      "index": 1,
+      "share": "Dbug",
+      "shareTotal": "D0JA",
+      "sinceBlock": "15680275"
+    },
+    {
+      "contract": "Ph3Eodxo1yAutVWq0ueX/cLaeyU=",
+      "contractType": "ACCOUNT_TYPE_SPLIT",
+      "role": "ROLE_RECIPIENT",
+      "index": 1,
+      "share": "B6Eg",
+      "shareTotal": "D0JA",
+      "sinceBlock": "15644419"
+    },
+    {
+      "contract": "KIhWw544M0szPLHOelXXfmgdoSs=",
+      "contractType": "ACCOUNT_TYPE_SPLIT_V2",
+      "role": "ROLE_RECIPIENT",
+      "index": 7,
+      "share": "w1A=",
+      "shareTotal": "D0JA",
+      "sinceBlock": "15635303",
+      "ended": true
+    },
+    {
+      "contract": "WtysjfcVaXsbis/IMgLNpmy8TJ4=",
+      "contractType": "ACCOUNT_TYPE_SPLIT",
+      "role": "ROLE_RECIPIENT",
+      "index": 1,
+      "share": "B6Eg",
+      "shareTotal": "D0JA",
+      "sinceBlock": "15489018"
+    },
+    {
+      "contract": "J8WpLwGKPwc5cyrjDAsBWL+guYU=",
+      "contractType": "ACCOUNT_TYPE_SPLIT",
+      "role": "ROLE_RECIPIENT",
+      "index": 1,
+      "share": "B6Eg",
+      "shareTotal": "D0JA",
+      "sinceBlock": "15278261"
+    },
+    {
+      "contract": "iiB60CZWz3JZkV9ypsx49yd5mxc=",
+      "contractType": "ACCOUNT_TYPE_SPLIT",
+      "role": "ROLE_RECIPIENT",
+      "share": "B6Eg",
+      "shareTotal": "D0JA",
+      "sinceBlock": "14969647"
+    },
+    {
+      "contract": "bOwrF0+8X2BzjrurgufBA3bpXrU=",
+      "contractType": "ACCOUNT_TYPE_SPLIT_V2",
+      "role": "ROLE_RECIPIENT",
+      "index": 20,
+      "share": "AYag",
+      "shareTotal": "D0JA",
+      "sinceBlock": "14952013"
+    },
+    {
+      "contract": "thZKeV+HSwyV+0lvjhGt1cqxm8I=",
+      "contractType": "ACCOUNT_TYPE_SPLIT_V2",
+      "role": "ROLE_RECIPIENT",
+      "index": 22,
+      "share": "iLg=",
+      "shareTotal": "D0JA",
+      "sinceBlock": "14726412"
+    },
+    {
+      "contract": "pW0G+UwllvHw6voMrV7Bj5uYmaY=",
+      "contractType": "ACCOUNT_TYPE_SPLIT_V2",
+      "role": "ROLE_RECIPIENT",
+      "index": 6,
+      "share": "w1A=",
+      "shareTotal": "D0JA",
+      "sinceBlock": "14710041"
+    },
+    {
+      "contract": "thZKeV+HSwyV+0lvjhGt1cqxm8I=",
+      "contractType": "ACCOUNT_TYPE_SPLIT_V2",
+      "role": "ROLE_RECIPIENT",
+      "index": 21,
+      "share": "w1A=",
+      "shareTotal": "D0JA",
+      "sinceBlock": "14688380",
+      "ended": true
+    },
+    {
+      "contract": "kRDPvDT2D1sEo80efqdRdrWFIek=",
+      "contractType": "ACCOUNT_TYPE_SPLIT_V2",
+      "role": "ROLE_RECIPIENT",
+      "index": 8,
+      "share": "w1A=",
+      "shareTotal": "D0JA",
+      "sinceBlock": "14637304"
+    },
+    {
+      "contract": "qgRS5h/pysdXkqLeqcBicNd+idQ=",
+      "contractType": "ACCOUNT_TYPE_SPLIT_V2",
+      "role": "ROLE_RECIPIENT",
+      "index": 10,
+      "share": "w1A=",
+      "shareTotal": "D0JA",
+      "sinceBlock": "14494616"
+    },
+    {
+      "contract": "4RJGmiKuDvPbugKqnY+djY0qiRA=",
+      "contractType": "ACCOUNT_TYPE_SPLIT_V2",
+      "role": "ROLE_RECIPIENT",
+      "index": 14,
+      "share": "w1A=",
+      "shareTotal": "D0JA",
+      "sinceBlock": "14494551"
+    },
+    {
+      "contract": "fGxtls5H6MRKCM6eyMynmWm9dsE=",
+      "contractType": "ACCOUNT_TYPE_SPLIT_V2",
+      "role": "ROLE_RECIPIENT",
+      "index": 118,
+      "share": "xtQ=",
+      "shareTotal": "D0JA",
+      "sinceBlock": "14494414",
+      "ended": true
+    },
+    {
+      "contract": "qgRS5h/pysdXkqLeqcBicNd+idQ=",
+      "contractType": "ACCOUNT_TYPE_SPLIT_V2",
+      "role": "ROLE_RECIPIENT",
+      "index": 9,
+      "share": "AYag",
+      "shareTotal": "D0JA",
+      "sinceBlock": "14222917",
+      "ended": true
+    }
+  ]
+}

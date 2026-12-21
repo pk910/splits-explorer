@@ -1,0 +1,51 @@
+{
+  "account": {
+    "type": "ACCOUNT_TYPE_ORACLE",
+    "createdBlock": "7779787"
+  },
+  "oracle": {
+    "kind": "ORACLE_KIND_UNISWAP_V3_TWAP",
+    "owner": "AAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    "paused": false,
+    "defaultPeriod": "Bwg=",
+    "pairs": [
+      {
+        "quote": 1,
+        "pool": "0LU9kndkLYmd9ch6OWajSaeY8iQ=",
+        "fee": 500
+      },
+      {
+        "quote": 2,
+        "pool": "TDY4i+b0FqKcjY7ugcdxzmvhSxg=",
+        "fee": 500
+      },
+      {
+        "base": 1,
+        "pool": "0LU9kndkLYmd9ch6OWajSaeY8iQ=",
+        "fee": 500
+      },
+      {
+        "base": 2,
+        "pool": "TDY4i+b0FqKcjY7ugcdxzmvhSxg=",
+        "fee": 500
+      }
+    ]
+  },
+  "tokens": [
+    {
+      "address": "QgAAAAAAAAAAAAAAAAAAAAAAAAY=",
+      "symbol": "WETH",
+      "decimals": 18
+    },
+    {
+      "address": "gzWJ/NbttuCPTHwy1PcbVL2gKRM=",
+      "symbol": "USDC",
+      "decimals": 6
+    },
+    {
+      "address": "2arshrZdhvantbGwxC/6UxcQtso=",
+      "symbol": "USDbC",
+      "decimals": 6
+    }
+  ]
+}

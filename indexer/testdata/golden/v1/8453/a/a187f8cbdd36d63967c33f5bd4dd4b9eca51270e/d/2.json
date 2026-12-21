@@ -1,0 +1,18 @@
+{
+  "splitChange": {
+    "added": [
+      {
+        "address": "rf5iTP6sgOZc080LNXlR991H3K4=",
+        "type": "ACCOUNT_TYPE_SPLIT_V2",
+        "share": "Dbug"
+      },
+      {
+        "address": "1atVLJ3moLo9TIjwdsABT5N+IX8=",
+        "type": "ACCOUNT_TYPE_USER",
+        "share": "AYag",
+        "index": 1
+      }
+    ],
+    "totalAllocation": "D0JA"
+  }
+}
