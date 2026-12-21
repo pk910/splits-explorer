@@ -447,6 +447,10 @@ func TestImportThenVerify(t *testing.T) {
 				tableOf(t, result, "transactions").NotStored[verify.ClassTableNotImported])
 			assert.Equal(t, int64(1),
 				tableOf(t, result, "holders").NotStored[verify.ClassClosedRange])
+			assert.Equal(t, int64(1),
+				tableOf(t, result, "contract_account_earnings").NotStored[verify.ClassRecipientID])
+			assert.Equal(t, int64(1),
+				tableOf(t, result, "contract_account_withdrawals").NotStored[verify.ClassRecipientID])
 
 			// The highest block of xdai sits in the transactions table.
 			assert.Equal(t, uint64(999), result.Chains[1].CursorBlock)
@@ -600,24 +604,15 @@ func TestImportedAccountContent(t *testing.T) {
 	assert.Equal(t, []byte{99}, referring.GetSwapBalances()[0].GetOutputAmount())
 	assert.True(t, referring.GetNoTransaction())
 
-	// The negative balance and the amount filed under a recipient id.
+	// The negative balance.
 	zeroAccount := read(zero)
 	require.Len(t, zeroAccount.State.Amounts(), 1)
 	assert.True(t, zeroAccount.State.Amounts()[0].GetNegative())
 
-	third := read(user3)
-
-	var raw int
-
-	for _, amount := range third.State.Amounts() {
-		if amount.GetRawAccount() != "" {
-			raw++
-
-			assert.Equal(t, split2+"-"+user3+"-0", amount.GetRawAccount())
-		}
+	// The amounts the subgraph filed under a recipient id are not stored.
+	for _, amount := range read(user3).State.Amounts() {
+		assert.NotEqual(t, []byte{9}, amount.GetAmount())
 	}
-
-	assert.Equal(t, 2, raw)
 
 	// Cursor, manifest and registries.
 	cursor, err := registry.ReadCursor(ctx, f.st, 100)

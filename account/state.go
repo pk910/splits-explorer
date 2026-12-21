@@ -39,12 +39,11 @@ func NewState() *State {
 	return &State{records: make(map[string]*spxpb.StateRecord, 4)}
 }
 
-func amountKey(kind spxpb.TokenAmountKind, contract, token []byte, rawAccount string) string {
-	key := make([]byte, 0, 4+len(contract)+len(token)+len(rawAccount))
+func amountKey(kind spxpb.TokenAmountKind, contract, token []byte) string {
+	key := make([]byte, 0, 4+len(contract)+len(token))
 	key = append(key, recTokenAmount, byte(kind), byte(len(contract)), byte(len(token)))
 	key = append(key, contract...)
 	key = append(key, token...)
-	key = append(key, rawAccount...)
 
 	return string(key)
 }
@@ -80,8 +79,7 @@ func keyOf(rec *spxpb.StateRecord) (key string, ok bool) {
 	case *spxpb.StateRecord_TokenAmount:
 		amount := r.TokenAmount
 
-		return amountKey(amount.GetKind(), amount.GetContract(), amount.GetToken(),
-			amount.GetRawAccount()), true
+		return amountKey(amount.GetKind(), amount.GetContract(), amount.GetToken()), true
 	default:
 		return "", false
 	}
@@ -89,7 +87,7 @@ func keyOf(rec *spxpb.StateRecord) (key string, ok bool) {
 
 func stateKeyString(key *spxpb.StateKey) string {
 	if key.GetRecord() == recTokenAmount {
-		return amountKey(key.GetKind(), key.GetContract(), key.GetToken(), key.GetRawAccount())
+		return amountKey(key.GetKind(), key.GetContract(), key.GetToken())
 	}
 
 	return string([]byte{byte(key.GetRecord())})
@@ -199,7 +197,7 @@ func SignedAmount(amount *spxpb.TokenAmount) *big.Int {
 // Amount returns one token amount and whether a record for it exists. The
 // value can be negative.
 func (s *State) Amount(kind spxpb.TokenAmountKind, contract, token []byte) (*big.Int, bool) {
-	rec, ok := s.records[amountKey(kind, contract, token, "")]
+	rec, ok := s.records[amountKey(kind, contract, token)]
 	if !ok {
 		return new(big.Int), false
 	}

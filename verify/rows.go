@@ -292,10 +292,6 @@ var amountTables = map[spxpb.TokenAmountKind]struct{ table, prefix string }{
 
 func amountRow(id string, amount *spxpb.TokenAmount, emit rowFunc) {
 	owner := id
-	if amount.GetRawAccount() != "" {
-		owner = amount.GetRawAccount()
-	}
-
 	token := hexAddr(amount.GetToken())
 	value := account.SignedAmount(amount).String()
 

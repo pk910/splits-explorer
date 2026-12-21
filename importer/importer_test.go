@@ -191,24 +191,15 @@ func TestParseRange(t *testing.T) {
 	}
 }
 
-func TestAmountOwner(t *testing.T) {
+func TestIsRecipientID(t *testing.T) {
 	split := "0x00000000000000000000000000000000000000aa"
 	recipient := "0x00000000000000000000000000000000000000bb"
 
-	owner, raw, ok := amountOwner(recipient)
-	require.True(t, ok)
-	assert.Equal(t, recipient, hexAddress(owner))
-	assert.Empty(t, raw)
+	assert.True(t, isRecipientID(split+"-"+recipient+"-3"))
 
-	owner, raw, ok = amountOwner(split + "-" + recipient + "-3")
-	require.True(t, ok)
-	assert.Equal(t, recipient, hexAddress(owner), "the amount goes to the recipient")
-	assert.Equal(t, split+"-"+recipient+"-3", raw)
-
-	for _, bad := range []string{"", "nope", split + "-" + recipient, split + "-" + recipient + "-x",
-		"x-" + recipient + "-0", split + "-y-0"} {
-		_, _, ok := amountOwner(bad)
-		assert.False(t, ok, "%q", bad)
+	for _, other := range []string{"", recipient, "nope", split + "-" + recipient,
+		split + "-" + recipient + "-x", "x-" + recipient + "-0", split + "-y-0"} {
+		assert.False(t, isRecipientID(other), "%q", other)
 	}
 }
 

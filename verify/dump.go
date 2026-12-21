@@ -643,6 +643,12 @@ func (v *verifier) dumpRow(state *chainState, row *pgdump.Row) error {
 		}
 	}
 
+	if strings.HasPrefix(table.Name, "contract_account_") && recipientID(row.Text("account")) {
+		notStored(result, ClassRecipientID)
+
+		return nil
+	}
+
 	values := make([]string, 0, len(names)+1)
 
 	for _, name := range names {
@@ -735,6 +741,15 @@ func (v *verifier) resolvePending(state *chainState) {
 	}
 
 	state.pending = nil
+}
+
+// recipientID reports whether text has the form "{split}-{recipient}-{idx}":
+// three parts, of which the first two are addresses.
+func recipientID(text string) bool {
+	parts := strings.Split(text, "-")
+
+	return len(parts) == 3 && len(parts[0]) == 42 && len(parts[1]) == 42 &&
+		strings.HasPrefix(parts[0], "0x") && strings.HasPrefix(parts[1], "0x")
 }
 
 func isZeroAddr(text string) bool {

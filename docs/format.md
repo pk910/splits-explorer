@@ -112,7 +112,7 @@ removes a key.
   `split`, `waterfall`, `vesting`, `liquid_split`, `swapper`, `pass_through_wallet`,
   `univ3_oracle`, `chainlink_oracle`, `unknown_oracle`, `withdraw_config`,
   `basic_contract`.
-- `token_amount` records are keyed by (kind, contract, token, raw_account).
+- `token_amount` records are keyed by (kind, contract, token).
 - Order: the records of the large state object first (if the directory names one), then
   the state frames of the head in order.
 
@@ -121,11 +121,8 @@ tranches, a `Vesting` its streams, a `LiquidSplit` its holders, and so on.
 
 Token amounts are what the Splits subgraph kept per (account, token): `BALANCE` inside a
 contract such as SplitMain or the warehouse, `EARNINGS`, `WITHDRAWN`, `DEPOSITED`, and
-`DISTRIBUTED` (by the account itself, without contract). Two things are kept as the
-subgraph had them: an amount can be negative (`negative` is set and `amount` is the
-absolute value), and the earnings and withdrawals of push-split recipients that the
-subgraph filed under `"{split}-{recipient}-{idx}"` instead of the recipient's address
-carry that string in `raw_account`.
+`DISTRIBUTED` (by the account itself, without contract). An amount can be negative, as
+the subgraph had it: `negative` is set and `amount` is the absolute value.
 
 ### 3.3 rel
 

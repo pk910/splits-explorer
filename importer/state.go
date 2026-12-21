@@ -902,39 +902,34 @@ func (c *chainImport) loadOracles(ctx context.Context) error {
 }
 
 const (
-	anomalyRawAccount     = "amount filed under \"{split}-{recipient}-{idx}\" instead of an address"
 	anomalyNegativeAmount = "negative amount"
+	// reasonRecipientID is for the earnings and withdrawals of push-split
+	// recipients. The subgraph (split-wallet-v2.mapping.ts, lines 340 and
+	// 341) files them under the recipient entity's id,
+	// "{split}-{recipient}-{idx}", instead of the recipient's address, so no
+	// query of the old explorer ever returned them. What nobody could read
+	// is not ported (architecture.md, principle 5).
+	reasonRecipientID = "account is a recipient id, not an address (subgraph bug; never readable)"
 )
 
-// amountOwner returns the address whose state holds an amount row. Normally
-// that is the row's account. The subgraph files the earnings and withdrawals
-// of push-split recipients under the recipient entity's id,
-// "{split}-{recipient}-{idx}"; those rows go to the recipient's address and
-// keep the original string.
-func amountOwner(account string) (owner []byte, rawAccount string, ok bool) {
-	if address, err := parseAddress(account); err == nil {
-		return address, "", true
-	}
-
-	parts := strings.Split(account, "-")
+// isRecipientID reports whether text has the form "{split}-{recipient}-{idx}".
+func isRecipientID(text string) bool {
+	parts := strings.Split(text, "-")
 	if len(parts) != 3 {
-		return nil, "", false
+		return false
 	}
 
 	if _, err := parseAddress(parts[0]); err != nil {
-		return nil, "", false
+		return false
 	}
 
-	if _, err := parseUint(parts[2]); err != nil {
-		return nil, "", false
+	if _, err := parseAddress(parts[1]); err != nil {
+		return false
 	}
 
-	address, err := parseAddress(parts[1])
-	if err != nil {
-		return nil, "", false
-	}
+	_, err := parseUint(parts[2])
 
-	return address, account, true
+	return err == nil
 }
 
 func (c *chainImport) loadAmounts(ctx context.Context) error {
@@ -958,12 +953,11 @@ func (c *chainImport) loadAmounts(ctx context.Context) error {
 			}
 			amount.Amount, amount.Negative = f.signedAmount("amount")
 
-			owner, rawAccount, ok := amountOwner(f.text("account"))
-			if !ok {
-				f.fail("account")
+			if isRecipientID(f.text("account")) {
+				return skipRow(reasonRecipientID)
 			}
 
-			amount.RawAccount = rawAccount
+			owner := f.address("account")
 
 			if err := f.err(); err != nil {
 				return err
@@ -972,10 +966,6 @@ func (c *chainImport) loadAmounts(ctx context.Context) error {
 			err := expectID(f, table.prefix, f.text("contract"), f.text("token"), f.text("account"))
 			if err != nil {
 				return err
-			}
-
-			if rawAccount != "" {
-				c.report.anomaly(anomalyRawAccount + " (" + table.name + ")")
 			}
 
 			if amount.GetNegative() {

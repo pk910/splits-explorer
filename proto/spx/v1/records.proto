@@ -144,7 +144,7 @@ message Directory {
 // StateRecord is one record of the state stream. Records are folded by key:
 // the last record per key wins and Delete removes a key. The key of a record
 // is its oneof case; TokenAmount records are additionally keyed by
-// (kind, contract, token, raw_account).
+// (kind, contract, token).
 message StateRecord {
   oneof record {
     Account account = 1;
@@ -172,7 +172,6 @@ message StateKey {
   TokenAmountKind kind = 2;
   bytes contract = 3;
   bytes token = 4;
-  string raw_account = 5;
 }
 
 // Delete removes a key from the folded state.
@@ -370,13 +369,6 @@ message TokenAmount {
   // The amount is negative. The Splits subgraph lets some balances go below
   // zero, for example the zero address's warehouse balance on a mint.
   bool negative = 5;
-  // Verbatim "account" of the source row where that is not an address. The
-  // subgraph files the earnings and withdrawals of the recipients of a push
-  // split (v2) under "{split}-{recipient}-{idx}" instead of the recipient's
-  // address. Such a record lives in the state of the recipient address and
-  // is keyed by this string as well, so it never merges with a record that
-  // was filed correctly.
-  string raw_account = 6;
 }
 
 message WithdrawConfig {

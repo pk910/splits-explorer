@@ -661,7 +661,7 @@ func (x *Directory) GetStateGenerations() uint32 {
 // StateRecord is one record of the state stream. Records are folded by key:
 // the last record per key wins and Delete removes a key. The key of a record
 // is its oneof case; TokenAmount records are additionally keyed by
-// (kind, contract, token, raw_account).
+// (kind, contract, token).
 type StateRecord struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Record:
@@ -945,7 +945,6 @@ type StateKey struct {
 	Kind          TokenAmountKind `protobuf:"varint,2,opt,name=kind,proto3,enum=spx.v1.TokenAmountKind" json:"kind,omitempty"`
 	Contract      []byte          `protobuf:"bytes,3,opt,name=contract,proto3" json:"contract,omitempty"`
 	Token         []byte          `protobuf:"bytes,4,opt,name=token,proto3" json:"token,omitempty"`
-	RawAccount    string          `protobuf:"bytes,5,opt,name=raw_account,json=rawAccount,proto3" json:"raw_account,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1006,13 +1005,6 @@ func (x *StateKey) GetToken() []byte {
 		return x.Token
 	}
 	return nil
-}
-
-func (x *StateKey) GetRawAccount() string {
-	if x != nil {
-		return x.RawAccount
-	}
-	return ""
 }
 
 // Delete removes a key from the folded state.
@@ -2637,14 +2629,7 @@ type TokenAmount struct {
 	Amount []byte `protobuf:"bytes,4,opt,name=amount,proto3" json:"amount,omitempty"`
 	// The amount is negative. The Splits subgraph lets some balances go below
 	// zero, for example the zero address's warehouse balance on a mint.
-	Negative bool `protobuf:"varint,5,opt,name=negative,proto3" json:"negative,omitempty"`
-	// Verbatim "account" of the source row where that is not an address. The
-	// subgraph files the earnings and withdrawals of the recipients of a push
-	// split (v2) under "{split}-{recipient}-{idx}" instead of the recipient's
-	// address. Such a record lives in the state of the recipient address and
-	// is keyed by this string as well, so it never merges with a record that
-	// was filed correctly.
-	RawAccount    string `protobuf:"bytes,6,opt,name=raw_account,json=rawAccount,proto3" json:"raw_account,omitempty"`
+	Negative      bool `protobuf:"varint,5,opt,name=negative,proto3" json:"negative,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2712,13 +2697,6 @@ func (x *TokenAmount) GetNegative() bool {
 		return x.Negative
 	}
 	return false
-}
-
-func (x *TokenAmount) GetRawAccount() string {
-	if x != nil {
-		return x.RawAccount
-	}
-	return ""
 }
 
 type WithdrawConfig struct {
@@ -3560,14 +3538,12 @@ const file_spx_v1_records_proto_rawDesc = "" +
 	"\x0fwithdraw_config\x18\f \x01(\v2\x16.spx.v1.WithdrawConfigH\x00R\x0ewithdrawConfig\x12>\n" +
 	"\x0ebasic_contract\x18\r \x01(\v2\x15.spx.v1.BasicContractH\x00R\rbasicContract\x12(\n" +
 	"\x06delete\x18\x0e \x01(\v2\x0e.spx.v1.DeleteH\x00R\x06deleteB\b\n" +
-	"\x06record\"\xa2\x01\n" +
+	"\x06record\"\x81\x01\n" +
 	"\bStateKey\x12\x16\n" +
 	"\x06record\x18\x01 \x01(\rR\x06record\x12+\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x17.spx.v1.TokenAmountKindR\x04kind\x12\x1a\n" +
 	"\bcontract\x18\x03 \x01(\fR\bcontract\x12\x14\n" +
-	"\x05token\x18\x04 \x01(\fR\x05token\x12\x1f\n" +
-	"\vraw_account\x18\x05 \x01(\tR\n" +
-	"rawAccount\",\n" +
+	"\x05token\x18\x04 \x01(\fR\x05token\",\n" +
 	"\x06Delete\x12\"\n" +
 	"\x03key\x18\x01 \x01(\v2\x10.spx.v1.StateKeyR\x03key\"\xa3\x01\n" +
 	"\aAccount\x12'\n" +
@@ -3707,15 +3683,13 @@ const file_spx_v1_records_proto_rawDesc = "" +
 	"\fpair_details\x18\x03 \x03(\v2\x1b.spx.v1.ChainlinkPairDetailR\vpairDetailsB\x11\n" +
 	"\x0f_sequencer_feed\"7\n" +
 	"\rUnknownOracle\x12&\n" +
-	"\x04base\x18\x01 \x01(\v2\x12.spx.v1.OracleBaseR\x04base\"\xc1\x01\n" +
+	"\x04base\x18\x01 \x01(\v2\x12.spx.v1.OracleBaseR\x04base\"\xa0\x01\n" +
 	"\vTokenAmount\x12+\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x17.spx.v1.TokenAmountKindR\x04kind\x12\x1a\n" +
 	"\bcontract\x18\x02 \x01(\fR\bcontract\x12\x14\n" +
 	"\x05token\x18\x03 \x01(\fR\x05token\x12\x16\n" +
 	"\x06amount\x18\x04 \x01(\fR\x06amount\x12\x1a\n" +
-	"\bnegative\x18\x05 \x01(\bR\bnegative\x12\x1f\n" +
-	"\vraw_account\x18\x06 \x01(\tR\n" +
-	"rawAccount\"F\n" +
+	"\bnegative\x18\x05 \x01(\bR\bnegative\"F\n" +
 	"\x0eWithdrawConfig\x12\x1c\n" +
 	"\tincentive\x18\x01 \x01(\fR\tincentive\x12\x16\n" +
 	"\x06paused\x18\x02 \x01(\bR\x06paused\"A\n" +

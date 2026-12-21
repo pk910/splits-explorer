@@ -104,6 +104,12 @@ const (
 	ClassOrphan = "parent row is missing from the dump"
 )
 
+// ClassRecipientID is for earnings and withdrawals that the subgraph filed
+// under a recipient entity's id, "{split}-{recipient}-{idx}", instead of an
+// address. No query of the old explorer could return them, so they are not
+// ported (architecture.md, principle 5).
+const ClassRecipientID = "account is a recipient id, not an address (never readable)"
+
 // parentRef names the row a child row belongs to.
 type parentRef struct {
 	table string
