@@ -1,96 +1,301 @@
 package importer
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"math/big"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
+	"github.com/pk910/splits-explorer/indexer/catalog"
 	"github.com/pk910/splits-explorer/indexer/chain"
 	"github.com/pk910/splits-explorer/indexer/dump/pgdump"
-	"github.com/pk910/splits-explorer/indexer/registry"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/ledger"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
 )
 
 // Reasons for rows that are not imported. They appear in the report.
 const (
-	reasonClosed        = "closed block_range (row was replaced or removed)"
+	reasonClosed        = "closed block_range (row was removed)"
 	reasonBadRange      = "column block_range has an unexpected format"
 	reasonBadID         = "id does not have the expected form"
 	reasonUnknownType   = "unknown type name"
 	reasonUnknownParent = "unknown parent entity type"
 	reasonNoParentRow   = "parent row is missing"
 	reasonIDNotAccount  = "id differs from account"
+	reasonNotStored     = "the store does not hold this table"
+	reasonOtherContract = "balance in a contract that is neither SplitMain nor the warehouse"
+	// reasonRecipientID is for the earnings and withdrawals of push-split
+	// recipients that the subgraph files under the recipient entity's id,
+	// "{split}-{recipient}-{idx}", instead of the recipient's address. They
+	// belong to no address.
+	reasonRecipientID = "account is a recipient id, not an address"
+
+	anomalyNegativeAmount = "negative amount"
 )
 
-// builder collects what the state tables say about one address.
-type builder struct {
-	records []*spxpb.StateRecord
-	rels    []*spxpb.Relation
+// span is the block range of a row: the block it was last written in and,
+// for a row that was removed, the block of its removal.
+type span struct {
+	lower, upper uint64
+	open         bool
 }
 
-// chainImport is the second pass for one chain.
+// accountRow is a row of the accounts table.
+type accountRow struct {
+	kind    splitspb.AccountType
+	created uint64
+}
+
+// share is a recipient of a split or a holder of a liquid split, as its row
+// says it.
+type share struct {
+	account []byte
+	index   uint32
+	amount  []byte
+	span    span
+}
+
+type splitState struct {
+	settings *splitspb.Split
+	lower    uint64
+	// recipients holds the rows of current and of removed recipients.
+	recipients []share
+}
+
+type liquidState struct {
+	settings *splitspb.LiquidSplit
+	holders  []share
+}
+
+type tranche struct {
+	index     uint32
+	start     []byte
+	size      []byte
+	claimed   []byte
+	recipient []byte
+	span      span
+}
+
+type waterfallState struct {
+	token                 []byte
+	totalClaimed          []byte
+	nonWaterfallRecipient []byte
+	tranches              []tranche
+}
+
+type stream struct {
+	id      uint64
+	token   []byte
+	total   []byte
+	start   uint64
+	claimed []byte
+}
+
+type vestingState struct {
+	beneficiary []byte
+	period      []byte
+	streams     []stream
+}
+
+type pairOverride struct {
+	base, quote []byte
+	factor      []byte
+}
+
+// swap is what was swapped from one token into another.
+type swap struct {
+	input, output []byte
+	inputAmount   *big.Int
+	outputAmount  []byte
+}
+
+type swapperState struct {
+	settings    *splitspb.Swapper
+	outputToken []byte
+	lower       uint64
+	overrides   []pairOverride
+	swaps       []swap
+}
+
+// walletSwap is what a wallet swapped from one token.
+type walletSwap struct {
+	input   []byte
+	amount  []byte
+	outputs []swap
+}
+
+type walletState struct {
+	settings *splitspb.PassThroughWallet
+	lower    uint64
+	swaps    []*walletSwap
+}
+
+type oraclePair struct {
+	base, quote []byte
+	pair        *splitspb.OraclePair
+}
+
+type oracleState struct {
+	settings *splitspb.Oracle
+	created  uint64
+	pairs    []*oraclePair
+}
+
+// earning is one row of contract_account_earnings of a split.
+type earning struct {
+	account, token []byte
+	amount         *big.Int
+}
+
+// total collects the sums of one address in one token.
+type total struct {
+	earned, withdrawn, splitMain, warehouse, distributed *big.Int
+	block                                                uint64
+}
+
+func (t *total) add(sum **big.Int, amount *big.Int, block uint64) {
+	if *sum == nil {
+		*sum = new(big.Int)
+	}
+
+	(*sum).Add(*sum, amount)
+	t.block = max(t.block, block)
+}
+
+// chainImport is the import of one chain.
 type chainImport struct {
 	imp    *importer
 	info   chain.Info
 	dir    string
 	report *ChainReport
 
-	accounts map[string]*builder
-	reg      *registry.Registry
-	feed     *feedSeed
-	// accountRecords holds the account record of every address that has
-	// an account row.
-	accountRecords map[string]*spxpb.Account
-	// distributed holds, per account, its token distribution rows.
-	distributed map[string][]*spxpb.TokenValue
-	// unknownOracles holds the oracles the subgraph only saw by address.
-	unknownOracles map[string]*spxpb.UnknownOracle
-	// recipientAmounts holds, per contract, the earnings and withdrawals
-	// rows that name it.
-	recipientAmounts map[string]map[string]*spxpb.RecipientAmount
+	// splitMain and warehouse are the two contracts balances are kept in.
+	splitMain, warehouse []byte
+	// balanceContracts counts the balance rows per contract when the chain
+	// has no configuration that names the two.
+	balanceContracts map[string]int64
 
-	splits         map[string]*spxpb.Split
-	waterfalls     map[string]*spxpb.Waterfall
-	vestings       map[string]*spxpb.Vesting
-	liquidSplits   map[string]*spxpb.LiquidSplit
-	swappers       map[string]*spxpb.Swapper
-	wallets        map[string]*spxpb.PassThroughWallet
-	walletBalances map[string]*spxpb.PassThroughSwapBalance
-	uniOracles     map[string]*spxpb.UniV3Oracle
-	clOracles      map[string]*spxpb.ChainlinkOracle
-	clPairs        map[string]*spxpb.ChainlinkPairDetail
+	accounts map[string]*accountRow
+	parents  map[string]splitspb.ParentKind
+
+	splits       map[string]*splitState
+	liquidSplits map[string]*liquidState
+	waterfalls   map[string]*waterfallState
+	// waterfallTokens holds the token of every waterfall the dump has a row
+	// of, by the address as the dump writes it.
+	waterfallTokens map[string][]byte
+	vestings        map[string]*vestingState
+	swappers        map[string]*swapperState
+	wallets         map[string]*walletState
+	walletSwaps     map[string]*walletSwap
+	oracles         map[string]*oracleState
+	oraclePairs     map[string]*oraclePair
+
+	// earnings holds, per contract, the earnings rows that name it.
+	earnings map[string][]earning
+	// totals holds the sums per address and token.
+	totals map[string]map[string]*total
+	// otherBalances are balance rows of chains without configuration, kept
+	// until the two contracts are known.
+	otherBalances []balanceRow
+	// relations holds the relations of every address.
+	relations map[string][]*splitspb.Relation
+
+	tokens tokenSource
+	// feedSort collects the lines of contracts in the order of the chain's
+	// feed; feedMu guards it.
+	feedSort *sorter
+	feedMu   sync.Mutex
+	catalog  *catalog.Catalog
+	// addresses are the addresses that get files.
+	addresses map[string]struct{}
 }
 
-func (c *chainImport) builder(address []byte) *builder {
-	b := c.accounts[string(address)]
-	if b == nil {
-		b = &builder{}
-		c.accounts[string(address)] = b
+type balanceRow struct {
+	contract, account, token []byte
+	amount                   *big.Int
+	block                    uint64
+}
+
+// tokenSource is what the dump's tokens table says about tokens.
+type tokenSource map[string]*splitspb.Token
+
+var _ ledger.TokenSource = tokenSource(nil)
+
+// Token returns the symbol and decimals of a token, nil for one the dump
+// does not list.
+func (t tokenSource) Token(_ context.Context, address []byte) (*splitspb.Token, error) {
+	return t[string(address)], nil
+}
+
+func newChainImport(imp *importer, info chain.Info, report *ChainReport) *chainImport {
+	return &chainImport{
+		imp:              imp,
+		info:             info,
+		dir:              filepath.Join(imp.cfg.WorkDir, info.Name),
+		report:           report,
+		balanceContracts: make(map[string]int64, 2),
+		accounts:         make(map[string]*accountRow, 1<<16),
+		parents:          make(map[string]splitspb.ParentKind, 1<<10),
+		splits:           make(map[string]*splitState, 1<<12),
+		liquidSplits:     make(map[string]*liquidState, 16),
+		waterfalls:       make(map[string]*waterfallState, 16),
+		waterfallTokens:  make(map[string][]byte, 16),
+		vestings:         make(map[string]*vestingState, 64),
+		swappers:         make(map[string]*swapperState, 64),
+		wallets:          make(map[string]*walletState, 16),
+		walletSwaps:      make(map[string]*walletSwap, 16),
+		oracles:          make(map[string]*oracleState, 8),
+		oraclePairs:      make(map[string]*oraclePair, 16),
+		earnings:         make(map[string][]earning, 1<<12),
+		totals:           make(map[string]map[string]*total, 1<<14),
+		relations:        make(map[string][]*splitspb.Relation, 1<<14),
+		tokens:           make(tokenSource, 1<<10),
+		catalog:          catalog.New(info.ID),
+		addresses:        make(map[string]struct{}, 1<<16),
+	}
+}
+
+func (c *chainImport) typeOf(address []byte) splitspb.AccountType {
+	if row := c.accounts[string(address)]; row != nil {
+		return row.kind
 	}
 
-	return b
+	return splitspb.AccountType_ACCOUNT_TYPE_UNSPECIFIED
 }
 
-func (c *chainImport) relation(target []byte, rel *spxpb.Relation) {
-	b := c.builder(target)
-	b.rels = append(b.rels, rel)
+func (c *chainImport) total(address, token []byte) *total {
+	perToken := c.totals[string(address)]
+	if perToken == nil {
+		perToken = make(map[string]*total, 2)
+		c.totals[string(address)] = perToken
+	}
+
+	sums := perToken[string(token)]
+	if sums == nil {
+		sums = &total{}
+		perToken[string(token)] = sums
+	}
+
+	return sums
 }
 
 // eachRow calls fn for every row of one table file of the chain. For tables
-// with a block_range column, rows whose range is closed are skipped and lower
-// is the block the row became valid in. fn returns a skipRow to leave a row
-// out with a reason.
+// with a block_range column, at is the range of the row; fn returns a
+// skipRow to leave a row out with a reason.
 func (c *chainImport) eachRow(
 	ctx context.Context,
 	table string,
-	fn func(f *fields, lower uint64) error,
+	fn func(f *fields, at span) error,
 ) error {
 	file, err := os.Open(filepath.Join(c.dir, table+tableFileSuffix))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -128,26 +333,18 @@ func (c *chainImport) eachRow(
 
 		c.report.RowsRead[table]++
 
-		var lower uint64
+		var at span
 
 		if _, ranged := tbl.Index(rangeColumn); ranged {
-			var open bool
-
-			lower, _, open, err = parseRange(row.Text(rangeColumn))
+			at.lower, at.upper, at.open, err = parseRange(row.Text(rangeColumn))
 			if err != nil {
 				c.report.skip(table, reasonBadRange, 1)
 
 				continue
 			}
-
-			if !open {
-				c.report.skip(table, reasonClosed, 1)
-
-				continue
-			}
 		}
 
-		err = fn(&fields{row: row}, lower)
+		err = fn(&fields{row: row}, at)
 
 		var skip skipRow
 
@@ -161,31 +358,38 @@ func (c *chainImport) eachRow(
 	}
 }
 
-func parentType(f *fields) (spxpb.ParentEntityType, error) {
-	name := f.optText("parent_entity_type")
-	if name == nil {
-		return spxpb.ParentEntityType_PARENT_ENTITY_TYPE_UNSPECIFIED, nil
-	}
+// current wraps a row handler for tables of which only the rows that still
+// stand are imported.
+func current(fn func(f *fields, lower uint64) error) func(*fields, span) error {
+	return func(f *fields, at span) error {
+		if !at.open {
+			return skipRow(reasonClosed)
+		}
 
-	parent := spxpb.ParentEntityTypeFromName(*name)
-	if parent == spxpb.ParentEntityType_PARENT_ENTITY_TYPE_UNSPECIFIED {
-		return parent, skipRow(reasonUnknownParent)
+		return fn(f, at.lower)
 	}
-
-	return parent, nil
 }
 
-// contractRow reads the columns all contract tables share and checks that
-// the row's id is the account it belongs to.
-func contractRow(f *fields) (address []byte, parent spxpb.ParentEntityType, err error) {
-	address = f.address("id")
+// contractRow reads the columns all contract tables share: the address,
+// which must be the row's id, and the parent kind.
+func (c *chainImport) contractRow(f *fields) ([]byte, error) {
+	address := f.address("id")
 	if f.text("account") != f.text("id") {
-		return nil, 0, skipRow(reasonIDNotAccount)
+		return nil, skipRow(reasonIDNotAccount)
 	}
 
-	parent, err = parentType(f)
+	if name := f.optText("parent_entity_type"); name != nil {
+		parent, ok := parentKinds[*name]
+		if !ok {
+			return nil, skipRow(reasonUnknownParent)
+		}
 
-	return address, parent, err
+		if f.bad == "" {
+			c.parents[string(address)] = parent
+		}
+	}
+
+	return address, nil
 }
 
 // expectID checks that a row's id is the given parts joined by "-".
@@ -202,7 +406,7 @@ func (c *chainImport) loadState(ctx context.Context) error {
 	steps := []func(context.Context) error{
 		c.loadAccounts, c.loadBasicContracts, c.loadSplits, c.loadWaterfalls, c.loadVestings,
 		c.loadLiquidSplits, c.loadSwappers, c.loadWallets, c.loadOracles, c.loadAmounts,
-		c.loadWithdrawConfigs, c.loadTokens,
+		c.loadTokens,
 	}
 
 	for _, step := range steps {
@@ -211,121 +415,97 @@ func (c *chainImport) loadState(ctx context.Context) error {
 		}
 	}
 
+	for _, table := range []string{"contract_account_deposits", "warehouse_withdraw_configs"} {
+		err := c.eachRow(ctx, table, func(*fields, span) error { return skipRow(reasonNotStored) })
+		if err != nil {
+			return err
+		}
+	}
+
+	if err := c.settleBalances(); err != nil {
+		return err
+	}
+
 	c.finishState()
+	c.deriveRelations()
+	c.fillCatalog()
 
 	return nil
 }
 
 func (c *chainImport) loadAccounts(ctx context.Context) error {
-	return c.eachRow(ctx, "accounts", func(f *fields, _ uint64) error {
+	return c.eachRow(ctx, "accounts", current(func(f *fields, _ uint64) error {
 		address := f.address("id")
-		typ := spxpb.AccountTypeFromName(f.text("type"))
-		record := &spxpb.Account{
-			Type:           typ,
-			CreatedBlock:   f.uint("created_block"),
-			LatestBlock:    f.uint("latest_block"),
-			LatestActivity: f.uint("latest_activity"),
-		}
+		kind, known := accountTypes[f.text("type")]
+		row := &accountRow{kind: kind, created: f.uint("created_block")}
 
 		if err := f.err(); err != nil {
 			return err
 		}
 
-		if typ == spxpb.AccountType_ACCOUNT_TYPE_UNSPECIFIED {
+		if !known {
 			return skipRow(reasonUnknownType)
 		}
 
-		c.accountRecords[string(address)] = record
-
-		b := c.builder(address)
-		b.records = append(b.records, &spxpb.StateRecord{
-			Record: &spxpb.StateRecord_Account{Account: record},
-		})
+		c.accounts[string(address)] = row
+		c.addresses[string(address)] = struct{}{}
 		c.report.Accounts++
 
-		if typ == spxpb.AccountType_ACCOUNT_TYPE_USER {
-			return nil
+		if kind != splitspb.AccountType_ACCOUNT_TYPE_USER {
+			c.report.Contracts++
 		}
 
-		c.report.Contracts++
-
-		return c.reg.AddContract(&spxpb.Contract{
-			Address: address, Type: typ, CreatedBlock: record.GetCreatedBlock(),
-		})
-	})
+		return nil
+	}))
 }
 
 func (c *chainImport) loadBasicContracts(ctx context.Context) error {
-	return c.eachRow(ctx, "basic_contracts", func(f *fields, _ uint64) error {
-		address, parent, err := contractRow(f)
-		if err != nil {
+	return c.eachRow(ctx, "basic_contracts", current(func(f *fields, _ uint64) error {
+		if _, err := c.contractRow(f); err != nil {
 			return err
 		}
 
-		if err := f.err(); err != nil {
-			return err
-		}
-
-		b := c.builder(address)
-		b.records = append(b.records, &spxpb.StateRecord{
-			Record: &spxpb.StateRecord_BasicContract{
-				BasicContract: &spxpb.BasicContract{Parent: parent},
-			},
-		})
-
-		return nil
-	})
+		return f.err()
+	}))
 }
 
 func (c *chainImport) loadSplits(ctx context.Context) error {
-	err := c.eachRow(ctx, "splits", func(f *fields, lower uint64) error {
-		address, parent, err := contractRow(f)
+	err := c.eachRow(ctx, "splits", current(func(f *fields, lower uint64) error {
+		address, err := c.contractRow(f)
 		if err != nil {
 			return err
 		}
 
-		split := &spxpb.Split{
-			Parent:            parent,
+		direction, known := directions[f.text("distribute_direction")]
+		split := &splitspb.Split{
 			Controller:        f.address("controller"),
 			PendingController: f.address("new_potential_controller"),
 			DistributorFee:    f.amount("distributor_fee"),
 			Paused:            f.bool("distributions_paused"),
-			Direction:         spxpb.DistributeDirectionFromName(f.text("distribute_direction")),
+			Direction:         direction,
 			Creator:           f.address("creator"),
-		}
-
-		if salt := f.optText("salt"); salt != nil {
-			decoded, hashErr := parseHash(*salt)
-			if hashErr != nil {
-				f.fail("salt")
-			}
-
-			split.Salt = decoded
 		}
 
 		if err := f.err(); err != nil {
 			return err
 		}
 
-		if split.GetDirection() == spxpb.DistributeDirection_DISTRIBUTE_DIRECTION_UNSPECIFIED {
+		if !known {
 			return skipRow(reasonUnknownType)
 		}
 
-		split.ChangedBlock = lower
-		c.splits[string(address)] = split
+		c.splits[string(address)] = &splitState{settings: split, lower: lower}
 
 		return nil
-	})
+	}))
 	if err != nil {
 		return err
 	}
 
-	return c.eachRow(ctx, "split_recipients", func(f *fields, lower uint64) error {
+	return c.eachRow(ctx, "split_recipients", func(f *fields, at span) error {
 		splitAddress := f.address("split")
-		recipient := &spxpb.Recipient{
-			Account:   f.address("account"),
-			Idx:       f.uint32("idx"),
-			Ownership: f.amount("ownership"),
+		recipient := share{
+			account: f.address("account"), index: f.uint32("idx"), amount: f.amount("ownership"), span: at,
 		}
 
 		if err := f.err(); err != nil {
@@ -341,32 +521,43 @@ func (c *chainImport) loadSplits(ctx context.Context) error {
 			return skipRow(reasonNoParentRow)
 		}
 
-		recipient.SinceBlock = lower
-		split.Recipients = append(split.Recipients, recipient)
+		split.recipients = append(split.recipients, recipient)
+
 		return nil
 	})
 }
 
 func (c *chainImport) loadWaterfalls(ctx context.Context) error {
-	err := c.eachRow(ctx, "waterfall_modules", func(f *fields, lower uint64) error {
-		address, parent, err := contractRow(f)
+	err := c.eachRow(ctx, "waterfall_modules", func(f *fields, at span) error {
+		// The dump has waterfalls whose row was removed while their account
+		// and their events stand. Such a waterfall has no settings; the
+		// token it pays out, which never changes, is still what its payout
+		// lines show.
+		if !at.open {
+			if token := f.address("token"); f.bad == "" {
+				c.waterfallTokens[f.text("id")] = token
+			}
+
+			return skipRow(reasonClosed)
+		}
+
+		address, err := c.contractRow(f)
 		if err != nil {
 			return err
 		}
 
-		waterfall := &spxpb.Waterfall{
-			Parent:                parent,
-			Token:                 f.address("token"),
-			TotalClaimed:          f.amount("total_claimed_amount"),
-			NonWaterfallRecipient: f.address("non_waterfall_recipient"),
+		waterfall := &waterfallState{
+			token:                 f.address("token"),
+			totalClaimed:          f.amount("total_claimed_amount"),
+			nonWaterfallRecipient: f.address("non_waterfall_recipient"),
 		}
 
 		if err := f.err(); err != nil {
 			return err
 		}
 
-		waterfall.ChangedBlock = lower
 		c.waterfalls[string(address)] = waterfall
+		c.waterfallTokens[f.text("id")] = waterfall.token
 
 		return nil
 	})
@@ -374,13 +565,11 @@ func (c *chainImport) loadWaterfalls(ctx context.Context) error {
 		return err
 	}
 
-	return c.eachRow(ctx, "waterfall_tranches", func(f *fields, lower uint64) error {
+	return c.eachRow(ctx, "waterfall_tranches", func(f *fields, at span) error {
 		address := f.address("account")
-		tranche := &spxpb.Tranche{
-			StartAmount:   f.amount("start_amount"),
-			Size:          f.optAmount("size"),
-			ClaimedAmount: f.amount("claimed_amount"),
-			Recipient:     f.address("recipient"),
+		row := tranche{
+			start: f.amount("start_amount"), size: f.optAmount("size"),
+			claimed: f.amount("claimed_amount"), recipient: f.address("recipient"), span: at,
 		}
 
 		if err := f.err(); err != nil {
@@ -393,57 +582,50 @@ func (c *chainImport) loadWaterfalls(ctx context.Context) error {
 			return skipRow(reasonBadID)
 		}
 
-		idx, err := parseUint(position)
-		if err != nil || idx > 1<<32-1 {
+		index, err := parseUint(position)
+		if err != nil || index > 1<<32-1 {
 			return skipRow(reasonBadID)
 		}
 
-		tranche.Idx = uint32(idx)
+		row.index = uint32(index)
 
 		waterfall := c.waterfalls[string(address)]
 		if waterfall == nil {
 			return skipRow(reasonNoParentRow)
 		}
 
-		tranche.SinceBlock = lower
-		waterfall.Tranches = append(waterfall.Tranches, tranche)
+		waterfall.tranches = append(waterfall.tranches, row)
+
 		return nil
 	})
 }
 
 func (c *chainImport) loadVestings(ctx context.Context) error {
-	err := c.eachRow(ctx, "vesting_modules", func(f *fields, lower uint64) error {
-		address, parent, err := contractRow(f)
+	err := c.eachRow(ctx, "vesting_modules", current(func(f *fields, _ uint64) error {
+		address, err := c.contractRow(f)
 		if err != nil {
 			return err
 		}
 
-		vesting := &spxpb.Vesting{
-			Parent:      parent,
-			Period:      f.amount("vesting_period"),
-			Beneficiary: f.address("beneficiary"),
-		}
+		vesting := &vestingState{period: f.amount("vesting_period"), beneficiary: f.address("beneficiary")}
 
 		if err := f.err(); err != nil {
 			return err
 		}
 
-		vesting.ChangedBlock = lower
 		c.vestings[string(address)] = vesting
+
 		return nil
-	})
+	}))
 	if err != nil {
 		return err
 	}
 
-	return c.eachRow(ctx, "vesting_streams", func(f *fields, _ uint64) error {
+	return c.eachRow(ctx, "vesting_streams", current(func(f *fields, _ uint64) error {
 		address := f.address("account")
-		stream := &spxpb.VestingStream{
-			StreamId:      f.uint("stream_id"),
-			Token:         f.address("token"),
-			TotalAmount:   f.amount("total_amount"),
-			StartTime:     f.uint("start_time"),
-			ClaimedAmount: f.amount("claimed_amount"),
+		row := stream{
+			id: f.uint("stream_id"), token: f.address("token"), total: f.amount("total_amount"),
+			start: f.uint("start_time"), claimed: f.amount("claimed_amount"),
 		}
 
 		if err := f.err(); err != nil {
@@ -459,45 +641,40 @@ func (c *chainImport) loadVestings(ctx context.Context) error {
 			return skipRow(reasonNoParentRow)
 		}
 
-		vesting.Streams = append(vesting.Streams, stream)
+		vesting.streams = append(vesting.streams, row)
 
 		return nil
-	})
+	}))
 }
 
 func (c *chainImport) loadLiquidSplits(ctx context.Context) error {
-	err := c.eachRow(ctx, "liquid_splits", func(f *fields, lower uint64) error {
-		address, parent, err := contractRow(f)
+	err := c.eachRow(ctx, "liquid_splits", current(func(f *fields, _ uint64) error {
+		address, err := c.contractRow(f)
 		if err != nil {
 			return err
 		}
 
-		liquid := &spxpb.LiquidSplit{
-			Parent:           parent,
-			DistributorFee:   f.amount("distributor_fee"),
-			Split:            f.address("split"),
-			FactoryGenerated: f.bool("is_factory_generated"),
+		liquid := &splitspb.LiquidSplit{
+			DistributorFee: f.amount("distributor_fee"),
+			Split:          f.address("split"),
+			FactoryCreated: f.bool("is_factory_generated"),
 		}
 
 		if err := f.err(); err != nil {
 			return err
 		}
 
-		liquid.ChangedBlock = lower
-		c.liquidSplits[string(address)] = liquid
+		c.liquidSplits[string(address)] = &liquidState{settings: liquid}
 
 		return nil
-	})
+	}))
 	if err != nil {
 		return err
 	}
 
-	return c.eachRow(ctx, "holders", func(f *fields, lower uint64) error {
+	return c.eachRow(ctx, "holders", func(f *fields, at span) error {
 		address := f.address("liquid_split")
-		holder := &spxpb.Holder{
-			Account:   f.address("account"),
-			Ownership: f.amount("ownership"),
-		}
+		holder := share{account: f.address("account"), amount: f.amount("ownership"), span: at}
 
 		if err := f.err(); err != nil {
 			return err
@@ -512,48 +689,47 @@ func (c *chainImport) loadLiquidSplits(ctx context.Context) error {
 			return skipRow(reasonNoParentRow)
 		}
 
-		holder.SinceBlock = lower
-		liquid.Holders = append(liquid.Holders, holder)
+		liquid.holders = append(liquid.holders, holder)
+
 		return nil
 	})
 }
 
 func (c *chainImport) loadSwappers(ctx context.Context) error {
-	err := c.eachRow(ctx, "swappers", func(f *fields, lower uint64) error {
-		address, parent, err := contractRow(f)
+	err := c.eachRow(ctx, "swappers", current(func(f *fields, lower uint64) error {
+		address, err := c.contractRow(f)
 		if err != nil {
 			return err
 		}
 
-		swapper := &spxpb.Swapper{
-			Parent:                   parent,
-			Owner:                    f.address("owner"),
-			Paused:                   f.bool("paused"),
-			Beneficiary:              f.address("beneficiary"),
-			TokenToBeneficiary:       f.address("token_to_beneficiary"),
-			DefaultScaledOfferFactor: f.amount("default_scaled_offer_factor"),
-			Oracle:                   f.address("oracle"),
+		swapper := &swapperState{
+			settings: &splitspb.Swapper{
+				Owner:              f.address("owner"),
+				Beneficiary:        f.address("beneficiary"),
+				Oracle:             f.address("oracle"),
+				DefaultOfferFactor: f.amount("default_scaled_offer_factor"),
+				Paused:             f.bool("paused"),
+			},
+			outputToken: f.address("token_to_beneficiary"),
+			lower:       lower,
 		}
 
 		if err := f.err(); err != nil {
 			return err
 		}
 
-		swapper.ChangedBlock = lower
 		c.swappers[string(address)] = swapper
 
 		return nil
-	})
+	}))
 	if err != nil {
 		return err
 	}
 
-	err = c.eachRow(ctx, "swapper_pair_overrides", func(f *fields, _ uint64) error {
+	err = c.eachRow(ctx, "swapper_pair_overrides", current(func(f *fields, _ uint64) error {
 		address := f.address("swapper")
-		override := &spxpb.PairOverride{
-			Base:              f.address("base"),
-			Quote:             f.address("quote"),
-			ScaledOfferFactor: f.amount("scaled_offer_factor"),
+		override := pairOverride{
+			base: f.address("base"), quote: f.address("quote"), factor: f.amount("scaled_offer_factor"),
 		}
 
 		if err := f.err(); err != nil {
@@ -569,21 +745,19 @@ func (c *chainImport) loadSwappers(ctx context.Context) error {
 			return skipRow(reasonNoParentRow)
 		}
 
-		swapper.Overrides = append(swapper.Overrides, override)
+		swapper.overrides = append(swapper.overrides, override)
 
 		return nil
-	})
+	}))
 	if err != nil {
 		return err
 	}
 
-	return c.eachRow(ctx, "swap_balances", func(f *fields, _ uint64) error {
+	return c.eachRow(ctx, "swap_balances", current(func(f *fields, _ uint64) error {
 		address := f.address("swapper")
-		balance := &spxpb.SwapBalance{
-			InputToken:   f.address("input_token"),
-			InputAmount:  f.amount("input_amount"),
-			OutputToken:  f.address("output_token"),
-			OutputAmount: f.amount("output_amount"),
+		row := swap{
+			input: f.address("input_token"), inputAmount: new(big.Int).SetBytes(f.amount("input_amount")),
+			output: f.address("output_token"), outputAmount: f.amount("output_amount"),
 		}
 
 		if err := f.err(); err != nil {
@@ -600,45 +774,43 @@ func (c *chainImport) loadSwappers(ctx context.Context) error {
 			return skipRow(reasonNoParentRow)
 		}
 
-		swapper.SwapBalances = append(swapper.SwapBalances, balance)
+		swapper.swaps = append(swapper.swaps, row)
 
 		return nil
-	})
+	}))
 }
 
 func (c *chainImport) loadWallets(ctx context.Context) error {
-	err := c.eachRow(ctx, "pass_through_wallets", func(f *fields, lower uint64) error {
-		address, parent, err := contractRow(f)
+	err := c.eachRow(ctx, "pass_through_wallets", current(func(f *fields, lower uint64) error {
+		address, err := c.contractRow(f)
 		if err != nil {
 			return err
 		}
 
-		wallet := &spxpb.PassThroughWallet{
-			Parent:             parent,
-			Owner:              f.address("owner"),
-			Paused:             f.bool("paused"),
-			PassThroughAccount: f.address("pass_through_account"),
+		wallet := &walletState{
+			settings: &splitspb.PassThroughWallet{
+				Owner:              f.address("owner"),
+				PassThroughAccount: f.address("pass_through_account"),
+				Paused:             f.bool("paused"),
+			},
+			lower: lower,
 		}
 
 		if err := f.err(); err != nil {
 			return err
 		}
 
-		wallet.ChangedBlock = lower
 		c.wallets[string(address)] = wallet
 
 		return nil
-	})
+	}))
 	if err != nil {
 		return err
 	}
 
-	err = c.eachRow(ctx, "pass_through_wallet_swap_balances", func(f *fields, _ uint64) error {
+	err = c.eachRow(ctx, "pass_through_wallet_swap_balances", current(func(f *fields, _ uint64) error {
 		address := f.address("pass_through_wallet")
-		balance := &spxpb.PassThroughSwapBalance{
-			InputToken:  f.address("input_token"),
-			InputAmount: f.amount("input_amount"),
-		}
+		row := &walletSwap{input: f.address("input_token"), amount: f.amount("input_amount")}
 
 		if err := f.err(); err != nil {
 			return err
@@ -653,18 +825,18 @@ func (c *chainImport) loadWallets(ctx context.Context) error {
 			return skipRow(reasonNoParentRow)
 		}
 
-		wallet.SwapBalances = append(wallet.SwapBalances, balance)
-		c.walletBalances[f.text("id")] = balance
+		wallet.swaps = append(wallet.swaps, row)
+		c.walletSwaps[f.text("id")] = row
 
 		return nil
-	})
+	}))
 	if err != nil {
 		return err
 	}
 
-	return c.eachRow(ctx, "pass_through_wallet_swap_balance_outputs", func(f *fields, _ uint64) error {
+	return c.eachRow(ctx, "pass_through_wallet_swap_balance_outputs", current(func(f *fields, _ uint64) error {
 		parentID := f.text("pass_through_wallet_swap_balance")
-		output := &spxpb.TokenValue{Token: f.address("token"), Amount: f.amount("amount")}
+		output := swap{output: f.address("token"), outputAmount: f.amount("amount")}
 
 		if err := f.err(); err != nil {
 			return err
@@ -674,72 +846,84 @@ func (c *chainImport) loadWallets(ctx context.Context) error {
 			return err
 		}
 
-		balance := c.walletBalances[parentID]
-		if balance == nil {
+		row := c.walletSwaps[parentID]
+		if row == nil {
 			return skipRow(reasonNoParentRow)
 		}
 
-		balance.Outputs = append(balance.Outputs, output)
+		row.outputs = append(row.outputs, output)
 
 		return nil
-	})
+	}))
 }
 
-func oracleBase(f *fields, want spxpb.OracleType, owned bool) (*spxpb.OracleBase, error) {
-	typ := spxpb.OracleTypeFromName(f.text("type"))
-	base := &spxpb.OracleBase{
-		Type:           typ,
-		CreatedBlock:   f.optUint("created_block"),
-		LatestBlock:    f.optUint("latest_block"),
-		LatestActivity: f.optUint("latest_activity"),
-	}
+// oracleRow reads the columns the oracle tables share. An address that has
+// a row in one of the factory tables and one among the unknown oracles is
+// the factory's.
+func (c *chainImport) oracleRow(f *fields, table string, owned bool) (*oracleState, error) {
+	address := f.address("id")
 
-	if owned {
-		base.Owner = f.optAddress("owner")
-		base.Paused = f.optBool("paused")
-	}
-
-	if typ != want {
+	kind, known := oracleKinds[f.text("type")]
+	if !known || oracleTables[table] != kind {
 		return nil, skipRow(reasonUnknownType)
 	}
 
-	return base, nil
+	oracle := &oracleState{settings: &splitspb.Oracle{Kind: kind}}
+
+	if created := f.optUint("created_block"); created != nil {
+		oracle.created = *created
+	}
+
+	if owned {
+		oracle.settings.Owner = f.optAddress("owner")
+		oracle.settings.Paused = f.optBool("paused")
+	}
+
+	if f.bad != "" {
+		return oracle, nil
+	}
+
+	if existing := c.oracles[string(address)]; existing != nil &&
+		kind == splitspb.OracleKind_ORACLE_KIND_UNKNOWN {
+		return nil, skipRow("address is also an oracle of a factory")
+	}
+
+	c.oracles[string(address)] = oracle
+	c.addresses[string(address)] = struct{}{}
+
+	return oracle, nil
+}
+
+var oracleTables = map[string]splitspb.OracleKind{
+	"uniswap_v3twap_oracles": splitspb.OracleKind_ORACLE_KIND_UNISWAP_V3_TWAP,
+	"chainlink_oracles":      splitspb.OracleKind_ORACLE_KIND_CHAINLINK,
+	"unknown_oracles":        splitspb.OracleKind_ORACLE_KIND_UNKNOWN,
 }
 
 func (c *chainImport) loadOracles(ctx context.Context) error {
-	err := c.eachRow(ctx, "uniswap_v3twap_oracles", func(f *fields, _ uint64) error {
-		address := f.address("id")
+	const uniswap, chainlink = "uniswap_v3twap_oracles", "chainlink_oracles"
 
-		base, err := oracleBase(f, spxpb.OracleType_ORACLE_TYPE_UNISWAP_V3_TWAP, true)
+	err := c.eachRow(ctx, uniswap, current(func(f *fields, _ uint64) error {
+		period := f.optAmount("default_period")
+
+		oracle, err := c.oracleRow(f, uniswap, true)
 		if err != nil {
 			return err
 		}
 
-		oracle := &spxpb.UniV3Oracle{Base: base, DefaultPeriod: f.optAmount("default_period")}
+		oracle.settings.DefaultPeriod = period
 
-		if err := f.err(); err != nil {
-			return err
-		}
-
-		c.uniOracles[string(address)] = oracle
-
-		return c.reg.AddContract(&spxpb.Contract{
-			Address: address, CreatedBlock: base.GetCreatedBlock(), Oracle: base.GetType(),
-		})
-	})
+		return f.err()
+	}))
 	if err != nil {
 		return err
 	}
 
-	err = c.eachRow(ctx, "uniswap_v3twap_pair_details", func(f *fields, _ uint64) error {
+	err = c.eachRow(ctx, "uniswap_v3twap_pair_details", current(func(f *fields, _ uint64) error {
 		address := f.address("oracle")
-		fee := f.uint32("fee")
-		detail := &spxpb.UniV3PairDetail{
-			Base:   f.address("base"),
-			Quote:  f.address("quote"),
-			Pool:   f.bytea("pool"),
-			Fee:    fee,
-			Period: f.amount("period"),
+		pair := &oraclePair{
+			base: f.address("base"), quote: f.address("quote"),
+			pair: &splitspb.OraclePair{Pool: f.bytea("pool"), Fee: f.uint32("fee"), Period: f.amount("period")},
 		}
 
 		if err := f.err(); err != nil {
@@ -750,49 +934,40 @@ func (c *chainImport) loadOracles(ctx context.Context) error {
 			return err
 		}
 
-		oracle := c.uniOracles[string(address)]
+		oracle := c.oracles[string(address)]
 		if oracle == nil {
 			return skipRow(reasonNoParentRow)
 		}
 
-		oracle.PairDetails = append(oracle.PairDetails, detail)
+		oracle.pairs = append(oracle.pairs, pair)
 
 		return nil
-	})
+	}))
 	if err != nil {
 		return err
 	}
 
-	err = c.eachRow(ctx, "chainlink_oracles", func(f *fields, _ uint64) error {
-		address := f.address("id")
+	err = c.eachRow(ctx, chainlink, current(func(f *fields, _ uint64) error {
+		feed := f.optBytea("sequencer_feed")
 
-		base, err := oracleBase(f, spxpb.OracleType_ORACLE_TYPE_CHAINLINK, true)
+		oracle, err := c.oracleRow(f, chainlink, true)
 		if err != nil {
 			return err
 		}
 
-		oracle := &spxpb.ChainlinkOracle{Base: base, SequencerFeed: f.optBytea("sequencer_feed")}
+		oracle.settings.SequencerFeed = feed
 
-		if err := f.err(); err != nil {
-			return err
-		}
-
-		c.clOracles[string(address)] = oracle
-
-		return c.reg.AddContract(&spxpb.Contract{
-			Address: address, CreatedBlock: base.GetCreatedBlock(), Oracle: base.GetType(),
-		})
-	})
+		return f.err()
+	}))
 	if err != nil {
 		return err
 	}
 
-	err = c.eachRow(ctx, "chainlink_pair_details", func(f *fields, _ uint64) error {
+	err = c.eachRow(ctx, "chainlink_pair_details", current(func(f *fields, _ uint64) error {
 		address := f.address("oracle")
-		detail := &spxpb.ChainlinkPairDetail{
-			Base:     f.address("base"),
-			Quote:    f.address("quote"),
-			Inverted: f.bool("inverted"),
+		pair := &oraclePair{
+			base: f.address("base"), quote: f.address("quote"),
+			pair: &splitspb.OraclePair{Inverted: f.bool("inverted")},
 		}
 
 		if err := f.err(); err != nil {
@@ -803,84 +978,58 @@ func (c *chainImport) loadOracles(ctx context.Context) error {
 			return err
 		}
 
-		oracle := c.clOracles[string(address)]
+		oracle := c.oracles[string(address)]
 		if oracle == nil {
 			return skipRow(reasonNoParentRow)
 		}
 
-		oracle.PairDetails = append(oracle.PairDetails, detail)
-		c.clPairs[f.text("id")] = detail
+		oracle.pairs = append(oracle.pairs, pair)
+		c.oraclePairs[f.text("id")] = pair
 
 		return nil
-	})
+	}))
 	if err != nil {
 		return err
 	}
 
-	err = c.eachRow(ctx, "chainlink_feeds", func(f *fields, _ uint64) error {
+	err = c.eachRow(ctx, "chainlink_feeds", current(func(f *fields, _ uint64) error {
 		parentID := f.text("chainlink_pair_detail")
-		feed := &spxpb.ChainlinkFeed{
-			AggregatorV3: f.bytea("aggregator_v3"),
-			Decimals:     f.amount("decimals"),
-			StaleAfter:   f.amount("stale_after"),
-			Mul:          f.bool("mul"),
+		feed := &splitspb.ChainlinkFeed{
+			Aggregator: f.bytea("aggregator_v3"),
+			Decimals:   f.amount("decimals"),
+			StaleAfter: f.amount("stale_after"),
+			Mul:        f.bool("mul"),
 		}
 
 		if err := f.err(); err != nil {
 			return err
 		}
 
-		if err := expectID(f, parentID, hexAddress(feed.GetAggregatorV3())); err != nil {
+		if err := expectID(f, parentID, hexAddress(feed.GetAggregator())); err != nil {
 			return err
 		}
 
-		detail := c.clPairs[parentID]
-		if detail == nil {
+		pair := c.oraclePairs[parentID]
+		if pair == nil {
 			return skipRow(reasonNoParentRow)
 		}
 
-		detail.Feeds = append(detail.Feeds, feed)
+		pair.pair.Feeds = append(pair.pair.Feeds, feed)
 
 		return nil
-	})
+	}))
 	if err != nil {
 		return err
 	}
 
-	return c.eachRow(ctx, "unknown_oracles", func(f *fields, _ uint64) error {
-		address := f.address("id")
-
-		base, err := oracleBase(f, spxpb.OracleType_ORACLE_TYPE_UNKNOWN, false)
-		if err != nil {
+	return c.eachRow(ctx, "unknown_oracles", current(func(f *fields, _ uint64) error {
+		if _, err := c.oracleRow(f, "unknown_oracles", false); err != nil {
 			return err
 		}
 
-		if err := f.err(); err != nil {
-			return err
-		}
-
-		oracle := &spxpb.UnknownOracle{Base: base}
-		c.unknownOracles[string(address)] = oracle
-
-		b := c.builder(address)
-		b.records = append(b.records, &spxpb.StateRecord{
-			Record: &spxpb.StateRecord_UnknownOracle{UnknownOracle: oracle},
-		})
-
-		return nil
-	})
+		return f.err()
+	}))
 }
-
-const (
-	anomalyNegativeAmount = "negative amount"
-	// reasonRecipientID is for the earnings and withdrawals of push-split
-	// recipients. The subgraph (split-wallet-v2.mapping.ts, lines 340 and
-	// 341) files them under the recipient entity's id,
-	// "{split}-{recipient}-{idx}", instead of the recipient's address, so no
-	// query of the old explorer ever returned them. What nobody could read
-	// is not ported.
-	reasonRecipientID = "account is a recipient id, not an address (subgraph bug; never readable)"
-)
 
 // isRecipientID reports whether text has the form "{split}-{recipient}-{idx}".
 func isRecipientID(text string) bool {
@@ -902,67 +1051,96 @@ func isRecipientID(text string) bool {
 	return err == nil
 }
 
-func (c *chainImport) loadAmounts(ctx context.Context) error {
-	tables := []struct {
-		name   string
-		prefix string
-		kind   spxpb.TokenAmountKind
-	}{
-		{"contract_account_balances", "b", spxpb.TokenAmountKind_TOKEN_AMOUNT_KIND_BALANCE},
-		{"contract_account_earnings", "e", spxpb.TokenAmountKind_TOKEN_AMOUNT_KIND_EARNINGS},
-		{"contract_account_withdrawals", "w", spxpb.TokenAmountKind_TOKEN_AMOUNT_KIND_WITHDRAWN},
-		{"contract_account_deposits", "d", spxpb.TokenAmountKind_TOKEN_AMOUNT_KIND_DEPOSITED},
+// amountRow reads a row of one of the contract_account tables.
+func (c *chainImport) amountRow(f *fields, table, prefix string) (contract, account, token []byte, amount *big.Int, err error) {
+	contract, token = f.address("contract"), f.address("token")
+	digits, negative := f.signedAmount("amount")
+
+	if isRecipientID(f.text("account")) {
+		return nil, nil, nil, nil, skipRow(reasonRecipientID)
 	}
 
-	for _, table := range tables {
-		err := c.eachRow(ctx, table.name, func(f *fields, _ uint64) error {
-			amount := &spxpb.TokenAmount{
-				Kind:     table.kind,
-				Contract: f.address("contract"),
-				Token:    f.address("token"),
-			}
-			amount.Amount, amount.Negative = f.signedAmount("amount")
+	account = f.address("account")
 
-			if isRecipientID(f.text("account")) {
-				return skipRow(reasonRecipientID)
-			}
+	if err := f.err(); err != nil {
+		return nil, nil, nil, nil, err
+	}
 
-			owner := f.address("account")
+	if err := expectID(f, prefix, f.text("contract"), f.text("token"), f.text("account")); err != nil {
+		return nil, nil, nil, nil, err
+	}
 
-			if err := f.err(); err != nil {
-				return err
-			}
+	if negative {
+		c.report.anomaly(anomalyNegativeAmount + " (" + table + ")")
+	}
 
-			err := expectID(f, table.prefix, f.text("contract"), f.text("token"), f.text("account"))
-			if err != nil {
-				return err
-			}
+	return contract, account, token, ledger.Signed(digits, negative), nil
+}
 
-			if amount.GetNegative() {
-				c.report.anomaly(anomalyNegativeAmount + " (" + table.name + ")")
-			}
+func (c *chainImport) loadAmounts(ctx context.Context) error {
+	const balances, earnings, withdrawals = "contract_account_balances", "contract_account_earnings",
+		"contract_account_withdrawals"
 
-			c.noteRecipientAmount(amount, owner)
-
-			b := c.builder(owner)
-			b.records = append(b.records, &spxpb.StateRecord{
-				Record: &spxpb.StateRecord_TokenAmount{TokenAmount: amount},
-			})
-
-			return nil
-		})
+	err := c.eachRow(ctx, earnings, current(func(f *fields, lower uint64) error {
+		contract, account, token, amount, err := c.amountRow(f, earnings, "e")
 		if err != nil {
 			return err
 		}
+
+		sums := c.total(account, token)
+		sums.add(&sums.earned, amount, lower)
+
+		// Members carry what they earned from a split; what an address
+		// earned from any other contract is in its totals alone.
+		if isSplit(c.typeOf(contract)) {
+			c.earnings[string(contract)] = append(c.earnings[string(contract)],
+				earning{account: account, token: token, amount: amount})
+		}
+
+		return nil
+	}))
+	if err != nil {
+		return err
 	}
 
-	return c.eachRow(ctx, "token_distributions", func(f *fields, _ uint64) error {
-		owner := f.address("account")
-		amount := &spxpb.TokenAmount{
-			Kind:   spxpb.TokenAmountKind_TOKEN_AMOUNT_KIND_DISTRIBUTED,
-			Token:  f.address("token"),
-			Amount: f.amount("amount"),
+	err = c.eachRow(ctx, withdrawals, current(func(f *fields, lower uint64) error {
+		_, account, token, amount, err := c.amountRow(f, withdrawals, "w")
+		if err != nil {
+			return err
 		}
+
+		sums := c.total(account, token)
+		sums.add(&sums.withdrawn, amount, lower)
+
+		return nil
+	}))
+	if err != nil {
+		return err
+	}
+
+	err = c.eachRow(ctx, balances, current(func(f *fields, lower uint64) error {
+		contract, account, token, amount, err := c.amountRow(f, balances, "b")
+		if err != nil {
+			return err
+		}
+
+		row := balanceRow{contract: contract, account: account, token: token, amount: amount, block: lower}
+
+		if c.splitMain == nil && c.warehouse == nil {
+			c.balanceContracts[string(contract)]++
+			c.otherBalances = append(c.otherBalances, row)
+
+			return nil
+		}
+
+		return c.addBalance(&row)
+	}))
+	if err != nil {
+		return err
+	}
+
+	return c.eachRow(ctx, "token_distributions", current(func(f *fields, lower uint64) error {
+		account, token, amount := f.address("account"), f.address("token"), f.amount("amount")
 
 		if err := f.err(); err != nil {
 			return err
@@ -972,42 +1150,84 @@ func (c *chainImport) loadAmounts(ctx context.Context) error {
 			return err
 		}
 
-		c.noteDistributed(owner, amount)
-
-		b := c.builder(owner)
-		b.records = append(b.records, &spxpb.StateRecord{
-			Record: &spxpb.StateRecord_TokenAmount{TokenAmount: amount},
-		})
+		sums := c.total(account, token)
+		sums.add(&sums.distributed, new(big.Int).SetBytes(amount), lower)
 
 		return nil
-	})
+	}))
 }
 
-func (c *chainImport) loadWithdrawConfigs(ctx context.Context) error {
-	return c.eachRow(ctx, "warehouse_withdraw_configs", func(f *fields, _ uint64) error {
-		address := f.address("id")
-		config := &spxpb.WithdrawConfig{Incentive: f.amount("incentive"), Paused: f.bool("paused")}
+func (c *chainImport) addBalance(row *balanceRow) error {
+	sums := c.total(row.account, row.token)
 
-		if err := f.err(); err != nil {
-			return err
+	switch {
+	case bytes.Equal(row.contract, c.splitMain):
+		sums.add(&sums.splitMain, row.amount, row.block)
+	case bytes.Equal(row.contract, c.warehouse):
+		sums.add(&sums.warehouse, row.amount, row.block)
+	default:
+		// The row made an entry above; without a sum it is dropped again.
+		c.dropEmptyTotal(row.account, row.token)
+
+		return skipRow(reasonOtherContract)
+	}
+
+	return nil
+}
+
+func (c *chainImport) dropEmptyTotal(account, token []byte) {
+	sums := c.totals[string(account)][string(token)]
+	if sums != nil && sums.earned == nil && sums.withdrawn == nil && sums.splitMain == nil &&
+		sums.warehouse == nil && sums.distributed == nil {
+		delete(c.totals[string(account)], string(token))
+
+		if len(c.totals[string(account)]) == 0 {
+			delete(c.totals, string(account))
 		}
+	}
+}
 
-		if f.text("account") != f.text("id") {
-			return skipRow(reasonIDNotAccount)
-		}
-
-		b := c.builder(address)
-		b.records = append(b.records, &spxpb.StateRecord{
-			Record: &spxpb.StateRecord_WithdrawConfig{WithdrawConfig: config},
-		})
-
+// settleBalances places the balance rows of a chain that has no
+// configuration. The warehouse has the same address on every chain; the one
+// other contract the rows name is the chain's SplitMain.
+func (c *chainImport) settleBalances() error {
+	if c.splitMain != nil || c.warehouse != nil {
 		return nil
-	})
+	}
+
+	c.warehouse = c.imp.warehouse
+
+	others := make([]string, 0, 2)
+
+	for contract := range c.balanceContracts {
+		if contract != string(c.warehouse) {
+			others = append(others, contract)
+		}
+	}
+
+	if len(others) == 1 {
+		c.splitMain = []byte(others[0])
+	}
+
+	for i := range c.otherBalances {
+		if err := c.addBalance(&c.otherBalances[i]); err != nil {
+			var skip skipRow
+			if !errors.As(err, &skip) {
+				return err
+			}
+
+			c.report.skip("contract_account_balances", string(skip), 1)
+		}
+	}
+
+	c.otherBalances = nil
+
+	return nil
 }
 
 func (c *chainImport) loadTokens(ctx context.Context) error {
-	return c.eachRow(ctx, "tokens", func(f *fields, _ uint64) error {
-		token := &spxpb.Token{Address: f.address("id"), Symbol: f.optText("symbol")}
+	return c.eachRow(ctx, "tokens", func(f *fields, _ span) error {
+		token := &splitspb.Token{Address: f.address("id"), Symbol: f.optText("symbol")}
 
 		if raw := f.optText("decimals"); raw != nil {
 			value, err := strconv.ParseInt(*raw, 10, 32)
@@ -1023,146 +1243,165 @@ func (c *chainImport) loadTokens(ctx context.Context) error {
 			return err
 		}
 
+		c.tokens[string(token.GetAddress())] = token
 		c.report.Tokens++
 
-		return c.reg.AddToken(token)
+		return nil
 	})
 }
 
-// finishState puts the contract records, whose child rows are complete now,
-// into the builders of their addresses, in a fixed order.
+func pairLess(baseA, quoteA, baseB, quoteB []byte) bool {
+	if c := bytes.Compare(baseA, baseB); c != 0 {
+		return c < 0
+	}
+
+	return bytes.Compare(quoteA, quoteB) < 0
+}
+
+// finishState orders the lists the dump gives in no particular order, and
+// notes every address that gets files.
 func (c *chainImport) finishState() {
-	c.fillCopies()
+	for _, split := range c.splits {
+		sort.SliceStable(split.recipients, func(i, j int) bool {
+			a, b := &split.recipients[i], &split.recipients[j]
+			if a.index != b.index {
+				return a.index < b.index
+			}
 
-	for address, split := range c.splits {
-		sort.SliceStable(split.Recipients, func(i, j int) bool {
-			return split.Recipients[i].GetIdx() < split.Recipients[j].GetIdx()
-		})
-
-		b := c.builder([]byte(address))
-		b.records = append(b.records, &spxpb.StateRecord{Record: &spxpb.StateRecord_Split{Split: split}})
-	}
-
-	for address, waterfall := range c.waterfalls {
-		sort.SliceStable(waterfall.Tranches, func(i, j int) bool {
-			return waterfall.Tranches[i].GetIdx() < waterfall.Tranches[j].GetIdx()
-		})
-
-		b := c.builder([]byte(address))
-		b.records = append(b.records, &spxpb.StateRecord{
-			Record: &spxpb.StateRecord_Waterfall{Waterfall: waterfall},
-		})
-	}
-
-	for address, vesting := range c.vestings {
-		sort.SliceStable(vesting.Streams, func(i, j int) bool {
-			return vesting.Streams[i].GetStreamId() < vesting.Streams[j].GetStreamId()
-		})
-
-		b := c.builder([]byte(address))
-		b.records = append(b.records, &spxpb.StateRecord{
-			Record: &spxpb.StateRecord_Vesting{Vesting: vesting},
+			return bytes.Compare(a.account, b.account) < 0
 		})
 	}
 
 	for address, liquid := range c.liquidSplits {
-		sort.SliceStable(liquid.Holders, func(i, j int) bool {
-			return string(liquid.Holders[i].GetAccount()) < string(liquid.Holders[j].GetAccount())
+		sort.SliceStable(liquid.holders, func(i, j int) bool {
+			return bytes.Compare(liquid.holders[i].account, liquid.holders[j].account) < 0
 		})
 
-		b := c.builder([]byte(address))
-		b.records = append(b.records, &spxpb.StateRecord{
-			Record: &spxpb.StateRecord_LiquidSplit{LiquidSplit: liquid},
+		// The split a liquid split pays out through names it in turn.
+		if split := c.splits[string(liquid.settings.GetSplit())]; split != nil {
+			split.settings.LiquidSplit = []byte(address)
+		}
+	}
+
+	for _, waterfall := range c.waterfalls {
+		sort.SliceStable(waterfall.tranches, func(i, j int) bool {
+			return waterfall.tranches[i].index < waterfall.tranches[j].index
 		})
 	}
 
-	pairKey := func(base, quote []byte) string { return string(base) + string(quote) }
-
-	for address, swapper := range c.swappers {
-		sort.SliceStable(swapper.Overrides, func(i, j int) bool {
-			a, b := swapper.Overrides[i], swapper.Overrides[j]
-
-			return pairKey(a.GetBase(), a.GetQuote()) < pairKey(b.GetBase(), b.GetQuote())
-		})
-		sort.SliceStable(swapper.SwapBalances, func(i, j int) bool {
-			a, b := swapper.SwapBalances[i], swapper.SwapBalances[j]
-
-			return pairKey(a.GetInputToken(), a.GetOutputToken()) <
-				pairKey(b.GetInputToken(), b.GetOutputToken())
-		})
-
-		b := c.builder([]byte(address))
-		b.records = append(b.records, &spxpb.StateRecord{
-			Record: &spxpb.StateRecord_Swapper{Swapper: swapper},
+	for _, vesting := range c.vestings {
+		sort.SliceStable(vesting.streams, func(i, j int) bool {
+			return vesting.streams[i].id < vesting.streams[j].id
 		})
 	}
 
-	for address, wallet := range c.wallets {
-		sort.SliceStable(wallet.SwapBalances, func(i, j int) bool {
-			return string(wallet.SwapBalances[i].GetInputToken()) <
-				string(wallet.SwapBalances[j].GetInputToken())
+	for _, swapper := range c.swappers {
+		sort.SliceStable(swapper.overrides, func(i, j int) bool {
+			a, b := &swapper.overrides[i], &swapper.overrides[j]
+
+			return pairLess(a.base, a.quote, b.base, b.quote)
+		})
+		sort.SliceStable(swapper.swaps, func(i, j int) bool {
+			a, b := &swapper.swaps[i], &swapper.swaps[j]
+
+			return pairLess(a.input, a.output, b.input, b.output)
+		})
+	}
+
+	for _, wallet := range c.wallets {
+		sort.SliceStable(wallet.swaps, func(i, j int) bool {
+			return bytes.Compare(wallet.swaps[i].input, wallet.swaps[j].input) < 0
 		})
 
-		for _, balance := range wallet.SwapBalances {
-			sort.SliceStable(balance.Outputs, func(i, j int) bool {
-				return string(balance.Outputs[i].GetToken()) < string(balance.Outputs[j].GetToken())
+		for _, row := range wallet.swaps {
+			sort.SliceStable(row.outputs, func(i, j int) bool {
+				return bytes.Compare(row.outputs[i].output, row.outputs[j].output) < 0
+			})
+		}
+	}
+
+	for _, oracle := range c.oracles {
+		// The feeds of a pair are ordered by aggregator: the dump's own
+		// order is arbitrary.
+		for _, pair := range oracle.pairs {
+			feeds := pair.pair.GetFeeds()
+
+			sort.SliceStable(feeds, func(i, j int) bool {
+				return bytes.Compare(feeds[i].GetAggregator(), feeds[j].GetAggregator()) < 0
 			})
 		}
 
-		b := c.builder([]byte(address))
-		b.records = append(b.records, &spxpb.StateRecord{
-			Record: &spxpb.StateRecord_PassThroughWallet{PassThroughWallet: wallet},
+		sort.SliceStable(oracle.pairs, func(i, j int) bool {
+			a, b := oracle.pairs[i], oracle.pairs[j]
+
+			return pairLess(a.base, a.quote, b.base, b.quote)
 		})
 	}
 
-	for address, oracle := range c.uniOracles {
-		sort.SliceStable(oracle.PairDetails, func(i, j int) bool {
-			a, b := oracle.PairDetails[i], oracle.PairDetails[j]
-
-			return pairKey(a.GetBase(), a.GetQuote()) < pairKey(b.GetBase(), b.GetQuote())
-		})
-
-		b := c.builder([]byte(address))
-		b.records = append(b.records, &spxpb.StateRecord{
-			Record: &spxpb.StateRecord_Univ3Oracle{Univ3Oracle: oracle},
-		})
+	for address := range c.totals {
+		c.addresses[address] = struct{}{}
 	}
 
-	for address, oracle := range c.clOracles {
-		// Feeds are ordered by aggregator, as the handlers store them; the
-		// dump's own order is arbitrary.
-		for _, detail := range oracle.PairDetails {
-			sort.SliceStable(detail.Feeds, func(i, j int) bool {
-				return string(detail.Feeds[i].GetAggregatorV3()) < string(detail.Feeds[j].GetAggregatorV3())
+	for contract, rows := range c.earnings {
+		c.addresses[contract] = struct{}{}
+
+		// A fixed order, so that two runs build the members the same way.
+		sort.SliceStable(rows, func(i, j int) bool {
+			return pairLess(rows[i].account, rows[i].token, rows[j].account, rows[j].token)
+		})
+	}
+}
+
+// fillCatalog lists what the indexer follows on the chain: every contract
+// account and every oracle a factory made, in the order they were created,
+// and the tokens the dump knows.
+func (c *chainImport) fillCatalog() {
+	contracts := make([]*splitspb.Contract, 0, c.report.Contracts+int64(len(c.oracles)))
+
+	for address, row := range c.accounts {
+		if isContract(row.kind) {
+			contracts = append(contracts, &splitspb.Contract{
+				Address: []byte(address), Type: row.kind, CreatedBlock: row.created,
 			})
 		}
+	}
 
-		sort.SliceStable(oracle.PairDetails, func(i, j int) bool {
-			a, b := oracle.PairDetails[i], oracle.PairDetails[j]
+	for address, oracle := range c.oracles {
+		// An oracle a swapper only names is not followed. An address that
+		// is an account of the protocol is listed as that.
+		if oracle.settings.GetKind() == splitspb.OracleKind_ORACLE_KIND_UNKNOWN ||
+			isContract(c.typeOf([]byte(address))) {
+			continue
+		}
 
-			return pairKey(a.GetBase(), a.GetQuote()) < pairKey(b.GetBase(), b.GetQuote())
-		})
-
-		b := c.builder([]byte(address))
-		b.records = append(b.records, &spxpb.StateRecord{
-			Record: &spxpb.StateRecord_ChainlinkOracle{ChainlinkOracle: oracle},
+		contracts = append(contracts, &splitspb.Contract{
+			Address: []byte(address), Type: splitspb.AccountType_ACCOUNT_TYPE_ORACLE,
+			CreatedBlock: oracle.created, Oracle: oracle.settings.GetKind(),
 		})
 	}
 
-	for _, b := range c.accounts {
-		sort.SliceStable(b.rels, func(i, j int) bool {
-			x, y := b.rels[i], b.rels[j]
+	sort.Slice(contracts, func(i, j int) bool {
+		if contracts[i].GetCreatedBlock() != contracts[j].GetCreatedBlock() {
+			return contracts[i].GetCreatedBlock() < contracts[j].GetCreatedBlock()
+		}
 
-			switch {
-			case x.GetSinceBlock() != y.GetSinceBlock():
-				return x.GetSinceBlock() < y.GetSinceBlock()
-			case string(x.GetContract()) != string(y.GetContract()):
-				return string(x.GetContract()) < string(y.GetContract())
-			case x.GetRole() != y.GetRole():
-				return x.GetRole() < y.GetRole()
-			default:
-				return x.GetIdx() < y.GetIdx()
-			}
-		})
+		return bytes.Compare(contracts[i].GetAddress(), contracts[j].GetAddress()) < 0
+	})
+
+	for _, contract := range contracts {
+		c.catalog.AddContract(contract)
+	}
+
+	tokens := make([]*splitspb.Token, 0, len(c.tokens))
+	for _, token := range c.tokens {
+		tokens = append(tokens, token)
+	}
+
+	sort.Slice(tokens, func(i, j int) bool {
+		return bytes.Compare(tokens[i].GetAddress(), tokens[j].GetAddress()) < 0
+	})
+
+	for _, token := range tokens {
+		c.catalog.SetToken(token)
 	}
 }

@@ -5,11 +5,11 @@ import (
 	"github.com/pk910/splits-explorer/indexer/dump/importer"
 )
 
-// Config is the configuration file of splits-import: the shared store and
-// format settings, plus those of the import itself.
+// Config is the configuration file of splits-import: where the store is,
+// and the settings of the import itself.
 type Config struct {
-	// Shared is where the store is and how objects are laid out. It must be
-	// the same as in the configuration of splits-indexer.
+	// Shared is where the store is. It must be the same as in the
+	// configuration of splits-indexer.
 	config.Shared `yaml:",inline"`
 
 	Import importer.Config `yaml:"import"`

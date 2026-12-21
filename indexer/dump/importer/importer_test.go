@@ -15,8 +15,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The importer as a whole is tested together with the verifier, in package
-// verify, on a dump that has every table. The tests here cover its parts.
+// The importer as a whole is also tested together with the comparison of
+// dump and store, in package verify, on a dump that has every table.
 
 func TestSorterOrdersAndIsStable(t *testing.T) {
 	tests := []struct {
@@ -221,7 +221,7 @@ func TestSplitDump(t *testing.T) {
 
 	dir := t.TempDir()
 
-	stats, err := splitDump(context.Background(), strings.NewReader(input), dir, false)
+	stats, err := splitDump(context.Background(), strings.NewReader(input), dir)
 	require.NoError(t, err)
 
 	assert.Equal(t, int64(5), stats.Total)
@@ -252,30 +252,11 @@ func TestSplitDump(t *testing.T) {
 	require.Error(t, err)
 
 	_, err = splitDump(context.Background(),
-		strings.NewReader("COPY public.t (a) FROM stdin;\n1\n\\.\n"), t.TempDir(), false)
+		strings.NewReader("COPY public.t (a) FROM stdin;\n1\n\\.\n"), t.TempDir())
 	require.ErrorContains(t, err, "_gs_chain")
 }
 
-func TestKindOfKey(t *testing.T) {
-	head := "v1/1/a/00000000000000000000000000000000000000aa"
-
-	tests := map[string]string{
-		"v1/manifest":                  KindManifest,
-		"v1/8453/cursor":               KindCursor,
-		"v1/1/reg/contracts":           KindRegistryHead,
-		"v1/1/reg/contracts/000003":    KindRegistryChunk,
-		head:                           KindHead,
-		head + "/e/000001":             KindEventChunk,
-		head + "/r/000000":             KindRelationChunk,
-		head + "/s/000002":             KindLargeState,
-		"v1/1/j/0000000001":            KindOther,
-		"something/else/entirely/here": KindOther,
-	}
-
-	for key, want := range tests {
-		assert.Equal(t, want, kindOfKey(key), key)
-	}
-
+func TestChunkClass(t *testing.T) {
 	assert.Equal(t, "0", chunkClass(0))
 	assert.Equal(t, "1", chunkClass(1))
 	assert.Equal(t, "2-9", chunkClass(9))

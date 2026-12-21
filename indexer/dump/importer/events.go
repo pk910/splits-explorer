@@ -4,57 +4,351 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
-	"fmt"
 	"sort"
 	"strings"
 
-	"google.golang.org/protobuf/proto"
-
-	"github.com/pk910/splits-explorer/indexer/feed"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/activity"
 )
 
 // Reasons for event rows and their satellite rows that are not imported.
 const (
-	reasonEventDropped   = "event type is not stored (event policy)"
-	reasonNoEventRow     = "event row is missing or not stored"
+	reasonNoLine         = "event type has no line"
+	reasonNoEventRow     = "event row is missing"
 	reasonNoEventRef     = "row references no event"
 	reasonBlockMismatch  = "block differs from the block of its event"
-	reasonBadTransaction = "column transaction is not the transaction hash of the id"
+	reasonBadTransaction = "the row names no transaction hash"
+	reasonBadData        = "column data is not an object of strings"
 
-	anomalyDuplicateEventID   = "event id occurs more than once"
-	anomalyEmbedOnlyTopLevel  = "embedded-only event without stored upstream event kept as entry"
-	anomalyUpstreamWithoutRow = "upstream copy without its event"
+	anomalyDuplicateEventID = "event id occurs more than once"
+	anomalyMissingUpstream  = "event names an upstream event the dump does not have"
+	anomalyMissingSwap      = "swap named by an event is missing"
+	anomalyUpstreamAlone    = "upstream copy without its event"
 )
 
-var marshal = proto.MarshalOptions{Deterministic: true}
+// partOfUpstream are the types without a line of their own whose events the
+// line of the event they derive from needs.
+var partOfUpstream = map[activity.Type]bool{
+	activity.TokenWithdrawal: true,
+}
 
-// Tags of the first sort: a record under an id is either the event with that
-// id or an event that names that id as its upstream event.
-const (
-	tagSelf  byte = 0
-	tagChild byte = 1
-)
+// knownWithoutLine are the types that are left out by design.
+var knownWithoutLine = map[activity.Type]bool{
+	activity.TokenWithdrawal:           true,
+	activity.WarehouseTransfer:         true,
+	activity.WarehouseReceivedTransfer: true,
+	activity.WarehouseSentTransfer:     true,
+}
 
-// Kinds of the second sort: under an event's position there is the event
-// itself and, if it derives from another event, a copy of that event.
-const (
-	kindBase     byte = 0
-	kindUpstream byte = 1
-	// kindPatch carries fields of an event that only its siblings know.
-	kindPatch byte = 2
-)
+// counterparts pairs the event types whose lines name the account of the
+// other: the two sides of a control transfer and of an NFT transfer.
+var counterparts = map[activity.Type]activity.Type{
+	activity.FromUserControlTransfer: activity.ToUserControlTransfer,
+	activity.ToUserControlTransfer:   activity.FromUserControlTransfer,
+	activity.NFTAdded:                activity.NFTRemoved,
+	activity.NFTRemoved:              activity.NFTAdded,
+}
 
-// eventSatellites are the rows of the three small tables that belong to
-// events, keyed by event id.
-type eventSatellites struct {
-	calls        map[string][]satellite[*spxpb.Call]
-	balances     map[string][]satellite[*spxpb.TokenValue]
-	swapBalances map[string][]satellite[*spxpb.SwapDiversifierBalance]
-	// swapByID finds a swap balance by its own row id, for the events that
-	// refer to one.
-	swapByID map[string]*spxpb.SwapDiversifierBalance
+// record is an event on its way through the sorts, with the ids that link
+// it to others.
+type record struct {
+	id       string
+	upstream string
+	event    activity.Event
+}
+
+// ---------------------------------------------------------------------------
+// Encoding of records in the sort files
+// ---------------------------------------------------------------------------
+
+func putBytes(out, value []byte) []byte {
+	out = binary.AppendUvarint(out, uint64(len(value)))
+
+	return append(out, value...)
+}
+
+func putString(out []byte, value string) []byte {
+	out = binary.AppendUvarint(out, uint64(len(value)))
+
+	return append(out, value...)
+}
+
+// putEvent encodes an event with the events derived from it and the event
+// it derives from.
+func putEvent(out []byte, event *activity.Event) []byte {
+	out = putString(out, string(event.Type))
+	out = putBytes(out, event.Account)
+	out = binary.AppendUvarint(out, event.Block)
+	out = binary.AppendUvarint(out, event.Timestamp)
+	out = putBytes(out, event.TxHash)
+	out = binary.AppendUvarint(out, uint64(event.LogIndex))
+	out = putBytes(out, event.UpstreamAccount)
+	out = putBytes(out, event.Token)
+
+	keys := make([]string, 0, len(event.Data))
+	for key := range event.Data {
+		keys = append(keys, key)
+	}
+
+	sort.Strings(keys)
+
+	out = binary.AppendUvarint(out, uint64(len(keys)))
+	for _, key := range keys {
+		out = putString(out, key)
+		out = putString(out, event.Data[key])
+	}
+
+	out = binary.AppendUvarint(out, uint64(len(event.Balances)))
+	for i := range event.Balances {
+		out = putBytes(out, event.Balances[i].Token)
+		out = putBytes(out, event.Balances[i].Amount)
+	}
+
+	out = binary.AppendUvarint(out, uint64(len(event.Swaps)))
+	for i := range event.Swaps {
+		item := &event.Swaps[i]
+		out = putBytes(out, item.Account)
+		out = putBytes(out, item.InputToken)
+		out = putBytes(out, item.InputAmount)
+		out = putBytes(out, item.OutputToken)
+		out = putBytes(out, item.OutputAmount)
+	}
+
+	out = binary.AppendUvarint(out, uint64(len(event.Calls)))
+	for i := range event.Calls {
+		out = putBytes(out, event.Calls[i].To)
+		out = putBytes(out, event.Calls[i].Data)
+		out = putBytes(out, event.Calls[i].Value)
+	}
+
+	out = binary.AppendUvarint(out, uint64(len(event.Children)))
+	for _, derived := range event.Children {
+		out = putEvent(out, derived)
+	}
+
+	if event.Upstream == nil {
+		return append(out, 0)
+	}
+
+	return putEvent(append(out, 1), event.Upstream)
+}
+
+func putRecord(item *record) []byte {
+	out := make([]byte, 0, 256)
+	out = putString(out, item.id)
+	out = putString(out, item.upstream)
+
+	return putEvent(out, &item.event)
+}
+
+var errCutOff = errors.New("importer: sort record is cut off")
+
+// decoder reads what the put functions wrote and remembers the first error.
+type decoder struct {
+	data []byte
+	err  error
+}
+
+func (d *decoder) uvarint() uint64 {
+	value, n := binary.Uvarint(d.data)
+	if n <= 0 {
+		d.err, d.data = errCutOff, nil
+
+		return 0
+	}
+
+	d.data = d.data[n:]
+
+	return value
+}
+
+// count reads a number of entries, each of which takes at least one byte.
+func (d *decoder) count() int {
+	n := d.uvarint()
+	if n > uint64(len(d.data)) {
+		d.err, d.data = errCutOff, nil
+
+		return 0
+	}
+
+	return int(n)
+}
+
+func (d *decoder) bytes() []byte {
+	n := d.count()
+	if n == 0 {
+		return nil
+	}
+
+	out := bytes.Clone(d.data[:n])
+	d.data = d.data[n:]
+
+	return out
+}
+
+func (d *decoder) string() string {
+	n := d.count()
+	out := string(d.data[:n])
+	d.data = d.data[n:]
+
+	return out
+}
+
+func (d *decoder) event() *activity.Event {
+	event := &activity.Event{
+		Type:      activity.Type(d.string()),
+		Account:   d.bytes(),
+		Block:     d.uvarint(),
+		Timestamp: d.uvarint(),
+		TxHash:    d.bytes(),
+		LogIndex:  uint32(d.uvarint()),
+	}
+	event.UpstreamAccount = d.bytes()
+	event.Token = d.bytes()
+
+	if n := d.count(); n > 0 {
+		event.Data = make(map[string]string, n)
+
+		for range n {
+			key := d.string()
+			event.Data[key] = d.string()
+		}
+	}
+
+	if n := d.count(); n > 0 {
+		event.Balances = make([]activity.TokenValue, n)
+		for i := range event.Balances {
+			event.Balances[i] = activity.TokenValue{Token: d.bytes(), Amount: d.bytes()}
+		}
+	}
+
+	if n := d.count(); n > 0 {
+		event.Swaps = make([]activity.Swap, n)
+		for i := range event.Swaps {
+			event.Swaps[i] = activity.Swap{
+				Account: d.bytes(), InputToken: d.bytes(), InputAmount: d.bytes(),
+				OutputToken: d.bytes(), OutputAmount: d.bytes(),
+			}
+		}
+	}
+
+	if n := d.count(); n > 0 {
+		event.Calls = make([]activity.Call, n)
+		for i := range event.Calls {
+			event.Calls[i] = activity.Call{To: d.bytes(), Data: d.bytes(), Value: d.bytes()}
+		}
+	}
+
+	if n := d.count(); n > 0 {
+		event.Children = make([]*activity.Event, 0, n)
+
+		for range n {
+			if d.err != nil {
+				break
+			}
+
+			event.Children = append(event.Children, d.event())
+		}
+	}
+
+	if len(d.data) == 0 {
+		d.err = errCutOff
+
+		return event
+	}
+
+	has := d.data[0]
+	d.data = d.data[1:]
+
+	if has == 1 && d.err == nil {
+		event.Upstream = d.event()
+	}
+
+	return event
+}
+
+func readRecord(data []byte) (*record, error) {
+	d := &decoder{data: data}
+	item := &record{id: d.string(), upstream: d.string()}
+	item.event = *d.event()
+
+	if d.err != nil {
+		return nil, d.err
+	}
+
+	return item, nil
+}
+
+// ---------------------------------------------------------------------------
+// Rows
+// ---------------------------------------------------------------------------
+
+const txHashHexLen = 64
+
+func isLowerHex(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+
+	return true
+}
+
+// txHashOfID returns the transaction hash an event id holds. Ids have the
+// shape "{prefix}-0x{64 hex}-{log index}{suffix}".
+func txHashOfID(id string) []byte {
+	for from := 0; ; {
+		pos := strings.Index(id[from:], "-0x")
+		if pos < 0 {
+			return nil
+		}
+
+		pos += from
+		from = pos + 1
+
+		start := pos + 3
+		end := start + txHashHexLen
+
+		if pos == 0 || end >= len(id) || id[end] != '-' || !isLowerHex(id[start:end]) {
+			continue
+		}
+
+		hash, err := hex.DecodeString(id[start:end])
+		if err != nil {
+			continue
+		}
+
+		return hash
+	}
+}
+
+// parseData reads the data column: a JSON object whose values are strings.
+func parseData(raw string) (map[string]string, error) {
+	var data map[string]string
+	if err := json.Unmarshal([]byte(raw), &data); err != nil {
+		return nil, err
+	}
+
+	return data, nil
+}
+
+// satellites are the rows of the three small tables that belong to events,
+// keyed by event id.
+type satellites struct {
+	calls    map[string][]satellite[indexedCall]
+	balances map[string][]satellite[activity.TokenValue]
+	swaps    map[string][]satellite[activity.Swap]
+	// swapByID finds a swap by its own row id, for the events that name one.
+	swapByID map[string]activity.Swap
+}
+
+type indexedCall struct {
+	call  activity.Call
+	index uint64
 }
 
 type satellite[T any] struct {
@@ -63,16 +357,16 @@ type satellite[T any] struct {
 	used  bool
 }
 
-func (c *chainImport) loadSatellites(ctx context.Context) (*eventSatellites, error) {
-	sat := &eventSatellites{
-		calls:        make(map[string][]satellite[*spxpb.Call], 64),
-		balances:     make(map[string][]satellite[*spxpb.TokenValue], 256),
-		swapBalances: make(map[string][]satellite[*spxpb.SwapDiversifierBalance], 256),
-		swapByID:     make(map[string]*spxpb.SwapDiversifierBalance, 256),
+func (c *chainImport) loadSatellites(ctx context.Context) (*satellites, error) {
+	sat := &satellites{
+		calls:    make(map[string][]satellite[indexedCall], 64),
+		balances: make(map[string][]satellite[activity.TokenValue], 256),
+		swaps:    make(map[string][]satellite[activity.Swap], 256),
+		swapByID: make(map[string]activity.Swap, 256),
 	}
 
-	err := c.eachRow(ctx, "calls", func(f *fields, _ uint64) error {
-		call := &spxpb.Call{To: f.bytea("to"), Data: f.bytea("data"), Value: f.amount("value")}
+	err := c.eachRow(ctx, "calls", func(f *fields, _ span) error {
+		call := activity.Call{To: f.bytea("to"), Data: f.bytea("data"), Value: f.amount("value")}
 		block := f.uint(blockColumn)
 		eventID := f.optText("event")
 
@@ -84,20 +378,16 @@ func (c *chainImport) loadSatellites(ctx context.Context) (*eventSatellites, err
 			return skipRow(reasonNoEventRef)
 		}
 
-		// The id is "{tx hash}-{to}-{position}". The transaction hash is
-		// checked against the event when the call is attached.
-		id := f.text("id")
-		parts := strings.Split(id, "-")
+		// The id is "{tx hash}-{to}-{position}".
+		parts := strings.Split(f.text("id"), "-")
 
-		idx, idxErr := parseUint(parts[len(parts)-1])
-		if len(parts) == 3 && idxErr == nil && idx <= 1<<32-1 && parts[1] == hexAddress(call.GetTo()) &&
-			strings.HasPrefix(*eventID, "wece-"+parts[0]+"-") {
-			call.Idx = uint32(idx)
-		} else {
-			call.RawId = id
+		index, err := parseUint(parts[len(parts)-1])
+		if err != nil {
+			return skipRow(reasonBadID)
 		}
 
-		sat.calls[*eventID] = append(sat.calls[*eventID], satellite[*spxpb.Call]{value: call, block: block})
+		sat.calls[*eventID] = append(sat.calls[*eventID],
+			satellite[indexedCall]{value: indexedCall{call: call, index: index}, block: block})
 
 		return nil
 	})
@@ -105,9 +395,9 @@ func (c *chainImport) loadSatellites(ctx context.Context) (*eventSatellites, err
 		return nil, err
 	}
 
-	err = c.eachRow(ctx, "pass_through_funds_balances", func(f *fields, _ uint64) error {
+	err = c.eachRow(ctx, "pass_through_funds_balances", func(f *fields, _ span) error {
 		eventID := f.text("pass_through_funds_event")
-		balance := &spxpb.TokenValue{Token: f.address("token"), Amount: f.amount("amount")}
+		balance := activity.TokenValue{Token: f.address("token"), Amount: f.amount("amount")}
 		block := f.uint(blockColumn)
 
 		if err := f.err(); err != nil {
@@ -119,7 +409,7 @@ func (c *chainImport) loadSatellites(ctx context.Context) (*eventSatellites, err
 		}
 
 		sat.balances[eventID] = append(sat.balances[eventID],
-			satellite[*spxpb.TokenValue]{value: balance, block: block})
+			satellite[activity.TokenValue]{value: balance, block: block})
 
 		return nil
 	})
@@ -127,13 +417,11 @@ func (c *chainImport) loadSatellites(ctx context.Context) (*eventSatellites, err
 		return nil, err
 	}
 
-	err = c.eachRow(ctx, "swap_diversifier_funds_balances", func(f *fields, _ uint64) error {
+	err = c.eachRow(ctx, "swap_diversifier_funds_balances", func(f *fields, _ span) error {
 		eventID := f.text("owner_swap_diversifier_funds_event")
-		balance := &spxpb.SwapDiversifierBalance{
-			InputToken:   f.address("input_token"),
-			InputAmount:  f.amount("input_amount"),
-			OutputToken:  f.address("output_token"),
-			OutputAmount: f.amount("output_amount"),
+		row := activity.Swap{
+			InputToken: f.address("input_token"), InputAmount: f.amount("input_amount"),
+			OutputToken: f.address("output_token"), OutputAmount: f.amount("output_amount"),
 		}
 		block := f.uint(blockColumn)
 
@@ -144,19 +432,17 @@ func (c *chainImport) loadSatellites(ctx context.Context) (*eventSatellites, err
 		// The id is "{event id}-{account}-{input token}-{output token}".
 		id := f.text("id")
 		rest, ok := strings.CutPrefix(id, eventID+"-")
-		tail := "-" + f.text("input_token") + "-" + f.text("output_token")
-		middle, hasTail := strings.CutSuffix(rest, tail)
+		middle, hasTail := strings.CutSuffix(rest, "-"+f.text("input_token")+"-"+f.text("output_token"))
 
-		holder, addrErr := parseAddress(middle)
-		if ok && hasTail && addrErr == nil {
-			balance.Account = holder
-		} else {
-			balance.RawId = id
+		account, err := parseAddress(middle)
+		if !ok || !hasTail || err != nil {
+			return skipRow(reasonBadID)
 		}
 
-		sat.swapBalances[eventID] = append(sat.swapBalances[eventID],
-			satellite[*spxpb.SwapDiversifierBalance]{value: balance, block: block})
-		sat.swapByID[id] = balance
+		row.Account = account
+
+		sat.swaps[eventID] = append(sat.swaps[eventID], satellite[activity.Swap]{value: row, block: block})
+		sat.swapByID[id] = row
 
 		return nil
 	})
@@ -167,19 +453,12 @@ func (c *chainImport) loadSatellites(ctx context.Context) (*eventSatellites, err
 	return sat, nil
 }
 
-// attach moves the satellite rows of an event into it.
-func attach[T any](
-	c *chainImport,
-	table string,
-	rows []satellite[T],
-	event *spxpb.Event,
-	add func(value T),
-) {
+// attach hands the satellite rows of an event to add.
+func attach[T any](c *chainImport, table string, rows []satellite[T], block uint64, add func(value T)) {
 	for i := range rows {
 		rows[i].used = true
 
-		if rows[i].block != event.GetBlock() {
-			// The store has no place for a block of its own on these rows.
+		if rows[i].block != block {
 			c.report.skip(table, reasonBlockMismatch, 1)
 
 			continue
@@ -199,22 +478,18 @@ func countUnused[T any](c *chainImport, table string, rows map[string][]satellit
 	}
 }
 
-// eventFromRow builds the event of one account_events row. The returned
-// event has Account and UpstreamRawId set: both are needed while events are
-// joined and are cleared where the final event does not carry them.
-func (c *chainImport) eventFromRow(f *fields, lower uint64, sat *eventSatellites) (*spxpb.Event, error) {
-	typeName := f.text("event_type")
-	typ := spxpb.AccountEventTypeFromName(typeName)
+// eventFromRow builds the event of one account_events row.
+func (c *chainImport) eventFromRow(f *fields, lower uint64, sat *satellites) (*record, error) {
 	id := f.text("id")
-
-	event := &spxpb.Event{
-		Type:            typ,
+	item := &record{id: id, event: activity.Event{
+		Type:            activity.Type(f.text("event_type")),
+		Account:         f.address("account"),
 		Block:           lower,
 		Timestamp:       f.uint("timestamp"),
-		LogIndex:        f.uint("log_index"),
-		Account:         f.address("account"),
+		LogIndex:        f.uint32("log_index"),
 		UpstreamAccount: f.optAddress("upstream_account"),
-	}
+	}}
+	event := &item.event
 
 	upstream := f.optText("upstream_event_id")
 	transaction := f.optText("transaction")
@@ -224,94 +499,84 @@ func (c *chainImport) eventFromRow(f *fields, lower uint64, sat *eventSatellites
 		return nil, err
 	}
 
-	if typ == spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_UNSPECIFIED {
+	if _, ok := activity.KindOf(event.Type); !ok && !knownWithoutLine[event.Type] {
 		return nil, skipRow(reasonUnknownType)
 	}
 
-	if c.imp.cfg.Events.Dropped(typ) {
-		return nil, skipRow(reasonEventDropped)
+	if upstream != nil {
+		item.upstream = *upstream
 	}
 
-	if !event.SetID(id) {
-		c.report.EventIDFallbacks[spxpb.EventIDShape(id)]++
-	}
+	event.TxHash = txHashOfID(id)
 
-	if transaction == nil {
-		event.NoTransaction = len(event.GetTxHash()) > 0
-	} else {
+	if event.TxHash == nil && transaction != nil {
 		hash, err := parseHash(*transaction)
 		if err != nil {
 			return nil, skipRow(reasonBadTransaction)
 		}
 
-		if len(event.GetTxHash()) == 0 {
-			event.TxHash = hash
-		} else if !bytes.Equal(hash, event.GetTxHash()) {
-			event.TransactionOverride = hash
+		event.TxHash = hash
+	}
+
+	if data != nil {
+		parsed, err := parseData(*data)
+		if err != nil {
+			return nil, skipRow(reasonBadData)
+		}
+
+		event.Data = parsed
+	}
+
+	if event.Type == activity.WaterfallFunds {
+		event.Token = c.waterfallTokens[hexAddress(event.Account)]
+	}
+
+	var calls []indexedCall
+
+	attach(c, "calls", sat.calls[id], lower, func(call indexedCall) { calls = append(calls, call) })
+	sort.SliceStable(calls, func(i, j int) bool { return calls[i].index < calls[j].index })
+
+	for i := range calls {
+		event.Calls = append(event.Calls, calls[i].call)
+	}
+
+	attach(c, "pass_through_funds_balances", sat.balances[id], lower, func(value activity.TokenValue) {
+		event.Balances = append(event.Balances, value)
+	})
+	attach(c, "swap_diversifier_funds_balances", sat.swaps[id], lower, func(value activity.Swap) {
+		event.Swaps = append(event.Swaps, value)
+	})
+
+	// The event of an address a swap paid names that one swap in its data.
+	if event.Type == activity.ReceiveOwnerSwappedDiversifierFunds {
+		if row, ok := sat.swapByID[event.Data["swapDiversifierFundsBalance"]]; ok {
+			event.Swaps = []activity.Swap{row}
+		} else {
+			c.report.anomaly(anomalyMissingSwap)
 		}
 	}
 
-	if data != nil && !event.SetData(*data) {
-		c.report.EventDataFallbacks++
-	}
-
-	if upstream != nil {
-		event.UpstreamRawId = *upstream
-	}
-
-	if event.UpstreamAccount != nil {
-		event.UpstreamAccountType = c.accountRecords[string(event.GetUpstreamAccount())].GetType()
-	}
-
-	attach(c, "calls", sat.calls[id], event, func(call *spxpb.Call) {
-		event.Calls = append(event.Calls, call)
-	})
-	attach(c, "pass_through_funds_balances", sat.balances[id], event, func(b *spxpb.TokenValue) {
-		event.Balances = append(event.Balances, b)
-	})
-	attach(c, "swap_diversifier_funds_balances", sat.swapBalances[id], event,
-		func(b *spxpb.SwapDiversifierBalance) {
-			event.SwapBalances = append(event.SwapBalances, b)
-		})
-
-	// The dump's row order within a block is arbitrary. These lists are
-	// stored in the order the handlers produce them, so that a store built
-	// from the dump and one built from the chain are the same.
-	sort.SliceStable(event.Calls, func(i, j int) bool {
-		return event.Calls[i].GetIdx() < event.Calls[j].GetIdx()
-	})
-	sort.SliceStable(event.Balances, func(i, j int) bool {
-		return bytes.Compare(event.Balances[i].GetToken(), event.Balances[j].GetToken()) < 0
-	})
-	sort.SliceStable(event.SwapBalances, func(i, j int) bool {
-		a, b := event.SwapBalances[i], event.SwapBalances[j]
-
-		if c := bytes.Compare(a.GetAccount(), b.GetAccount()); c != 0 {
-			return c < 0
-		}
-
-		if c := bytes.Compare(a.GetInputToken(), b.GetInputToken()); c != 0 {
-			return c < 0
-		}
-
-		return bytes.Compare(a.GetOutputToken(), b.GetOutputToken()) < 0
-	})
-
-	// A receiveOwnerSwappedDiversifierFundsEvent names one swapped amount of
-	// another account's event in its data. The old server looked that row up
-	// by id; here a copy travels with the event.
-	if typ == spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECEIVE_OWNER_SWAPPED_DIVERSIFIER_FUNDS {
-		if ref, ok := event.DataValue("swapDiversifierFundsBalance"); ok {
-			if balance := sat.swapByID[ref]; balance != nil {
-				event.SwapBalances = append(event.SwapBalances, balance)
-			} else {
-				c.report.anomaly("swap balance named by an event is missing")
-			}
-		}
-	}
-
-	return event, nil
+	return item, nil
 }
+
+// ---------------------------------------------------------------------------
+// Joining events
+// ---------------------------------------------------------------------------
+
+// Tags of the first sort: a record under an id is either the event with that
+// id or an event that names that id as its upstream event.
+const (
+	tagSelf  byte = 0
+	tagChild byte = 1
+)
+
+// Kinds of the second sort: under an event's position there is the event
+// itself, with the events derived from it, and a copy of the event it
+// derives from.
+const (
+	kindBase     byte = 0
+	kindUpstream byte = 1
+)
 
 func idSortKey(id string, tag byte) []byte {
 	key := make([]byte, 0, len(id)+2)
@@ -320,126 +585,69 @@ func idSortKey(id string, tag byte) []byte {
 	return append(key, 0, tag)
 }
 
-func positionKey(event *spxpb.Event, id string, kind byte) []byte {
-	key := make([]byte, 0, 36+len(id)+2)
-	key = append(key, event.GetAccount()...)
-	key = binary.BigEndian.AppendUint64(key, event.GetTimestamp())
-	key = binary.BigEndian.AppendUint64(key, event.GetLogIndex())
-	key = append(key, id...)
+const positionKeyPrefix = 20 + 8 + 8
+
+func positionKey(item *record, kind byte) []byte {
+	key := make([]byte, 0, positionKeyPrefix+len(item.id)+2)
+	key = append(key, item.event.Account...)
+	key = binary.BigEndian.AppendUint64(key, item.event.Block)
+	key = binary.BigEndian.AppendUint64(key, uint64(item.event.LogIndex))
+	key = append(key, item.id...)
 
 	return append(key, 0, kind)
 }
 
-// embedded returns the copy of an event that is stored inside another event:
-// with its account, without its own upstream copy and children.
-func embedded(event *spxpb.Event, keepUpstreamID bool) *spxpb.Event {
-	out, ok := proto.Clone(event).(*spxpb.Event)
-	if !ok {
-		return event
-	}
-
-	out.UpstreamEvent = nil
-	out.Children = nil
-
-	if !keepUpstreamID {
-		out.UpstreamRawId = ""
-	}
-
-	return out
-}
-
-// counterpartTypes pairs the event types whose events name each other's
-// account as the other party.
-var counterpartTypes = map[spxpb.AccountEventType]spxpb.AccountEventType{
-	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_FROM_USER_CONTROL_TRANSFER: spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_TO_USER_CONTROL_TRANSFER,
-	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_TO_USER_CONTROL_TRANSFER:   spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_FROM_USER_CONTROL_TRANSFER,
-	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_NFT_ADDED:                  spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_NFT_REMOVED,
-	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_NFT_REMOVED:                spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_NFT_ADDED,
-}
-
-// counterparty returns the account of the sibling that is the other party of
-// an event, or nil if the event has none.
-func counterparty(event *spxpb.Event, siblings []*spxpb.Event) []byte {
-	want, ok := counterpartTypes[event.GetType()]
-	if !ok {
-		return nil
-	}
-
-	for _, sibling := range siblings {
-		if sibling.GetType() == want {
-			return sibling.GetAccount()
-		}
-	}
-
-	return nil
-}
-
 // importEvents reads the chain's events, joins every event with the event it
-// derives from and with the events derived from it, and hands the finished
-// events to emit, grouped by account and ordered by (timestamp, log index,
-// id) within an account.
+// derives from and with the events derived from it, and hands the events
+// that have a line to emit, grouped by address.
 //
-// The join runs on disk: Base alone has 3.6 million events. The first sort
-// brings each event together with its derived events (by id); the second
-// brings each event together with the copy of its upstream event (by account
-// and position).
+// The join runs on disk: one chain alone has millions of events. The first
+// sort brings each event together with its derived events (by id); the
+// second brings each event together with the copy of its upstream event (by
+// address and position).
 func (c *chainImport) importEvents(
 	ctx context.Context,
-	emit func(address []byte, events [][]byte) error,
+	emit func(address []byte, events []*activity.Event) error,
 ) error {
 	sat, err := c.loadSatellites(ctx)
 	if err != nil {
 		return err
 	}
 
-	policy := c.imp.cfg.Events
 	byID := newSorter(c.dir, "events-by-id", c.imp.cfg.SortMemoryBytes)
 
 	defer byID.Close()
 
-	err = c.eachRow(ctx, "account_events", func(f *fields, lower uint64) error {
-		event, err := c.eventFromRow(f, lower, sat)
+	err = c.eachRow(ctx, "account_events", current(func(f *fields, lower uint64) error {
+		item, err := c.eventFromRow(f, lower, sat)
 		if err != nil {
 			return err
 		}
 
-		encoded, err := marshal.Marshal(event)
-		if err != nil {
-			return fmt.Errorf("encode event: %w", err)
-		}
+		_, hasLine := activity.KindOf(item.event.Type)
+		encoded := putRecord(item)
 
-		if !policy.EmbeddedOnly(event.GetType()) {
-			contract, _ := c.reg.Contract(event.GetAccount())
-			c.feed.add(feed.EntryOf(event.GetAccount(), contract.GetType(), event))
-		}
-
-		upstream := event.GetUpstreamRawId()
-
-		// An embedded-only event exists only inside its upstream event. One
-		// that names no upstream event has nowhere to go and stays an entry.
-		if !policy.EmbeddedOnly(event.GetType()) || upstream == "" {
-			if upstream == "" && policy.EmbeddedOnly(event.GetType()) {
-				c.report.anomaly(anomalyEmbedOnlyTopLevel)
-			}
-
-			if err := byID.Add(idSortKey(event.ID(), tagSelf), encoded); err != nil {
+		if hasLine {
+			if err := byID.Add(idSortKey(item.id, tagSelf), encoded); err != nil {
 				return err
 			}
+		} else {
+			c.report.skip("account_events", reasonNoLine, 1)
 		}
 
-		if upstream != "" {
-			return byID.Add(idSortKey(upstream, tagChild), encoded)
+		if item.upstream != "" && (hasLine || partOfUpstream[item.event.Type]) {
+			return byID.Add(idSortKey(item.upstream, tagChild), encoded)
 		}
 
 		return nil
-	})
+	}))
 	if err != nil {
 		return err
 	}
 
 	countUnused(c, "calls", sat.calls)
 	countUnused(c, "pass_through_funds_balances", sat.balances)
-	countUnused(c, "swap_diversifier_funds_balances", sat.swapBalances)
+	countUnused(c, "swap_diversifier_funds_balances", sat.swaps)
 
 	byPosition := newSorter(c.dir, "events-by-position", c.imp.cfg.SortMemoryBytes)
 
@@ -452,22 +660,25 @@ func (c *chainImport) importEvents(
 	return c.joinByPosition(ctx, byPosition, emit)
 }
 
-// joinByID walks the first sort. Per id it sees the event with that id (if
-// stored) followed by the events derived from it.
-func (c *chainImport) joinByID(ctx context.Context, byID, byPosition *sorter) error {
-	policy := c.imp.cfg.Events
+// stub returns what the line of another event needs of an event: its type,
+// its address and its values.
+func stub(event *activity.Event) *activity.Event {
+	return &activity.Event{
+		Type: event.Type, Account: event.Account, Block: event.Block, LogIndex: event.LogIndex,
+		Data: event.Data,
+	}
+}
 
+// joinByID walks the first sort. Per id it sees the event with that id
+// followed by the events derived from it.
+func (c *chainImport) joinByID(ctx context.Context, byID, byPosition *sorter) error {
 	var (
 		groupID  string
-		selves   []*spxpb.Event
-		children []*spxpb.Event
+		selves   []*record
+		children []*record
 	)
 
 	flush := func() error {
-		if len(selves) == 0 && len(children) == 0 {
-			return nil
-		}
-
 		defer func() {
 			selves = selves[:0]
 			children = children[:0]
@@ -478,20 +689,9 @@ func (c *chainImport) joinByID(ctx context.Context, byID, byPosition *sorter) er
 		}
 
 		if len(selves) == 0 {
-			// The upstream event is not stored. Embedded-only events would
-			// vanish with it, so they become entries of their own; the
-			// others already are entries and keep the upstream id as text.
 			for _, child := range children {
-				c.report.MissingUpstream[child.GetType().SubgraphName()]++
-
-				if !policy.EmbeddedOnly(child.GetType()) {
-					continue
-				}
-
-				c.report.anomaly(anomalyEmbedOnlyTopLevel)
-
-				if err := c.addPosition(byPosition, child, kindBase, child); err != nil {
-					return err
+				if _, hasLine := activity.KindOf(child.event.Type); hasLine {
+					c.report.anomaly(anomalyMissingUpstream)
 				}
 			}
 
@@ -500,51 +700,50 @@ func (c *chainImport) joinByID(ctx context.Context, byID, byPosition *sorter) er
 
 		parent := selves[0]
 
+		// The order of derived events is that of their logs, then of their
+		// ids: the dump's own order is arbitrary.
 		sort.SliceStable(children, func(i, j int) bool {
-			if children[i].GetLogIndex() != children[j].GetLogIndex() {
-				return children[i].GetLogIndex() < children[j].GetLogIndex()
+			if children[i].event.LogIndex != children[j].event.LogIndex {
+				return children[i].event.LogIndex < children[j].event.LogIndex
 			}
 
-			return children[i].ID() < children[j].ID()
+			return children[i].id < children[j].id
 		})
 
-		// Some derived events come in pairs that name each other's account:
-		// the two sides of a control transfer, the two sides of an NFT
-		// transfer. Each learns the other party here, where both are at hand.
+		upstream := stub(&parent.event)
+		upstream.Balances = parent.event.Balances
+
 		for _, child := range children {
-			if party := counterparty(child, children); party != nil {
-				child.Counterparty = party
+			parent.event.Children = append(parent.event.Children, stub(&child.event))
 
-				patch := &spxpb.Event{Counterparty: party}
-				if err := c.addPosition(byPosition, child, kindPatch, patch); err != nil {
-					return err
+			if _, hasLine := activity.KindOf(child.event.Type); !hasLine {
+				continue
+			}
+
+			// The two sides of a transfer name each other: the copy of the
+			// upstream event carries the other side along.
+			copied := *upstream
+
+			if other, ok := counterparts[child.event.Type]; ok {
+				for _, sibling := range children {
+					if sibling.event.Type == other {
+						copied.Children = append(copied.Children, stub(&sibling.event))
+					}
 				}
+			}
+
+			// The key is the child's position; the value the upstream event.
+			if err := byPosition.Add(positionKey(child, kindUpstream), putEvent(nil, &copied)); err != nil {
+				return err
 			}
 		}
 
-		if len(children) > 0 {
-			copyOfParent := embedded(parent, true)
-
-			for _, child := range children {
-				parent.Children = append(parent.Children, embedded(child, false))
-
-				if policy.EmbeddedOnly(child.GetType()) {
-					continue
-				}
-
-				if err := c.addPosition(byPosition, child, kindUpstream, copyOfParent); err != nil {
-					return err
-				}
-
-				c.report.EmbeddedUpstreams++
-			}
-
-			c.report.EmbeddedChildren += int64(len(children))
-			c.report.MaxChildren = max(c.report.MaxChildren, len(children))
-		}
+		c.report.MaxChildren = max(c.report.MaxChildren, len(children))
 
 		for _, self := range selves {
-			if err := c.addPosition(byPosition, self, kindBase, self); err != nil {
+			self.event.Children = parent.event.Children
+
+			if err := byPosition.Add(positionKey(self, kindBase), putEvent(nil, &self.event)); err != nil {
 				return err
 			}
 		}
@@ -575,15 +774,15 @@ func (c *chainImport) joinByID(ctx context.Context, byID, byPosition *sorter) er
 			groupID = id
 		}
 
-		event := &spxpb.Event{}
-		if err := proto.Unmarshal(value, event); err != nil {
-			return fmt.Errorf("importer: decode event: %w", err)
+		item, err := readRecord(value)
+		if err != nil {
+			return err
 		}
 
 		if tag == tagSelf {
-			selves = append(selves, event)
+			selves = append(selves, item)
 		} else {
-			children = append(children, event)
+			children = append(children, item)
 		}
 
 		return nil
@@ -595,59 +794,20 @@ func (c *chainImport) joinByID(ctx context.Context, byID, byPosition *sorter) er
 	return flush()
 }
 
-// addPosition adds payload to the second sort at the position of at.
-func (c *chainImport) addPosition(byPosition *sorter, at *spxpb.Event, kind byte, payload *spxpb.Event) error {
-	encoded, err := marshal.Marshal(payload)
-	if err != nil {
-		return fmt.Errorf("importer: encode event: %w", err)
-	}
-
-	return byPosition.Add(positionKey(at, at.ID(), kind), encoded)
-}
-
-// joinByPosition walks the second sort: per account, in order, each event
+// joinByPosition walks the second sort: per address, in order, each event
 // followed by the copy of its upstream event if it has one.
 func (c *chainImport) joinByPosition(
 	ctx context.Context,
 	byPosition *sorter,
-	emit func(address []byte, events [][]byte) error,
+	emit func(address []byte, events []*activity.Event) error,
 ) error {
 	var (
 		account    []byte
-		events     [][]byte
-		pending    *spxpb.Event
+		events     []*activity.Event
 		pendingKey []byte
 	)
 
-	finish := func() error {
-		if pending == nil {
-			return nil
-		}
-
-		// A top-level event belongs to the account whose object holds it.
-		pending.Account = nil
-
-		if pending.GetUpstreamEvent() != nil {
-			pending.UpstreamRawId = ""
-		}
-
-		encoded, err := marshal.Marshal(pending)
-		if err != nil {
-			return fmt.Errorf("importer: encode event: %w", err)
-		}
-
-		events = append(events, encoded)
-		pending = nil
-		c.report.Events++
-
-		return nil
-	}
-
-	flushAccount := func() error {
-		if err := finish(); err != nil {
-			return err
-		}
-
+	flush := func() error {
 		if len(events) == 0 {
 			return nil
 		}
@@ -667,49 +827,42 @@ func (c *chainImport) joinByPosition(
 			}
 		}
 
-		if len(key) < 38 {
+		if len(key) < positionKeyPrefix+2 {
 			return errors.New("importer: sort key is too short")
 		}
 
 		address, position, kind := key[:20], key[:len(key)-1], key[len(key)-1]
 
 		if !bytes.Equal(address, account) {
-			if err := flushAccount(); err != nil {
+			if err := flush(); err != nil {
 				return err
 			}
 
-			account = append([]byte(nil), address...)
+			account = bytes.Clone(address)
+			pendingKey = pendingKey[:0]
 		}
 
-		event := &spxpb.Event{}
-		if err := proto.Unmarshal(value, event); err != nil {
-			return fmt.Errorf("importer: decode event: %w", err)
+		d := &decoder{data: value}
+		event := d.event()
+
+		if d.err != nil {
+			return d.err
 		}
 
 		if kind == kindBase {
-			if err := finish(); err != nil {
-				return err
-			}
-
-			pending = event
+			events = append(events, event)
 			pendingKey = append(pendingKey[:0], position...)
 
 			return nil
 		}
 
-		if pending == nil || !bytes.Equal(position, pendingKey) {
-			c.report.anomaly(anomalyUpstreamWithoutRow)
+		if len(events) == 0 || !bytes.Equal(position, pendingKey) {
+			c.report.anomaly(anomalyUpstreamAlone)
 
 			return nil
 		}
 
-		if kind == kindPatch {
-			pending.Counterparty = event.GetCounterparty()
-
-			return nil
-		}
-
-		pending.UpstreamEvent = event
+		events[len(events)-1].Upstream = event
 
 		return nil
 	})
@@ -717,5 +870,5 @@ func (c *chainImport) joinByPosition(
 		return err
 	}
 
-	return flushAccount()
+	return flush()
 }

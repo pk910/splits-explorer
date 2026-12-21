@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -8,18 +9,20 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/sirupsen/logrus"
 	"golang.org/x/sync/errgroup"
 
-	"github.com/pk910/splits-explorer/indexer/account"
+	"github.com/pk910/splits-explorer/indexer/activity"
+	"github.com/pk910/splits-explorer/indexer/catalog"
 	"github.com/pk910/splits-explorer/indexer/chain"
-	"github.com/pk910/splits-explorer/indexer/journal"
-	"github.com/pk910/splits-explorer/indexer/registry"
-	"github.com/pk910/splits-explorer/indexer/spx"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/files"
+	"github.com/pk910/splits-explorer/indexer/ledger"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
+	"github.com/pk910/splits-explorer/indexer/status"
 	"github.com/pk910/splits-explorer/indexer/store"
 )
 
@@ -34,6 +37,9 @@ type importer struct {
 	log logrus.FieldLogger
 	cfg Config
 	st  store.Store
+	// warehouse is the address of the warehouse, which is the same on
+	// every chain.
+	warehouse []byte
 }
 
 var _ Importer = (*importer)(nil)
@@ -51,8 +57,17 @@ func New(log logrus.FieldLogger, cfg *Config, st store.Store) Importer {
 // to reuse.
 var ErrNoSplit = errors.New("importer: the work directory holds no finished split of the dump")
 
+// imported is a chain after its import: what the files over all chains need
+// of it.
+type imported struct {
+	info   chain.Info
+	feed   *ledger.Feed
+	tokens ledger.TokenSource
+	entry  status.Chain
+}
+
 func (i *importer) Run(ctx context.Context, input io.Reader) (*Report, error) {
-	report := &Report{Started: time.Now()}
+	report := &Report{Started: time.Now(), Shared: make(map[string]*KindStats, 2)}
 
 	if i.cfg.WorkDir == "" {
 		return nil, errors.New("importer: no work directory configured")
@@ -66,34 +81,19 @@ func (i *importer) Run(ctx context.Context, input io.Reader) (*Report, error) {
 		return nil, err
 	}
 
+	if err := i.findWarehouse(); err != nil {
+		return nil, err
+	}
+
 	var (
 		stats *splitStats
 		err   error
 	)
 
-	if i.cfg.CursorsOnly && i.cfg.FeedOnly {
-		return nil, errors.New("importer: choose one of cursors-only and feed-only")
-	}
-
-	if i.cfg.CursorsOnly {
-		return i.rewriteCursors(ctx, input, report)
-	}
-
-	if i.cfg.FeedOnly {
-		report, err := i.rewriteFeeds(ctx, input, report)
-		if err != nil {
-			return nil, err
-		}
-
-		report.Duration = time.Since(report.Started)
-
-		return report, nil
-	}
-
 	if input != nil {
 		i.log.Info("pass 1: splitting the dump by chain and table")
 
-		if stats, err = splitDump(ctx, input, i.cfg.WorkDir, false); err != nil {
+		if stats, err = splitDump(ctx, input, i.cfg.WorkDir); err != nil {
 			return nil, err
 		}
 	} else {
@@ -104,6 +104,7 @@ func (i *importer) Run(ctx context.Context, input io.Reader) (*Report, error) {
 		i.log.Info("pass 1 skipped: reusing the table files in the work directory")
 	}
 
+	report.Split = time.Since(report.Started)
 	report.RowsInDump = stats.Total
 	i.log.WithFields(logrus.Fields{"rows": stats.Total, "chains": len(stats.Rows)}).
 		Info("dump split")
@@ -113,30 +114,26 @@ func (i *importer) Run(ctx context.Context, input io.Reader) (*Report, error) {
 		return nil, err
 	}
 
+	done := make([]*imported, 0, len(chains))
+
 	for _, info := range chains {
-		chainReport, err := i.importChain(ctx, info, stats)
+		chainReport, result, err := i.importChain(ctx, info, stats)
 		if err != nil {
 			return nil, fmt.Errorf("importer: chain %s: %w", info.Name, err)
 		}
 
 		report.Chains = append(report.Chains, chainReport)
-
-		manifest, err := registry.ReadManifest(ctx, i.st)
-		if err != nil {
-			return nil, fmt.Errorf("importer: read manifest: %w", err)
-		}
-
-		manifest.SetChain(registry.ManifestChain{ID: info.ID, Name: info.Name, Frozen: info.Frozen})
-
-		if err := registry.WriteManifest(ctx, i.st, manifest); err != nil {
-			return nil, err
-		}
+		done = append(done, result)
 
 		if !i.cfg.KeepWork {
 			if err := os.RemoveAll(filepath.Join(i.cfg.WorkDir, info.Name)); err != nil {
 				return nil, fmt.Errorf("importer: remove work files: %w", err)
 			}
 		}
+	}
+
+	if err := i.writeShared(ctx, done, report); err != nil {
+		return nil, err
 	}
 
 	if !i.cfg.KeepWork {
@@ -150,54 +147,56 @@ func (i *importer) Run(ctx context.Context, input io.Reader) (*Report, error) {
 	return report, nil
 }
 
-// ErrChainIndexed is returned when the cursors of an import are to be
-// rewritten for a chain that the indexer has moved on since.
-var ErrChainIndexed = errors.New("importer: the chain was indexed after its import")
+// write stores one file. What browsers read is public and says how long it
+// may be cached: a file that is never written again for good, the status
+// for the shortest time. The indexer's own state is neither.
+func (i *importer) write(ctx context.Context, key string, body []byte, sealed bool) error {
+	opts := store.PutOptions{Public: !files.IsPrivate(key)}
 
-// rewriteCursors brings the cursors of imported chains up to date with what
-// the dump says, leaving every other object alone.
-func (i *importer) rewriteCursors(ctx context.Context, input io.Reader, report *Report) (*Report, error) {
-	if input == nil {
-		return nil, errors.New("importer: rewriting cursors needs the dump as input")
+	switch {
+	case !opts.Public:
+	case sealed:
+		opts.CacheControl = store.CacheSealed
+	case key == files.StatusKey:
+		opts.CacheControl = store.CacheStatus
+	default:
+		opts.CacheControl = store.CacheFile
 	}
 
-	stats, err := splitDump(ctx, input, i.cfg.WorkDir, true)
+	if _, err := i.st.Put(ctx, key, body, opts); err != nil {
+		return fmt.Errorf("importer: write %s: %w", key, err)
+	}
+
+	return nil
+}
+
+// findWarehouse takes the address of the warehouse from the chain
+// configurations, which must agree on it.
+func (i *importer) findWarehouse() error {
+	names, err := chain.ConfigNames()
 	if err != nil {
-		return nil, err
+		return err
 	}
 
-	report.RowsInDump = stats.Total
-
-	chains, err := i.selectChains(stats)
-	if err != nil {
-		return nil, err
-	}
-
-	for _, info := range chains {
-		cursor, err := registry.ReadCursor(ctx, i.st, info.ID)
+	for _, name := range names {
+		cfg, err := chain.LoadConfig(name)
 		if err != nil {
-			return nil, fmt.Errorf("importer: cursor of chain %s: %w", info.Name, err)
+			return err
 		}
 
-		if cursor.Batch != 0 || cursor.Block != stats.MaxBlock[info.Name] {
-			return nil, fmt.Errorf("%w: %s (cursor at block %d, batch %d)", ErrChainIndexed,
-				info.Name, cursor.Block, cursor.Batch)
+		address, _, ok := cfg.Address(chain.SourceSplitsWarehouse)
+		if !ok {
+			continue
 		}
 
-		cursor.BlockTime = stats.MaxTime[info.Name]
-
-		if err := registry.WriteCursor(ctx, i.st, info.ID, cursor); err != nil {
-			return nil, err
+		if i.warehouse != nil && !bytes.Equal(i.warehouse, address) {
+			return fmt.Errorf("importer: chain %s has its warehouse at another address than the others", name)
 		}
 
-		i.log.WithFields(logrus.Fields{
-			"chain": info.Name, "block": cursor.Block, "blockTime": cursor.BlockTime,
-		}).Info("cursor rewritten")
+		i.warehouse = address
 	}
 
-	report.Duration = time.Since(report.Started)
-
-	return report, nil
+	return nil
 }
 
 // selectChains returns the chains to import, ordered by chain id, with the
@@ -237,18 +236,18 @@ func (i *importer) selectChains(stats *splitStats) ([]chain.Info, error) {
 }
 
 // ErrJournalsPresent is returned when a chain to be imported already has
-// journal objects in the store.
+// journals in the store.
 var ErrJournalsPresent = errors.New("importer: the store already holds journals for this chain")
 
 var errStopListing = errors.New("stop listing")
 
 // checkNoJournals refuses to import a chain over a store in which the chain
-// was already indexed. The import resets the cursor to batch 0; the indexer's
-// recovery would then find the old journal of batch 1 and apply it to the
-// fresh data. Import into an empty prefix, or remove the chain's objects
+// was already indexed. The import sets the cursor to batch 0; the indexer
+// would then find the journal of an earlier batch 1 and apply it to the
+// imported files. Import into an empty store, or remove the chain's files
 // first.
 func (i *importer) checkNoJournals(ctx context.Context, info chain.Info) error {
-	prefix := fmt.Sprintf("%s%d/j/", spx.KeyPrefix, info.ID)
+	prefix := files.PrivatePrefix(info.ID) + "j/"
 
 	err := i.st.List(ctx, prefix, func(string) error { return errStopListing })
 	if errors.Is(err, errStopListing) {
@@ -258,45 +257,29 @@ func (i *importer) checkNoJournals(ctx context.Context, info chain.Info) error {
 	return err
 }
 
-type accountJob struct {
-	address []byte
-	state   *builder
-	events  [][]byte
-}
-
-func (i *importer) importChain(ctx context.Context, info chain.Info, stats *splitStats) (*ChainReport, error) {
+func (i *importer) importChain(
+	ctx context.Context,
+	info chain.Info,
+	stats *splitStats,
+) (*ChainReport, *imported, error) {
 	started := time.Now()
 	log := i.log.WithField("chain", info.Name)
 	report := newChainReport(info.Name, info.ID)
 	report.Frozen = info.Frozen
 	report.CursorBlock = stats.MaxBlock[info.Name]
+	report.CursorTime = stats.MaxTime[info.Name]
 
-	c := &chainImport{
-		imp:              i,
-		info:             info,
-		dir:              filepath.Join(i.cfg.WorkDir, info.Name),
-		report:           report,
-		accounts:         make(map[string]*builder, 1<<16),
-		reg:              registry.New(info.ID, i.cfg.RegistryRecordsPerChunk),
-		feed:             newFeedSeed(),
-		accountRecords:   make(map[string]*spxpb.Account, 1<<16),
-		distributed:      make(map[string][]*spxpb.TokenValue, 1<<12),
-		unknownOracles:   make(map[string]*spxpb.UnknownOracle, 8),
-		recipientAmounts: make(map[string]map[string]*spxpb.RecipientAmount, 1<<12),
-		splits:           make(map[string]*spxpb.Split, 1<<12),
-		waterfalls:       make(map[string]*spxpb.Waterfall, 16),
-		vestings:         make(map[string]*spxpb.Vesting, 64),
-		liquidSplits:     make(map[string]*spxpb.LiquidSplit, 16),
-		swappers:         make(map[string]*spxpb.Swapper, 64),
-		wallets:          make(map[string]*spxpb.PassThroughWallet, 16),
-		walletBalances:   make(map[string]*spxpb.PassThroughSwapBalance, 16),
-		uniOracles:       make(map[string]*spxpb.UniV3Oracle, 4),
-		clOracles:        make(map[string]*spxpb.ChainlinkOracle, 4),
-		clPairs:          make(map[string]*spxpb.ChainlinkPairDetail, 16),
-	}
+	c := newChainImport(i, info, report)
 
 	if err := i.checkNoJournals(ctx, info); err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+
+	// A chain the indexer follows has a configuration that names the two
+	// contracts balances are kept in.
+	if cfg, err := chain.LoadConfig(info.Name); err == nil {
+		c.splitMain, _, _ = cfg.Address(chain.SourceSplitMain)
+		c.warehouse, _, _ = cfg.Address(chain.SourceSplitsWarehouse)
 	}
 
 	if count := stats.Rows[info.Name][tableTransactions]; count > 0 {
@@ -307,17 +290,97 @@ func (i *importer) importChain(ctx context.Context, info chain.Info, stats *spli
 	log.Info("pass 2: loading state tables")
 
 	if err := c.loadState(ctx); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	log.WithField("addresses", len(c.accounts)).Info("pass 2: joining events and writing accounts")
+	report.Timings.State = time.Since(started)
 
+	log.WithField("addresses", len(c.addresses)).Info("pass 2: joining events and writing addresses")
+
+	c.feedSort = newSorter(c.dir, "feed", i.cfg.SortMemoryBytes)
+
+	defer c.feedSort.Close()
+
+	if err := c.writeAddresses(ctx, log); err != nil {
+		return nil, nil, err
+	}
+
+	// The second pass must have seen every row the first pass counted.
+	for table, count := range stats.Rows[info.Name] {
+		if report.RowsRead[table] != count {
+			return nil, nil, fmt.Errorf("table %s: first pass counted %d rows, second pass read %d",
+				table, count, report.RowsRead[table])
+		}
+	}
+
+	report.Timings.Addresses = time.Since(started) - report.Timings.State
+
+	feedStarted := time.Now()
+
+	feed, err := c.writeFeed(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	outputs, err := c.catalog.Files()
+	if err != nil {
+		return nil, nil, err
+	}
+
+	for n := range outputs {
+		if err := c.put(ctx, &outputs[n]); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	now := uint64(time.Now().Unix())
+
+	cursor, err := status.EncodeCursor(&status.Cursor{
+		Block: report.CursorBlock, BlockTime: report.CursorTime, Batch: 0, Time: now,
+		Frozen: info.Frozen, Catalog: c.catalog.Size(),
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+
+	key := files.CursorKey(info.ID)
+
+	// The cursor is written last: it says that the files of the chain are
+	// complete.
+	if err := i.write(ctx, key, cursor, false); err != nil {
+		return nil, nil, err
+	}
+
+	report.file(nameCursor, key, len(cursor), 0)
+	report.Timings.Feed = time.Since(feedStarted)
+	report.Timings.Total = time.Since(started)
+
+	log.WithFields(logrus.Fields{
+		"addresses": report.Addresses,
+		"lines":     report.Lines,
+		"files":     report.Objects,
+		"took":      report.Timings.Total.Round(time.Second).String(),
+	}).Info("chain imported")
+
+	return report, &imported{
+		info: info, feed: feed, tokens: c.tokens,
+		entry: status.Chain{
+			ID: info.ID, Name: info.Name, Block: report.CursorBlock, BlockTime: report.CursorTime,
+			CommitTime: now, Frozen: info.Frozen,
+		},
+	}, nil
+}
+
+// writeAddresses joins the events of the chain and writes the files of
+// every address: first those that have events, as the join hands them over,
+// then the rest.
+func (c *chainImport) writeAddresses(ctx context.Context, log logrus.FieldLogger) error {
 	var written atomic.Int64
 
 	group, groupCtx := errgroup.WithContext(ctx)
-	jobs := make(chan accountJob, i.cfg.Workers*2)
+	jobs := make(chan *accountJob, c.imp.cfg.Workers*2)
 
-	for range i.cfg.Workers {
+	for range c.imp.cfg.Workers {
 		group.Go(func() error {
 			for job := range jobs {
 				if err := c.writeAccount(groupCtx, job); err != nil {
@@ -325,7 +388,7 @@ func (i *importer) importChain(ctx context.Context, info chain.Info, stats *spli
 				}
 
 				if n := written.Add(1); n%20000 == 0 {
-					log.WithField("accounts", n).Info("accounts written")
+					log.WithField("addresses", n).Info("addresses written")
 				}
 			}
 
@@ -333,7 +396,7 @@ func (i *importer) importChain(ctx context.Context, info chain.Info, stats *spli
 		})
 	}
 
-	send := func(job accountJob) error {
+	send := func(job *accountJob) error {
 		select {
 		case jobs <- job:
 			return nil
@@ -343,24 +406,32 @@ func (i *importer) importChain(ctx context.Context, info chain.Info, stats *spli
 	}
 
 	produce := func() error {
-		err := c.importEvents(groupCtx, func(address []byte, events [][]byte) error {
-			state := c.accounts[string(address)]
-			delete(c.accounts, string(address))
+		seen := make(map[string]struct{}, len(c.addresses))
 
-			return send(accountJob{address: address, state: state, events: events})
+		err := c.importEvents(groupCtx, func(address []byte, events []*activity.Event) error {
+			seen[string(address)] = struct{}{}
+
+			return send(&accountJob{address: address, events: events})
 		})
 		if err != nil {
 			return err
 		}
 
-		// Addresses with state but no events.
-		for address, state := range c.accounts {
-			if err := send(accountJob{address: []byte(address), state: state}); err != nil {
-				return err
+		rest := make([]string, 0, len(c.addresses))
+
+		for address := range c.addresses {
+			if _, ok := seen[address]; !ok {
+				rest = append(rest, address)
 			}
 		}
 
-		c.accounts = nil
+		sort.Strings(rest)
+
+		for _, address := range rest {
+			if err := send(&accountJob{address: []byte(address)}); err != nil {
+				return err
+			}
+		}
 
 		return nil
 	}
@@ -370,120 +441,166 @@ func (i *importer) importChain(ctx context.Context, info chain.Info, stats *spli
 	close(jobs)
 
 	if err := group.Wait(); err != nil {
-		return nil, err
+		return err
 	}
 
 	if produceErr != nil {
-		return nil, produceErr
+		return produceErr
 	}
 
-	// The second pass must have seen every row the first pass counted.
-	for table, count := range stats.Rows[info.Name] {
-		if report.RowsRead[table] != count {
-			return nil, fmt.Errorf("table %s: first pass counted %d rows, second pass read %d",
-				table, count, report.RowsRead[table])
-		}
-	}
-
-	mutations, err := c.reg.Commit(0)
-	if err != nil {
-		return nil, err
-	}
-
-	// The activity feed starts with the chain's newest entries; older
-	// history stays reachable through the account pages.
-	feedMutations, err := c.feed.mutations(info.ID)
-	if err != nil {
-		return nil, err
-	}
-
-	mutations = append(mutations, feedMutations...)
-
-	for _, m := range mutations {
-		if err := c.put(ctx, m); err != nil {
-			return nil, err
-		}
-	}
-
-	cursor := &registry.Cursor{
-		Block: report.CursorBlock, BlockTime: stats.MaxTime[info.Name], Batch: 0, Time: time.Now().UTC().Truncate(time.Second),
-		Frozen: info.Frozen,
-	}
-
-	if err := registry.WriteCursor(ctx, i.st, info.ID, cursor); err != nil {
-		return nil, err
-	}
-
-	report.object(fmt.Sprintf("v1/%d/cursor", info.ID), 0, 0, 0)
-	report.Duration = time.Since(started)
-
-	log.WithFields(logrus.Fields{
-		"accounts": written.Load(),
-		"events":   report.Events,
-		"took":     report.Duration.Round(time.Second).String(),
-	}).Info("chain imported")
-
-	return report, nil
-}
-
-// put writes one mutation of the import. Everything the import writes is a
-// whole object: the store is empty for this chain.
-func (c *chainImport) put(ctx context.Context, m journal.Mutation) error {
-	if m.Op != journal.OpReplace {
-		return fmt.Errorf("importer: unexpected append to %s during an import", m.Key)
-	}
-
-	_, err := c.imp.st.Put(ctx, m.Key, m.Data,
-		store.PutOptions{CacheControl: m.CacheControl, Public: m.Public})
-	if err != nil {
-		return fmt.Errorf("importer: write %s: %w", m.Key, err)
-	}
-
-	limits := c.imp.cfg.Limits
-	c.report.object(m.Key, len(m.Data), limits.HeadTargetBytes, limits.HeadHardCapBytes)
+	c.report.Addresses = written.Load()
 
 	return nil
 }
 
-// writeAccount builds one account from its state, relations and events and
-// writes its objects.
-func (c *chainImport) writeAccount(ctx context.Context, job accountJob) error {
-	file := account.New(c.info.ID, job.address, c.imp.cfg.Limits)
+// reader reads files of a store.
+type reader struct {
+	st store.Store
+}
 
-	if job.state != nil {
-		for _, record := range job.state.records {
-			file.Set(record)
-		}
+var _ ledger.Reader = reader{}
 
-		for _, rel := range job.state.rels {
-			file.AddRelation(rel)
-		}
+func (r reader) Read(ctx context.Context, key string) ([]byte, bool, error) {
+	data, _, err := r.st.Get(ctx, key)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, false, nil
 	}
 
-	for _, event := range job.events {
-		file.EmitEncoded(event)
-	}
-
-	result, err := file.Commit(0)
 	if err != nil {
-		return fmt.Errorf("importer: account %x: %w", job.address, err)
+		return nil, false, err
 	}
 
-	eventChunks := 0
+	return data, true, nil
+}
 
-	for _, m := range result.Mutations {
-		if kindOfKey(m.Key) == KindEventChunk {
-			eventChunks++
-		}
+// catalogTokens is the token source of a chain that was imported by an
+// earlier run: its catalog.
+type catalogTokens struct {
+	catalog *catalog.Catalog
+}
 
-		if err := c.put(ctx, m); err != nil {
-			return err
-		}
+func (t catalogTokens) Token(_ context.Context, address []byte) (*splitspb.Token, error) {
+	token, _ := t.catalog.Token(address)
+
+	return token, nil
+}
+
+// earlier returns the chains the store holds from earlier runs, as far as
+// this run did not import them again.
+func (i *importer) earlier(ctx context.Context, done []*imported) ([]*imported, error) {
+	data, _, err := i.st.Get(ctx, files.StatusKey)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
 	}
 
-	c.report.mu.Lock()
-	c.report.AccountsByEventChunks[chunkClass(eventChunks)]++
-	c.report.mu.Unlock()
+	if err != nil {
+		return nil, fmt.Errorf("importer: read %s: %w", files.StatusKey, err)
+	}
+
+	stored, err := status.Decode(data)
+	if err != nil {
+		return nil, err
+	}
+
+	fresh := make(map[uint64]bool, len(done))
+	for _, item := range done {
+		fresh[item.info.ID] = true
+	}
+
+	source := reader{st: i.st}
+	out := make([]*imported, 0, len(stored.Chains))
+
+	for _, entry := range stored.Chains {
+		if fresh[entry.ID] {
+			continue
+		}
+
+		raw, found, err := source.Read(ctx, files.CursorKey(entry.ID))
+		if err != nil || !found {
+			return nil, fmt.Errorf("importer: cursor of chain %s: found %t: %w", entry.Name, found, err)
+		}
+
+		cursor, err := status.DecodeCursor(raw)
+		if err != nil {
+			return nil, err
+		}
+
+		known, err := catalog.Load(ctx, source, entry.ID, cursor.Catalog)
+		if err != nil {
+			return nil, err
+		}
+
+		feed, err := ledger.LoadFeed(ctx, source, entry.ID)
+		if err != nil {
+			return nil, err
+		}
+
+		out = append(out, &imported{
+			info: chain.Info{ID: entry.ID, Name: entry.Name, Frozen: entry.Frozen},
+			feed: feed, tokens: catalogTokens{catalog: known}, entry: entry,
+		})
+	}
+
+	return out, nil
+}
+
+// writeShared writes the files that belong to no chain: the feed over all
+// chains and the status. Chains an earlier run imported stay in both.
+func (i *importer) writeShared(ctx context.Context, done []*imported, report *Report) error {
+	kept, err := i.earlier(ctx, done)
+	if err != nil {
+		return err
+	}
+
+	all := append(append([]*imported(nil), done...), kept...)
+	sort.Slice(all, func(a, b int) bool { return all[a].info.ID < all[b].info.ID })
+
+	feeds := make([]*ledger.Feed, 0, len(all))
+	sources := make(map[uint64]ledger.TokenSource, len(all))
+	entries := make([]status.Chain, 0, len(all))
+
+	for _, item := range all {
+		feeds = append(feeds, item.feed)
+		sources[item.info.ID] = item.tokens
+		entries = append(entries, item.entry)
+	}
+
+	var mu sync.Mutex
+
+	count := func(name, key string, size int) {
+		mu.Lock()
+		defer mu.Unlock()
+
+		stats := report.Shared[name]
+		if stats == nil {
+			stats = &KindStats{}
+			report.Shared[name] = stats
+		}
+
+		stats.add(key, size, 0)
+	}
+
+	feed, err := ledger.GlobalFeed(ctx, feeds, func(id uint64) ledger.TokenSource { return sources[id] })
+	if err != nil {
+		return err
+	}
+
+	if err := i.write(ctx, feed.Key, feed.Body, false); err != nil {
+		return err
+	}
+
+	count(feedKind, feed.Key, len(feed.Body))
+
+	encoded, err := status.Encode(entries)
+	if err != nil {
+		return err
+	}
+
+	if err := i.write(ctx, files.StatusKey, encoded, false); err != nil {
+		return err
+	}
+
+	count(nameStatus, files.StatusKey, len(encoded))
 
 	return nil
 }

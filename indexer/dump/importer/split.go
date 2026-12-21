@@ -57,7 +57,7 @@ type tableWriter struct {
 // into one file per chain and table under dir, each a COPY block of its own.
 // Tables arrive in table order, not chain order, so this is what lets the
 // second pass work one chain at a time.
-func splitDump(ctx context.Context, input io.Reader, dir string, statsOnly bool) (*splitStats, error) {
+func splitDump(ctx context.Context, input io.Reader, dir string) (*splitStats, error) {
 	stats := &splitStats{
 		Rows:     make(map[string]map[string]int64, 16),
 		MaxBlock: make(map[string]uint64, 16),
@@ -176,7 +176,7 @@ func splitDump(ctx context.Context, input io.Reader, dir string, statsOnly bool)
 			}
 		}
 
-		if statsOnly || table.Name == tableTransactions {
+		if table.Name == tableTransactions {
 			continue
 		}
 
@@ -200,10 +200,6 @@ func splitDump(ctx context.Context, input io.Reader, dir string, statsOnly bool)
 
 	if err := closeAll(); err != nil {
 		return nil, fmt.Errorf("importer: write table file: %w", err)
-	}
-
-	if statsOnly {
-		return stats, nil
 	}
 
 	marker, err := json.Marshal(stats)

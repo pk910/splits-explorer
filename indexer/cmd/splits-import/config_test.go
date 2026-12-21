@@ -14,18 +14,28 @@ func TestExampleConfigLoads(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, cfg.Store.PathStyle)
 	assert.NotEmpty(t, cfg.Import.WorkDir)
+	assert.Equal(t, 64, cfg.Import.Workers)
 	assert.InDelta(t, 200, cfg.Store.WritesPerSecond, 0)
-
-	policy, err := cfg.Events.Policy()
-	require.NoError(t, err)
-	assert.Len(t, policy.Drop, 2)
 }
 
-// The settings of the running indexer are not this binary's.
-func TestConfigRefusesIndexerSettings(t *testing.T) {
+// A key the file format does not have is refused, not ignored.
+func TestConfigRefusesUnknownKeys(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "c.yaml")
 	require.NoError(t, os.WriteFile(path, []byte("store: {type: fs, path: x}\nchains: {mainnet: {}}\n"), 0o600))
 
 	_, err := loadConfig(path)
 	require.ErrorContains(t, err, "chains")
+
+	_, err = loadConfig("")
+	require.ErrorContains(t, err, "--config")
+}
+
+func TestWritesPerSecondHasTwoSpellings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c.yaml")
+	require.NoError(t, os.WriteFile(path,
+		[]byte("store: {type: fs, path: x, writesPerSecond: 5}\nwritesPerSecond: 9\n"), 0o600))
+
+	cfg, err := loadConfig(path)
+	require.NoError(t, err)
+	assert.InDelta(t, 9, cfg.Store.WritesPerSecond, 0)
 }

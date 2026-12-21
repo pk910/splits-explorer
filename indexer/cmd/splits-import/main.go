@@ -56,7 +56,7 @@ func newRootCommand(log *logrus.Logger) *cobra.Command {
 	}
 
 	root.PersistentFlags().StringVar(&level, "log-level", "info", "log level (debug, info, warn, error)")
-	root.AddCommand(newImportCommand(log), newVerifyCommand(log), newGoldenCommand(log))
+	root.AddCommand(newImportCommand(log))
 
 	return root
 }

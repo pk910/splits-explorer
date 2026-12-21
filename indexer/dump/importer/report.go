@@ -4,66 +4,98 @@ import (
 	"fmt"
 	"io"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 )
 
-// Object kinds as the report names them.
+// Names of the files that are no kind of package files.
 const (
-	KindHead          = "account head"
-	KindEventChunk    = "event chunk"
-	KindRelationChunk = "relation chunk"
-	KindLargeState    = "large state object"
-	KindRegistryHead  = "registry head"
-	KindRegistryChunk = "registry chunk"
-	KindCursor        = "cursor"
-	KindManifest      = "manifest"
-	KindFeedHead      = "feed head"
-	KindFeedChunk     = "feed chunk"
-	KindOther         = "other"
+	nameCursor = "cursor"
+	nameStatus = "status"
 )
 
-// kindOfKey classifies a store key by its shape.
-func kindOfKey(key string) string {
-	parts := strings.Split(key, "/")
+// largestKept is the number of largest files the report lists per kind.
+const largestKept = 10
 
-	switch {
-	case key == "v1/manifest":
-		return KindManifest
-	case len(parts) == 3 && parts[2] == "cursor":
-		return KindCursor
-	case len(parts) == 3 && parts[2] == "feed":
-		return KindFeedHead
-	case len(parts) == 4 && parts[2] == "feed":
-		return KindFeedChunk
-	case len(parts) == 4 && parts[2] == "reg":
-		return KindRegistryHead
-	case len(parts) == 5 && parts[2] == "reg":
-		return KindRegistryChunk
-	case len(parts) == 4 && parts[2] == "a":
-		return KindHead
-	case len(parts) == 6 && parts[2] == "a" && parts[4] == "e":
-		return KindEventChunk
-	case len(parts) == 6 && parts[2] == "a" && parts[4] == "r":
-		return KindRelationChunk
-	case len(parts) == 6 && parts[2] == "a" && parts[4] == "s":
-		return KindLargeState
-	default:
-		return KindOther
-	}
-}
-
-// ObjectStats counts objects and their bytes.
-type ObjectStats struct {
-	Count int64 `json:"count"`
-	Bytes int64 `json:"bytes"`
-}
-
-// SizedKey is a store key with the size of its object.
+// SizedKey is a key with the size of its file as stored.
 type SizedKey struct {
 	Key   string `json:"key"`
 	Bytes int    `json:"bytes"`
+}
+
+// KindStats is what was written of one kind of file.
+type KindStats struct {
+	Files int64 `json:"files"`
+	Bytes int64 `json:"bytes"`
+	// Target is the size the kind aims at; zero if it has none. AboveTarget
+	// counts the files that are larger.
+	Target      int   `json:"target,omitempty"`
+	AboveTarget int64 `json:"aboveTarget"`
+	// Largest are the largest files, the largest first.
+	Largest []SizedKey `json:"largest"`
+}
+
+func (k *KindStats) add(key string, size, target int) {
+	k.Files++
+	k.Bytes += int64(size)
+	k.Target = target
+
+	if target > 0 && size > target {
+		k.AboveTarget++
+	}
+
+	k.Largest = pushLargest(k.Largest, SizedKey{Key: key, Bytes: size})
+}
+
+func pushLargest(list []SizedKey, item SizedKey) []SizedKey {
+	if len(list) == largestKept && item.Bytes <= list[len(list)-1].Bytes {
+		return list
+	}
+
+	list = append(list, item)
+	sort.SliceStable(list, func(i, j int) bool {
+		if list[i].Bytes != list[j].Bytes {
+			return list[i].Bytes > list[j].Bytes
+		}
+
+		return list[i].Key < list[j].Key
+	})
+
+	if len(list) > largestKept {
+		list = list[:largestKept]
+	}
+
+	return list
+}
+
+func mergeKinds(into map[string]*KindStats, from map[string]*KindStats) {
+	for name, stats := range from {
+		sum := into[name]
+		if sum == nil {
+			sum = &KindStats{}
+			into[name] = sum
+		}
+
+		sum.Files += stats.Files
+		sum.Bytes += stats.Bytes
+		sum.Target = stats.Target
+		sum.AboveTarget += stats.AboveTarget
+
+		for _, item := range stats.Largest {
+			sum.Largest = pushLargest(sum.Largest, item)
+		}
+	}
+}
+
+// Timings say how long the parts of a chain's import took.
+type Timings struct {
+	// State: reading the state tables into memory.
+	State time.Duration `json:"state"`
+	// Addresses: joining the events and writing the files of every address.
+	Addresses time.Duration `json:"addresses"`
+	// Feed: writing the chain's feed, catalog and cursor.
+	Feed  time.Duration `json:"feed"`
+	Total time.Duration `json:"total"`
 }
 
 // ChainReport is what the import of one chain did.
@@ -71,8 +103,10 @@ type ChainReport struct {
 	Name    string `json:"name"`
 	ChainID uint64 `json:"chainId"`
 	Frozen  bool   `json:"frozen"`
-	// CursorBlock is the highest block of the chain in the dump.
+	// CursorBlock is the highest block of the chain in the dump, CursorTime
+	// the time of its latest activity.
 	CursorBlock uint64 `json:"cursorBlock"`
+	CursorTime  uint64 `json:"cursorTime"`
 
 	// RowsRead counts the dump rows per table.
 	RowsRead map[string]int64 `json:"rowsRead"`
@@ -80,60 +114,46 @@ type ChainReport struct {
 	// reason.
 	RowsSkipped map[string]map[string]int64 `json:"rowsSkipped"`
 
-	// Objects counts the objects written, per kind.
-	Objects map[string]*ObjectStats `json:"objects"`
-	// LargestHeads are the biggest account heads.
-	LargestHeads []SizedKey `json:"largestHeads"`
-	// LargestObjects are the biggest objects of any kind.
-	LargestObjects []SizedKey `json:"largestObjects"`
-	// HeadsOverTarget and HeadsOverHardCap count heads above the limits.
-	HeadsOverTarget  int64 `json:"headsOverTarget"`
-	HeadsOverHardCap int64 `json:"headsOverHardCap"`
-	// AccountsByEventChunks counts accounts by their number of sealed event
-	// chunks, in the classes "0", "1", "2-9", "10-99", "100+".
-	AccountsByEventChunks map[string]int64 `json:"accountsByEventChunks"`
+	// Kinds says what was written, per kind of file.
+	Kinds map[string]*KindStats `json:"kinds"`
+	// Objects and Bytes are the totals over all kinds.
+	Objects int64 `json:"objects"`
+	Bytes   int64 `json:"bytes"`
+	// TooLarge lists the files that exceed the hard limit of their kind and
+	// were not written.
+	TooLarge []string `json:"tooLarge,omitempty"`
 
+	// Accounts, Contracts and Tokens count rows of the dump; Addresses the
+	// addresses that got files; Lines the lines of their logs; FeedLines
+	// the lines of the chain's feed.
 	Accounts  int64 `json:"accounts"`
 	Contracts int64 `json:"contracts"`
 	Tokens    int64 `json:"tokens"`
-
-	// Events counts the events written as entries of their own.
-	Events int64 `json:"events"`
-	// EmbeddedChildren and EmbeddedUpstreams count the copies of events
-	// stored inside other events.
-	EmbeddedChildren  int64 `json:"embeddedChildren"`
-	EmbeddedUpstreams int64 `json:"embeddedUpstreams"`
-	// MaxChildren is the highest number of children of one event.
+	Addresses int64 `json:"addresses"`
+	Lines     int64 `json:"lines"`
+	FeedLines int64 `json:"feedLines"`
+	// AddressesByChunks counts addresses by the number of their activity
+	// chunks, in the classes "0", "1", "2-9", "10-99", "100+".
+	AddressesByChunks map[string]int64 `json:"addressesByChunks"`
+	// MaxChildren is the highest number of events derived from one event.
 	MaxChildren int `json:"maxChildren"`
-
-	// EventIDFallbacks counts, per id shape, the event ids that could not be
-	// rebuilt from their parts and are stored verbatim.
-	EventIDFallbacks map[string]int64 `json:"eventIdFallbacks"`
-	// EventDataFallbacks counts the events whose data string is stored
-	// verbatim.
-	EventDataFallbacks int64 `json:"eventDataFallbacks"`
-	// MissingUpstream counts, per event type, the events whose upstream
-	// event is not in the store; they keep its id as a string.
-	MissingUpstream map[string]int64 `json:"missingUpstream"`
-	// Anomalies counts other irregularities by description.
+	// Anomalies counts irregularities of the dump by description.
 	Anomalies map[string]int64 `json:"anomalies"`
 
-	Duration time.Duration `json:"duration"`
+	Timings Timings `json:"timings"`
 
 	mu sync.Mutex
 }
 
 func newChainReport(name string, chainID uint64) *ChainReport {
 	return &ChainReport{
-		Name:                  name,
-		ChainID:               chainID,
-		RowsRead:              make(map[string]int64, 40),
-		RowsSkipped:           make(map[string]map[string]int64, 8),
-		Objects:               make(map[string]*ObjectStats, 8),
-		AccountsByEventChunks: make(map[string]int64, 5),
-		EventIDFallbacks:      make(map[string]int64, 4),
-		MissingUpstream:       make(map[string]int64, 4),
-		Anomalies:             make(map[string]int64, 4),
+		Name:              name,
+		ChainID:           chainID,
+		RowsRead:          make(map[string]int64, 40),
+		RowsSkipped:       make(map[string]map[string]int64, 8),
+		Kinds:             make(map[string]*KindStats, 12),
+		AddressesByChunks: make(map[string]int64, 5),
+		Anomalies:         make(map[string]int64, 4),
 	}
 }
 
@@ -157,52 +177,20 @@ func (r *ChainReport) anomaly(what string) {
 	r.Anomalies[what]++
 }
 
-const topN = 20
-
-func pushTop(list []SizedKey, item SizedKey) []SizedKey {
-	if len(list) == topN && item.Bytes <= list[len(list)-1].Bytes {
-		return list
-	}
-
-	list = append(list, item)
-	sort.Slice(list, func(i, j int) bool { return list[i].Bytes > list[j].Bytes })
-
-	if len(list) > topN {
-		list = list[:topN]
-	}
-
-	return list
-}
-
-func (r *ChainReport) object(key string, size, headTarget, headHardCap int) {
-	kind := kindOfKey(key)
-
+// file counts one file that was written.
+func (r *ChainReport) file(kind, key string, size, target int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	stats := r.Objects[kind]
+	stats := r.Kinds[kind]
 	if stats == nil {
-		stats = &ObjectStats{}
-		r.Objects[kind] = stats
+		stats = &KindStats{}
+		r.Kinds[kind] = stats
 	}
 
-	stats.Count++
-	stats.Bytes += int64(size)
-	r.LargestObjects = pushTop(r.LargestObjects, SizedKey{Key: key, Bytes: size})
-
-	if kind != KindHead {
-		return
-	}
-
-	r.LargestHeads = pushTop(r.LargestHeads, SizedKey{Key: key, Bytes: size})
-
-	if size > headTarget {
-		r.HeadsOverTarget++
-	}
-
-	if size > headHardCap {
-		r.HeadsOverHardCap++
-	}
+	stats.add(key, size, target)
+	r.Objects++
+	r.Bytes += int64(size)
 }
 
 func chunkClass(chunks int) string {
@@ -224,76 +212,67 @@ func chunkClass(chunks int) string {
 type Report struct {
 	Started  time.Time     `json:"started"`
 	Duration time.Duration `json:"duration"`
+	// Split is the time the first pass took: distributing the rows of the
+	// dump by chain and table.
+	Split time.Duration `json:"split"`
 	// RowsInDump is the number of rows the dump holds, over all chains,
 	// whether or not they were imported in this run.
 	RowsInDump int64          `json:"rowsInDump"`
 	Chains     []*ChainReport `json:"chains"`
+	// Shared are the files that belong to no chain: the feed over all
+	// chains and the status.
+	Shared map[string]*KindStats `json:"shared"`
 }
 
-// Totals sums the per-chain numbers.
+// Totals sums the per-chain numbers and the shared files.
 func (r *Report) Totals() *ChainReport {
-	total := newChainReport("all chains", 0)
+	sum := newChainReport("all chains", 0)
+
+	mergeKinds(sum.Kinds, r.Shared)
+
+	for _, stats := range r.Shared {
+		sum.Objects += stats.Files
+		sum.Bytes += stats.Bytes
+	}
 
 	for _, chain := range r.Chains {
 		for table, count := range chain.RowsRead {
-			total.RowsRead[table] += count
+			sum.RowsRead[table] += count
 		}
 
 		for table, reasons := range chain.RowsSkipped {
 			for reason, count := range reasons {
-				total.skip(table, reason, count)
+				sum.skip(table, reason, count)
 			}
 		}
 
-		for kind, stats := range chain.Objects {
-			sum := total.Objects[kind]
-			if sum == nil {
-				sum = &ObjectStats{}
-				total.Objects[kind] = sum
-			}
+		mergeKinds(sum.Kinds, chain.Kinds)
 
-			sum.Count += stats.Count
-			sum.Bytes += stats.Bytes
-		}
-
-		for _, item := range chain.LargestHeads {
-			total.LargestHeads = pushTop(total.LargestHeads, item)
-		}
-
-		for _, item := range chain.LargestObjects {
-			total.LargestObjects = pushTop(total.LargestObjects, item)
-		}
-
-		for class, count := range chain.AccountsByEventChunks {
-			total.AccountsByEventChunks[class] += count
-		}
-
-		for shape, count := range chain.EventIDFallbacks {
-			total.EventIDFallbacks[shape] += count
-		}
-
-		for typ, count := range chain.MissingUpstream {
-			total.MissingUpstream[typ] += count
+		for class, count := range chain.AddressesByChunks {
+			sum.AddressesByChunks[class] += count
 		}
 
 		for what, count := range chain.Anomalies {
-			total.Anomalies[what] += count
+			sum.Anomalies[what] += count
 		}
 
-		total.HeadsOverTarget += chain.HeadsOverTarget
-		total.HeadsOverHardCap += chain.HeadsOverHardCap
-		total.Accounts += chain.Accounts
-		total.Contracts += chain.Contracts
-		total.Tokens += chain.Tokens
-		total.Events += chain.Events
-		total.EmbeddedChildren += chain.EmbeddedChildren
-		total.EmbeddedUpstreams += chain.EmbeddedUpstreams
-		total.EventDataFallbacks += chain.EventDataFallbacks
-		total.MaxChildren = max(total.MaxChildren, chain.MaxChildren)
-		total.Duration += chain.Duration
+		sum.TooLarge = append(sum.TooLarge, chain.TooLarge...)
+		sum.Objects += chain.Objects
+		sum.Bytes += chain.Bytes
+		sum.Accounts += chain.Accounts
+		sum.Contracts += chain.Contracts
+		sum.Tokens += chain.Tokens
+		sum.Addresses += chain.Addresses
+		sum.Lines += chain.Lines
+		sum.FeedLines += chain.FeedLines
+		sum.MaxChildren = max(sum.MaxChildren, chain.MaxChildren)
+		sum.Timings.State += chain.Timings.State
+		sum.Timings.Addresses += chain.Timings.Addresses
+		sum.Timings.Feed += chain.Timings.Feed
+		sum.Timings.Total += chain.Timings.Total
 	}
 
-	return total
+	return sum
 }
 
 func sumValues[K comparable](m map[K]int64) int64 {
@@ -328,7 +307,7 @@ func (p *printer) f(format string, args ...any) {
 	}
 }
 
-func (r *ChainReport) writeText(w *printer, detail bool) {
+func (r *ChainReport) writeText(w *printer, largest bool) {
 	var skipped int64
 	for _, reasons := range r.RowsSkipped {
 		skipped += sumValues(reasons)
@@ -336,29 +315,35 @@ func (r *ChainReport) writeText(w *printer, detail bool) {
 
 	w.f("rows read %d, skipped %d, accounts %d, contracts %d, tokens %d\n",
 		sumValues(r.RowsRead), skipped, r.Accounts, r.Contracts, r.Tokens)
-	w.f("events %d (+ %d embedded children, %d embedded upstream copies; "+
-		"most children on one event: %d)\n",
-		r.Events, r.EmbeddedChildren, r.EmbeddedUpstreams, r.MaxChildren)
+	w.f("addresses %d, lines %d, feed lines %d (most events derived from one event: %d)\n",
+		r.Addresses, r.Lines, r.FeedLines, r.MaxChildren)
+	w.f("timings: state %s, addresses %s, feed %s, total %s\n",
+		r.Timings.State.Round(time.Millisecond), r.Timings.Addresses.Round(time.Millisecond),
+		r.Timings.Feed.Round(time.Millisecond), r.Timings.Total.Round(time.Millisecond))
 
-	var objects, bytes int64
+	w.f("files by kind:\n")
 
-	w.f("objects by kind:\n")
+	for _, kind := range sortedKeys(r.Kinds) {
+		stats := r.Kinds[kind]
+		w.f("  %-16s %9d files %14d bytes", kind, stats.Files, stats.Bytes)
 
-	for _, kind := range sortedKeys(r.Objects) {
-		stats := r.Objects[kind]
-		objects += stats.Count
-		bytes += stats.Bytes
-		w.f("  %-20s %9d objects %14d bytes\n", kind, stats.Count, stats.Bytes)
+		if stats.Target > 0 {
+			w.f("  above %d bytes: %d", stats.Target, stats.AboveTarget)
+		}
+
+		w.f("\n")
 	}
 
-	w.f("  %-20s %9d objects %14d bytes\n", "total", objects, bytes)
-	w.f("heads over target size: %d, over hard cap: %d\n",
-		r.HeadsOverTarget, r.HeadsOverHardCap)
+	w.f("  %-16s %9d files %14d bytes\n", "total", r.Objects, r.Bytes)
 
-	w.f("accounts by sealed event chunks:")
+	for _, key := range r.TooLarge {
+		w.f("not written, above the hard limit: %s\n", key)
+	}
+
+	w.f("addresses by activity chunks:")
 
 	for _, class := range []string{"0", "1", "2-9", "10-99", "100+"} {
-		w.f("  %s: %d", class, r.AccountsByEventChunks[class])
+		w.f("  %s: %d", class, r.AddressesByChunks[class])
 	}
 
 	w.f("\n")
@@ -368,42 +353,25 @@ func (r *ChainReport) writeText(w *printer, detail bool) {
 
 		for _, table := range sortedKeys(r.RowsSkipped) {
 			for _, reason := range sortedKeys(r.RowsSkipped[table]) {
-				w.f("  %-36s %9d  %s\n", table, r.RowsSkipped[table][reason], reason)
+				w.f("  %-40s %9d  %s\n", table, r.RowsSkipped[table][reason], reason)
 			}
 		}
-	}
-
-	w.f("event ids stored verbatim (round trip failed): %d\n", sumValues(r.EventIDFallbacks))
-
-	for _, shape := range sortedKeys(r.EventIDFallbacks) {
-		w.f("  %-36s %9d\n", shape, r.EventIDFallbacks[shape])
-	}
-
-	w.f("event data stored verbatim: %d\n", r.EventDataFallbacks)
-	w.f("events whose upstream event is not stored: %d\n", sumValues(r.MissingUpstream))
-
-	for _, typ := range sortedKeys(r.MissingUpstream) {
-		w.f("  %-36s %9d\n", typ, r.MissingUpstream[typ])
 	}
 
 	for _, what := range sortedKeys(r.Anomalies) {
 		w.f("anomaly: %s: %d\n", what, r.Anomalies[what])
 	}
 
-	if !detail {
+	if !largest {
 		return
 	}
 
-	w.f("largest heads:\n")
+	for _, kind := range sortedKeys(r.Kinds) {
+		w.f("largest files of kind %q:\n", kind)
 
-	for _, item := range r.LargestHeads {
-		w.f("  %9d  %s\n", item.Bytes, item.Key)
-	}
-
-	w.f("largest objects:\n")
-
-	for _, item := range r.LargestObjects {
-		w.f("  %9d  %s\n", item.Bytes, item.Key)
+		for _, item := range r.Kinds[kind].Largest {
+			w.f("  %9d  %s\n", item.Bytes, item.Key)
+		}
 	}
 }
 
@@ -411,8 +379,8 @@ func (r *ChainReport) writeText(w *printer, detail bool) {
 func (r *Report) WriteText(out io.Writer) error {
 	w := &printer{w: out}
 
-	w.f("import started %s, took %s\n", r.Started.UTC().Format(time.RFC3339),
-		r.Duration.Round(time.Second))
+	w.f("import started %s, took %s (first pass %s)\n", r.Started.UTC().Format(time.RFC3339),
+		r.Duration.Round(time.Second), r.Split.Round(time.Second))
 	w.f("rows in the dump: %d\n\n", r.RowsInDump)
 
 	w.f("== all chains ==\n")
@@ -420,8 +388,7 @@ func (r *Report) WriteText(out io.Writer) error {
 
 	for _, chain := range r.Chains {
 		w.f("\n== %s (chain %d) ==\n", chain.Name, chain.ChainID)
-		w.f("cursor block %d, frozen %t, took %s\n", chain.CursorBlock, chain.Frozen,
-			chain.Duration.Round(time.Second))
+		w.f("cursor block %d, block time %d, frozen %t\n", chain.CursorBlock, chain.CursorTime, chain.Frozen)
 		chain.writeText(w, false)
 	}
 
