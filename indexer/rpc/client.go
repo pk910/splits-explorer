@@ -83,6 +83,9 @@ const (
 	// does not serve the chain or the request at all: asking again soon
 	// gets the same answer.
 	parkFor = 15 * time.Minute
+	// statusRateLimited is the HTTP status of an endpoint that was asked
+	// too often.
+	statusRateLimited = http.StatusTooManyRequests
 	// logPatience is how long a log query waits for an endpoint that failed
 	// before it goes to one that is usable now. Endpoints differ by orders
 	// of magnitude in the block range they accept, and a rate limit is over
@@ -117,6 +120,8 @@ type endpoint struct {
 	logWidth   uint64
 	logGood    uint64
 	logTooWide uint64
+
+	counted counters
 }
 
 // takesLogs reports whether the endpoint is asked for a log query over
@@ -266,7 +271,10 @@ type client struct {
 	requests, calls, failures atomic.Int64
 }
 
-var _ Client = (*client)(nil)
+var (
+	_ Client      = (*client)(nil)
+	_ StatsReader = (*client)(nil)
+)
 
 // NewClient returns a client for the configured endpoints.
 func NewClient(log logrus.FieldLogger, cfg *Config) (Client, error) {
@@ -318,6 +326,21 @@ func (c *client) Start(_ context.Context) error {
 
 func (c *client) Stop() error {
 	c.http.CloseIdleConnections()
+
+	for _, stats := range c.EndpointStats() {
+		c.log.WithFields(logrus.Fields{
+			"endpoint":      stats.Index,
+			"requests":      stats.Requests,
+			"calls":         stats.Calls,
+			"logQueries":    stats.LogQueries,
+			"failed":        stats.Failures,
+			"rateLimited":   stats.RateLimited,
+			"rangeRefusals": stats.RangeRefusals,
+			"logRange":      stats.LogRange,
+			"logRangeKnown": stats.LogRangeKnown,
+			"parked":        stats.Parked,
+		}).Info("rpc endpoint statistics")
+	}
 
 	c.log.WithFields(logrus.Fields{
 		"requests": c.requests.Load(),
@@ -574,6 +597,8 @@ func (c *client) logs(ctx context.Context, call *Call, asked uint64) error {
 
 			refused = true
 
+			target.counted.rangeRefusals.Add(1)
+
 			c.log.WithFields(logrus.Fields{
 				"endpoint": target.index,
 				"asked":    asked,
@@ -628,6 +653,18 @@ type wireResponse struct {
 // call, including answers that say "ask again" (rate limits, a lagging
 // node); the calls are then untouched and can be sent elsewhere.
 func (c *client) exchange(ctx context.Context, target *endpoint, calls []*Call) error {
+	err := c.converse(ctx, target, calls)
+
+	// Every failure of a request that went out is a transportError.
+	var failure *transportError
+	if errors.As(err, &failure) {
+		target.counted.unanswered(failure)
+	}
+
+	return err
+}
+
+func (c *client) converse(ctx context.Context, target *endpoint, calls []*Call) error {
 	if err := target.limiter.Wait(ctx, len(calls)); err != nil {
 		return err
 	}
@@ -639,6 +676,7 @@ func (c *client) exchange(ctx context.Context, target *endpoint, calls []*Call) 
 
 	c.requests.Add(1)
 	c.calls.Add(int64(len(calls)))
+	target.counted.sent(calls)
 
 	raw, err := c.post(ctx, target, body)
 	if err != nil {
@@ -710,6 +748,7 @@ func (c *client) exchange(ctx context.Context, target *endpoint, calls []*Call) 
 
 	failure := &transportError{endpoint: target.index, reason: reason}
 	failure.disabled = refusal != nil && refusal.kind == kindDisabled
+	failure.rateLimited = refusal != nil && refusal.rateLimit()
 
 	// Nothing answered: the whole request goes to the next endpoint.
 	if len(remaining) == len(calls) {
@@ -818,13 +857,23 @@ func (c *client) post(ctx context.Context, target *endpoint, body []byte) ([]byt
 		}
 	}
 
-	if response.StatusCode == http.StatusTooManyRequests {
+	if response.StatusCode == statusRateLimited {
 		retryAfter, _ := strconv.Atoi(response.Header.Get("Retry-After"))
+
+		// The node's own words tell a rate that is over within a second
+		// from a quota that is used up for the day or the month. They are
+		// there only if the body is JSON-RPC: measured on 2026-12-21, the
+		// first endpoints of Arbitrum, Base, BSC and Optimism answered 429
+		// with a body that is not, at two requests a second.
+		reason := "rate limited"
+		if message := refusalMessage(raw); message != "" {
+			reason += ": " + message
+		}
 
 		return nil, &transportError{
 			endpoint:   target.index,
 			status:     response.StatusCode,
-			reason:     "rate limited",
+			reason:     reason,
 			retryAfter: max(retryAfter, 0),
 		}
 	}

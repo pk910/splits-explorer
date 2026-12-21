@@ -332,6 +332,9 @@ type transportError struct {
 	// disabled is set when the endpoint said that it does not serve the
 	// request at all.
 	disabled bool
+	// rateLimited is set when the endpoint answered with a JSON-RPC error
+	// that is a rate limit; status 429 says the same without it.
+	rateLimited bool
 }
 
 func (e *transportError) Error() string {

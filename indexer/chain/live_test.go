@@ -27,6 +27,24 @@ import (
 func liveClient(t *testing.T, key string) rpc.Client {
 	t.Helper()
 
+	endpoints := liveEndpoints(t, key)
+
+	logger := logrus.New()
+	logger.SetLevel(logrus.ErrorLevel)
+
+	// Gentle: two calls a second.
+	client, err := rpc.NewClient(logger, &rpc.Config{Endpoints: endpoints, RequestsPerSecond: 2})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Stop() })
+
+	return client
+}
+
+// liveEndpoints returns the endpoints of one entry of the endpoint file, or
+// skips the test if there is no file or no such entry.
+func liveEndpoints(t *testing.T, key string) []rpc.Endpoint {
+	t.Helper()
+
 	path := os.Getenv("SPX_RPC_ENV_FILE")
 	if path == "" {
 		t.Skip("set SPX_RPC_ENV_FILE to run against real endpoints")
@@ -37,7 +55,7 @@ func liveClient(t *testing.T, key string) rpc.Client {
 
 	defer func() { _ = file.Close() }()
 
-	endpoints := make([]rpc.Endpoint, 0, 2)
+	endpoints := make([]rpc.Endpoint, 0, 4)
 
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
@@ -59,15 +77,7 @@ func liveClient(t *testing.T, key string) rpc.Client {
 		t.Skipf("no endpoint configured for %s", key)
 	}
 
-	logger := logrus.New()
-	logger.SetLevel(logrus.ErrorLevel)
-
-	// Gentle: two calls a second.
-	client, err := rpc.NewClient(logger, &rpc.Config{Endpoints: endpoints, RequestsPerSecond: 2})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = client.Stop() })
-
-	return client
+	return endpoints
 }
 
 // splitCreatedDiscoverer follows the wallets the v2 factories create: the
