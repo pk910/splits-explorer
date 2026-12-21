@@ -14,7 +14,7 @@ syntax = "proto3";
 
 package spx.v1;
 
-option go_package = "github.com/pk910/splits-explorer/spxpb";
+option go_package = "github.com/pk910/splits-explorer/indexer/spxpb";
 
 // ---------------------------------------------------------------------------
 // Enumerations. They mirror the enums of the Splits subgraph schema

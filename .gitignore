@@ -5,7 +5,7 @@ ai_plans/
 .work/
 
 # build output
-/bin/
+bin/
 *.test
 *.out
 

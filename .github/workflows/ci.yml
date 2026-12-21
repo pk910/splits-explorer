@@ -10,13 +10,17 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  indexer:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: indexer
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version-file: indexer/go.mod
+          cache-dependency-path: indexer/go.sum
       - name: Build
         run: go build ./...
       - name: Vet
@@ -25,5 +29,8 @@ jobs:
         uses: golangci/golangci-lint-action@v8
         with:
           version: v2.15.0
+          working-directory: indexer
       - name: Test
         run: go test -race ./...
+
+  # The web client gets its own job here (directory web/).
