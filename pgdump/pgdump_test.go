@@ -1,6 +1,7 @@
 package pgdump
 
 import (
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -42,7 +43,7 @@ func TestReaderAndDecode(t *testing.T) {
 
 	for {
 		table, line, err := r.Next()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 

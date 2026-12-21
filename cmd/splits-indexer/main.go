@@ -13,6 +13,10 @@ import (
 )
 
 func main() {
+	os.Exit(run())
+}
+
+func run() int {
 	log := logrus.New()
 	log.SetOutput(os.Stderr)
 	log.SetFormatter(&logrus.TextFormatter{FullTimestamp: true})
@@ -22,9 +26,11 @@ func main() {
 
 	if err := newRootCommand(log).ExecuteContext(ctx); err != nil {
 		log.WithError(err).Error("command failed")
-		stop()
-		os.Exit(1)
+
+		return 1
 	}
+
+	return 0
 }
 
 func newRootCommand(log *logrus.Logger) *cobra.Command {

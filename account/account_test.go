@@ -436,9 +436,9 @@ func TestLargeStateSpillAndReturn(t *testing.T) {
 	requireEvents(t, snap, 3000)
 }
 
-func relation(contract uint32, idx uint32) *spxpb.Relation {
+func relation(contract uint32) *spxpb.Relation {
 	return &spxpb.Relation{
-		Role: spxpb.Role_ROLE_RECIPIENT, Contract: addr(contract), Idx: idx,
+		Role: spxpb.Role_ROLE_RECIPIENT, Contract: addr(contract),
 		SinceBlock: uint64(contract), Ownership: []byte{1},
 	}
 }
@@ -460,7 +460,7 @@ func TestRelationsSealAndTombstones(t *testing.T) {
 	// 4,500 relations: two sealed chunks of 2,000 and 500 in the head.
 	file := load(t, st, limits)
 	for i := range 4500 {
-		file.AddRelation(relation(uint32(i), 0))
+		file.AddRelation(relation(uint32(i)))
 	}
 
 	result := commit(t, st, file, 1)
@@ -476,10 +476,10 @@ func TestRelationsSealAndTombstones(t *testing.T) {
 	file = load(t, st, limits)
 	file.RemoveRelation(spxpb.Role_ROLE_RECIPIENT, addr(10), 0, 99)
 	file.RemoveRelation(spxpb.Role_ROLE_RECIPIENT, addr(4400), 0, 99)
-	file.AddRelation(relation(9000, 0))
+	file.AddRelation(relation(9000))
 	file.RemoveRelation(spxpb.Role_ROLE_RECIPIENT, addr(9000), 0, 99)
 
-	changed := relation(20, 0)
+	changed := relation(20)
 	changed.Ownership = []byte{7}
 	file.AddRelation(changed)
 
@@ -536,7 +536,7 @@ func TestRelationsSealAndTombstones(t *testing.T) {
 
 	// Re-adding the removed sealed relation drops its tombstone.
 	file = load(t, st, limits)
-	file.AddRelation(relation(10, 0))
+	file.AddRelation(relation(10))
 
 	for i := 1000; i < 2000; i++ {
 		require.NoError(t, file.Emit(event(i)))
@@ -554,7 +554,7 @@ func TestTombstoneWarning(t *testing.T) {
 
 	file := load(t, st, limits)
 	for i := range 100 {
-		file.AddRelation(relation(uint32(i), 0))
+		file.AddRelation(relation(uint32(i)))
 	}
 
 	commit(t, st, file, 1)

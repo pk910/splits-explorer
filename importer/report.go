@@ -310,98 +310,114 @@ func sortedKeys[V any](m map[string]V) []string {
 	return keys
 }
 
-func (r *ChainReport) writeText(w io.Writer, detail bool) {
+// printer writes formatted text and remembers the first error.
+type printer struct {
+	w   io.Writer
+	err error
+}
+
+func (p *printer) f(format string, args ...any) {
+	if p.err == nil {
+		_, p.err = fmt.Fprintf(p.w, format, args...)
+	}
+}
+
+func (r *ChainReport) writeText(w *printer, detail bool) {
 	var skipped int64
 	for _, reasons := range r.RowsSkipped {
 		skipped += sumValues(reasons)
 	}
 
-	fmt.Fprintf(w, "rows read %d, skipped %d, accounts %d, contracts %d, tokens %d\n",
+	w.f("rows read %d, skipped %d, accounts %d, contracts %d, tokens %d\n",
 		sumValues(r.RowsRead), skipped, r.Accounts, r.Contracts, r.Tokens)
-	fmt.Fprintf(w, "events %d (+ %d embedded children, %d embedded upstream copies; "+
+	w.f("events %d (+ %d embedded children, %d embedded upstream copies; "+
 		"most children on one event: %d)\n",
 		r.Events, r.EmbeddedChildren, r.EmbeddedUpstreams, r.MaxChildren)
 
 	var objects, bytes int64
 
-	fmt.Fprintln(w, "objects by kind:")
+	w.f("objects by kind:\n")
 
 	for _, kind := range sortedKeys(r.Objects) {
 		stats := r.Objects[kind]
 		objects += stats.Count
 		bytes += stats.Bytes
-		fmt.Fprintf(w, "  %-20s %9d objects %14d bytes\n", kind, stats.Count, stats.Bytes)
+		w.f("  %-20s %9d objects %14d bytes\n", kind, stats.Count, stats.Bytes)
 	}
 
-	fmt.Fprintf(w, "  %-20s %9d objects %14d bytes\n", "total", objects, bytes)
-	fmt.Fprintf(w, "heads over target size: %d, over hard cap: %d\n",
+	w.f("  %-20s %9d objects %14d bytes\n", "total", objects, bytes)
+	w.f("heads over target size: %d, over hard cap: %d\n",
 		r.HeadsOverTarget, r.HeadsOverHardCap)
 
-	fmt.Fprint(w, "accounts by sealed event chunks:")
+	w.f("accounts by sealed event chunks:")
 
 	for _, class := range []string{"0", "1", "2-9", "10-99", "100+"} {
-		fmt.Fprintf(w, "  %s: %d", class, r.AccountsByEventChunks[class])
+		w.f("  %s: %d", class, r.AccountsByEventChunks[class])
 	}
 
-	fmt.Fprintln(w)
+	w.f("\n")
 
 	if len(r.RowsSkipped) > 0 {
-		fmt.Fprintln(w, "rows skipped:")
+		w.f("rows skipped:\n")
 
 		for _, table := range sortedKeys(r.RowsSkipped) {
 			for _, reason := range sortedKeys(r.RowsSkipped[table]) {
-				fmt.Fprintf(w, "  %-36s %9d  %s\n", table, r.RowsSkipped[table][reason], reason)
+				w.f("  %-36s %9d  %s\n", table, r.RowsSkipped[table][reason], reason)
 			}
 		}
 	}
 
-	fmt.Fprintf(w, "event ids stored verbatim (round trip failed): %d\n", sumValues(r.EventIDFallbacks))
+	w.f("event ids stored verbatim (round trip failed): %d\n", sumValues(r.EventIDFallbacks))
 
 	for _, shape := range sortedKeys(r.EventIDFallbacks) {
-		fmt.Fprintf(w, "  %-36s %9d\n", shape, r.EventIDFallbacks[shape])
+		w.f("  %-36s %9d\n", shape, r.EventIDFallbacks[shape])
 	}
 
-	fmt.Fprintf(w, "event data stored verbatim: %d\n", r.EventDataFallbacks)
-	fmt.Fprintf(w, "events whose upstream event is not stored: %d\n", sumValues(r.MissingUpstream))
+	w.f("event data stored verbatim: %d\n", r.EventDataFallbacks)
+	w.f("events whose upstream event is not stored: %d\n", sumValues(r.MissingUpstream))
 
 	for _, typ := range sortedKeys(r.MissingUpstream) {
-		fmt.Fprintf(w, "  %-36s %9d\n", typ, r.MissingUpstream[typ])
+		w.f("  %-36s %9d\n", typ, r.MissingUpstream[typ])
 	}
 
 	for _, what := range sortedKeys(r.Anomalies) {
-		fmt.Fprintf(w, "anomaly: %s: %d\n", what, r.Anomalies[what])
+		w.f("anomaly: %s: %d\n", what, r.Anomalies[what])
 	}
 
 	if !detail {
 		return
 	}
 
-	fmt.Fprintln(w, "largest heads:")
+	w.f("largest heads:\n")
 
 	for _, item := range r.LargestHeads {
-		fmt.Fprintf(w, "  %9d  %s\n", item.Bytes, item.Key)
+		w.f("  %9d  %s\n", item.Bytes, item.Key)
 	}
 
-	fmt.Fprintln(w, "largest objects:")
+	w.f("largest objects:\n")
 
 	for _, item := range r.LargestObjects {
-		fmt.Fprintf(w, "  %9d  %s\n", item.Bytes, item.Key)
+		w.f("  %9d  %s\n", item.Bytes, item.Key)
 	}
 }
 
 // WriteText writes the report in a form meant for people.
-func (r *Report) WriteText(w io.Writer) {
-	fmt.Fprintf(w, "import started %s, took %s\n", r.Started.UTC().Format(time.RFC3339),
-		r.Duration.Round(time.Second))
-	fmt.Fprintf(w, "rows in the dump: %d\n\n", r.RowsInDump)
+func (r *Report) WriteText(out io.Writer) error {
+	w := &printer{w: out}
 
-	fmt.Fprintln(w, "== all chains ==")
+	w.f("import started %s, took %s\n", r.Started.UTC().Format(time.RFC3339),
+		r.Duration.Round(time.Second))
+	w.f("rows in the dump: %d\n\n", r.RowsInDump)
+
+	w.f("== all chains ==\n")
 	r.Totals().writeText(w, true)
 
 	for _, chain := range r.Chains {
-		fmt.Fprintf(w, "\n== %s (chain %d) ==\n", chain.Name, chain.ChainID)
-		fmt.Fprintf(w, "cursor block %d, frozen %t, took %s\n", chain.CursorBlock, chain.Frozen,
+		w.f("\n== %s (chain %d) ==\n", chain.Name, chain.ChainID)
+		w.f("cursor block %d, frozen %t, took %s\n", chain.CursorBlock, chain.Frozen,
 			chain.Duration.Round(time.Second))
 		chain.writeText(w, false)
 	}
+
+	return w.err
 }

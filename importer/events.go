@@ -233,19 +233,17 @@ func (c *chainImport) eventFromRow(f *fields, lower uint64, sat *eventSatellites
 		c.report.EventIDFallbacks[spxpb.EventIDShape(id)]++
 	}
 
-	switch {
-	case transaction == nil:
+	if transaction == nil {
 		event.NoTransaction = len(event.GetTxHash()) > 0
-	default:
+	} else {
 		hash, err := parseHash(*transaction)
 		if err != nil {
 			return nil, skipRow(reasonBadTransaction)
 		}
 
-		switch {
-		case len(event.GetTxHash()) == 0:
+		if len(event.GetTxHash()) == 0 {
 			event.TxHash = hash
-		case !bytes.Equal(hash, event.GetTxHash()):
+		} else if !bytes.Equal(hash, event.GetTxHash()) {
 			event.TransactionOverride = hash
 		}
 	}

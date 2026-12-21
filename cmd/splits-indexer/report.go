@@ -19,7 +19,11 @@ func writeReport(path string, report *importer.Report) error {
 		return fmt.Errorf("write report: %w", err)
 	}
 
-	report.WriteText(text)
+	if err := report.WriteText(text); err != nil {
+		_ = text.Close()
+
+		return fmt.Errorf("write report: %w", err)
+	}
 
 	if err := text.Close(); err != nil {
 		return fmt.Errorf("write report: %w", err)

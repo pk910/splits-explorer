@@ -74,7 +74,9 @@ func newImportCommand(log *logrus.Logger) *cobra.Command {
 				return err
 			}
 
-			report.WriteText(cmd.OutOrStdout())
+			if err := report.WriteText(cmd.OutOrStdout()); err != nil {
+				return err
+			}
 
 			if reportPath != "" {
 				if err := writeReport(reportPath, report); err != nil {
