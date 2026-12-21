@@ -2,12 +2,21 @@ import { useQuery } from '@tanstack/react-query'
 
 import { SupportedChainId } from '~/constants/chains'
 import { loadSnapshot } from '~/subgraph'
+import { describeAge } from '~/utils/indexedAge'
 
 // How far a chain is indexed, read from the chain's cursor in the data
 // store. Undefined while loading, or if the store has no data for the chain.
 export type IndexedThrough = {
-  // For example "block 21,394,512 (Dec 11, 2026, 5:25 PM)".
+  // "block 21,394,512", with " (Dec 11, 2026, 5:25 PM)" if the time of the
+  // block is known.
   text: string
+  // "block 21,394,512"
+  block: string
+  // The day the block was mined, for example "Dec 15, 2026". Undefined if
+  // the store does not say when.
+  date?: string
+  // "6 days old" if the block is more than an hour old.
+  age?: string
   // The chain is not indexed any further.
   frozen: boolean
 }
@@ -15,7 +24,8 @@ export type IndexedThrough = {
 export function useIndexedThrough(
   chainId?: SupportedChainId,
 ): IndexedThrough | undefined {
-  const { data } = useQuery({
+  // dataUpdatedAt: when the cursor was read, which is "now" for the age.
+  const { data, dataUpdatedAt } = useQuery({
     queryKey: ['snapshot'],
     queryFn: loadSnapshot,
     // The indexer moves the cursor as blocks become final.
@@ -25,12 +35,24 @@ export function useIndexedThrough(
   const snapshot = chainId ? data?.[chainId] : undefined
   if (!snapshot) return
 
-  const time = new Date(snapshot.latestTimestamp * 1000).toLocaleString(
-    undefined,
-    { dateStyle: 'medium', timeStyle: 'short' },
-  )
+  const block = `block ${snapshot.latestBlock.toLocaleString()}`
+  // The time is the block's own. A store whose cursor does not have it yet
+  // reports 0, and then no date is shown: when the indexer last ran says
+  // nothing about how old the data is.
+  if (!snapshot.latestTimestamp) {
+    return { text: block, block, frozen: !!snapshot.frozen }
+  }
+
+  const mined = new Date(snapshot.latestTimestamp * 1000)
+  const time = mined.toLocaleString(undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  })
   return {
-    text: `block ${snapshot.latestBlock.toLocaleString()} (${time})`,
+    text: `${block} (${time})`,
+    block,
+    date: mined.toLocaleDateString(undefined, { dateStyle: 'medium' }),
+    age: describeAge(dataUpdatedAt / 1000 - snapshot.latestTimestamp),
     frozen: !!snapshot.frozen,
   }
 }

@@ -416,8 +416,10 @@ export type Manifest = {
 export type Cursor = {
   block: number
   batch: number
-  // RFC 3339.
+  // When the cursor was written (RFC 3339). Not the time of the block.
   time: string
+  // The time the block was mined. Older stores do not have it.
+  blockTime?: number | string
   frozen: boolean
 }
 

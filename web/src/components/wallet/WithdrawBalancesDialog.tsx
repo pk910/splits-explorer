@@ -188,7 +188,7 @@ const WithdrawBalancesDialogContent = ({
       }}
     >
       <>
-        <SnapshotNotice chainId={chainId} />
+        <SnapshotNotice chainId={chainId} compact />
         {compact(accounts).map(
           // TODO: filter out accounts with no balances
           (account, index) => (

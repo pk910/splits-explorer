@@ -231,7 +231,7 @@ const store = async () => {
     [
       '100/cursor',
       new TextEncoder().encode(
-        '{"block":77,"batch":3,"time":"2026-12-21T17:25:00Z","frozen":true}',
+        '{"block":77,"batch":3,"time":"2026-12-21T17:25:00Z","blockTime":"2026-12-15T19:32:35Z","frozen":true}',
       ),
     ],
   ])
@@ -466,10 +466,24 @@ test('the snapshot query answers from manifest and cursor', async () => {
     {
       chainId: '100',
       latestBlock: 77,
-      latestTimestamp: 1797873900,
+      // The time of the block, not the later time the cursor was written.
+      latestTimestamp: 1797363155,
       frozen: true,
     },
   ])
+})
+
+test('a cursor without a block time gives no time, not the time it was written', async () => {
+  const objects = await store()
+  objects.set(
+    '100/cursor',
+    new TextEncoder().encode(
+      '{"block":77,"batch":3,"time":"2026-12-21T17:25:00Z","frozen":false}',
+    ),
+  )
+  serveObjects(objects, 403)
+  const data = await ask('{ snapshot { latestBlock latestTimestamp } }')
+  assert.deepEqual(data.snapshot, [{ latestBlock: 77, latestTimestamp: 0 }])
 })
 
 test('queries the store cannot answer say so', async () => {

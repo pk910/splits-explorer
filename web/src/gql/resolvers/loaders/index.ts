@@ -28,6 +28,7 @@ import {
   walletSwapBalanceRows,
   waterfallTrancheRows,
 } from '~/spx/rows'
+import { blockTimeSeconds } from '~/utils/indexedAge'
 
 import type { DB } from '~/gql/db/types'
 import type { Account } from '~/gql/db/types/accounts'
@@ -252,9 +253,11 @@ export const fetchAccountsByFilter = async (
   )
 }
 
-// How far each chain is indexed: the block of its cursor and the time the
-// cursor was written. `frozen` marks a chain that is not indexed any
-// further.
+// How far each chain is indexed: the block of its cursor and the time that
+// block was mined. A cursor without a block time gives latestTimestamp 0,
+// which means "not known": the time the cursor was written says when the
+// indexer ran, not how old the data is. `frozen` marks a chain that is not
+// indexed any further.
 export const fetchSnapshot = async () => {
   const manifest = await loadManifest()
   const chainIds = manifest
@@ -273,7 +276,7 @@ export const fetchSnapshot = async () => {
           {
             chainId: chainId.toString(),
             latestBlock: cursor.block,
-            latestTimestamp: Math.floor(Date.parse(cursor.time) / 1000),
+            latestTimestamp: blockTimeSeconds(cursor.blockTime) ?? 0,
             frozen: cursor.frozen,
           },
         ]
