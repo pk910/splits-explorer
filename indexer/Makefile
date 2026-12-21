@@ -1,5 +1,5 @@
 PROTO_DIR := ../proto
-PROTO_FILES := $(wildcard $(PROTO_DIR)/spx/v1/*.proto)
+PROTO_FILES := $(wildcard $(PROTO_DIR)/spx/v1/*.proto) $(wildcard $(PROTO_DIR)/splits/v1/*.proto)
 
 .PHONY: build test lint check-deps proto fuzz clean
 
@@ -21,7 +21,7 @@ check-deps:
 	@! go list -deps ./cmd/splits-indexer | grep -q '/indexer/dump' || \
 		(echo 'splits-indexer depends on indexer/dump' >&2; exit 1)
 
-# Regenerates spxpb/ from ../proto/spx/v1 (the schema is shared with the web client). Needs protoc and protoc-gen-go on PATH.
+# Regenerates the Go code of the schemas under ../proto (shared with the web client). Needs protoc and protoc-gen-go on PATH.
 proto:
 	protoc --proto_path=$(PROTO_DIR) \
 		--go_out=. --go_opt=module=github.com/pk910/splits-explorer/indexer \

@@ -1,0 +1,689 @@
+// The files of the store that browsers read.
+//
+// Every file is one message of this schema, compressed with raw deflate,
+// behind a 4-byte header: the magic bytes "SX", the kind of the file and the
+// version of the format (1). docs/format.md describes the keys, the kinds
+// and the rules; this file is the schema.
+//
+// Conventions:
+//   - addresses are 20 bytes, hashes 32 bytes;
+//   - amounts (every integer that is a uint256 on chain) are big-endian bytes
+//     without leading zeros; the empty string is zero;
+//   - a token is named by its position in the token table of the file the
+//     message is in (0 is the first entry). Every file has its own table;
+//   - enum value 0 always means "unspecified";
+//   - block numbers and event numbers count from 0; times are Unix seconds.
+syntax = "proto3";
+
+package splits.v1;
+
+option go_package = "github.com/pk910/splits-explorer/indexer/splitspb";
+
+// ---------------------------------------------------------------------------
+// Enumerations
+// ---------------------------------------------------------------------------
+
+enum AccountType {
+  ACCOUNT_TYPE_UNSPECIFIED = 0;
+  ACCOUNT_TYPE_USER = 1;
+  ACCOUNT_TYPE_SPLIT = 2;
+  ACCOUNT_TYPE_SPLIT_V2 = 3;
+  ACCOUNT_TYPE_SPLIT_V2O1 = 4;
+  ACCOUNT_TYPE_SPLIT_V2O2 = 5;
+  ACCOUNT_TYPE_VESTING = 6;
+  ACCOUNT_TYPE_WATERFALL = 7;
+  ACCOUNT_TYPE_LIQUID_SPLIT = 8;
+  ACCOUNT_TYPE_SWAPPER = 9;
+  ACCOUNT_TYPE_PASS_THROUGH_WALLET = 10;
+  // An oracle has a head file but is not an account of the protocol.
+  ACCOUNT_TYPE_ORACLE = 11;
+}
+
+// ParentKind says which larger construction a contract is a part of.
+enum ParentKind {
+  PARENT_KIND_UNSPECIFIED = 0;
+  PARENT_KIND_LIQUID_SPLIT = 1;
+  PARENT_KIND_RECOUP = 2;
+  PARENT_KIND_DIVERSIFIER = 3;
+}
+
+enum Direction {
+  DIRECTION_UNSPECIFIED = 0;
+  DIRECTION_PUSH = 1;
+  DIRECTION_PULL = 2;
+}
+
+enum OracleKind {
+  ORACLE_KIND_UNSPECIFIED = 0;
+  ORACLE_KIND_UNISWAP_V3_TWAP = 1;
+  ORACLE_KIND_CHAINLINK = 2;
+  // Named by a swapper, never created by a factory this store follows.
+  ORACLE_KIND_UNKNOWN = 3;
+}
+
+enum Role {
+  ROLE_UNSPECIFIED = 0;
+  ROLE_RECIPIENT = 1;
+  ROLE_CONTROLLER = 2;
+  ROLE_PENDING_CONTROLLER = 3;
+  ROLE_OWNER = 4;
+  ROLE_BENEFICIARY = 5;
+  ROLE_PASS_THROUGH = 6;
+  ROLE_HOLDER = 7;
+  ROLE_TRANCHE_RECIPIENT = 8;
+  ROLE_NON_WATERFALL_RECIPIENT = 9;
+}
+
+// EventKind is the kind of an activity line. The comment of each kind says
+// in whose log the line stands and which fields of Line it fills beyond the
+// ones every line has.
+enum EventKind {
+  EVENT_KIND_UNSPECIFIED = 0;
+
+  // Splits.
+  //
+  // Split's log. variant: created or updated; count: members after the
+  // event. Detail: SplitChange.
+  EVENT_KIND_SPLIT_SET = 1;
+  // Log of the address added to a split. contract: the split; share,
+  // share_total; index: its position in the split's list.
+  EVENT_KIND_RECIPIENT_ADDED = 2;
+  // Log of the address removed from a split. contract: the split; index.
+  EVENT_KIND_RECIPIENT_REMOVED = 3;
+  // Split's log. new_value: the distributor fee.
+  EVENT_KIND_DISTRIBUTOR_FEE_UPDATED = 4;
+  // Split's log. flag: paused.
+  EVENT_KIND_DISTRIBUTION_PAUSED = 5;
+  // Split's log. amounts[0]: token and amount distributed; party: the
+  // distributor; count: recipients. Detail: Distribution.
+  EVENT_KIND_DISTRIBUTION = 6;
+  // Recipient's log. contract: the split; amounts[0]: what it received.
+  EVENT_KIND_DISTRIBUTION_RECEIVED = 7;
+  // Distributor's log. contract: the split; amounts[0]: its fee.
+  EVENT_KIND_DISTRIBUTION_FEE_RECEIVED = 8;
+  // Log of the withdrawing address. amounts: tokens and amounts, the first
+  // four; count: number of tokens. Detail (more than four tokens): Amounts.
+  EVENT_KIND_WITHDRAWAL = 9;
+  // Split's log. variant: transfer, initiate or cancel; old_value: the
+  // controller before; new_value: the controller after.
+  EVENT_KIND_CONTROL_TRANSFER = 10;
+  // Log of the controller before. contract: the split; party: the
+  // controller after.
+  EVENT_KIND_CONTROL_TRANSFER_FROM = 11;
+  // Log of the controller after. contract: the split; party: the controller
+  // before.
+  EVENT_KIND_CONTROL_TRANSFER_TO = 12;
+  // Contract's log (v2 splits, wallets, swappers). old_value, new_value:
+  // owner before and after.
+  EVENT_KIND_OWNERSHIP_TRANSFERRED = 13;
+
+  // Vesting.
+  //
+  // Module's log.
+  EVENT_KIND_VESTING_MODULE_CREATED = 20;
+  // Module's log. amounts[0]: token and total of the stream; stream_id.
+  EVENT_KIND_VESTING_STREAM_CREATED = 21;
+  // Module's log. amounts[0]: token and amount released; party: the
+  // beneficiary.
+  EVENT_KIND_VESTING_FUNDS_RELEASED = 22;
+  // Beneficiary's log. contract: the module; amounts[0].
+  EVENT_KIND_VESTED_FUNDS_RECEIVED = 23;
+
+  // Waterfalls.
+  //
+  // Module's log. count: tranches.
+  EVENT_KIND_WATERFALL_MODULE_CREATED = 30;
+  // Log of a tranche's recipient. contract: the module.
+  EVENT_KIND_WATERFALL_RECIPIENT_ADDED = 31;
+  // Module's log. amounts[0]: the module's token and the amount paid out;
+  // count: recipients paid.
+  EVENT_KIND_WATERFALL_FUNDS = 32;
+  // Log of a paid recipient. contract: the module; amounts[0].
+  EVENT_KIND_WATERFALL_FUNDS_RECEIVED = 33;
+  // Module's log. amounts[0]: the other token and the amount recovered;
+  // party: who received it.
+  EVENT_KIND_NON_WATERFALL_FUNDS_RECOVERED = 34;
+  // Receiver's log. contract: the module; amounts[0].
+  EVENT_KIND_NON_WATERFALL_FUNDS_RECEIVED = 35;
+
+  // Liquid splits.
+  //
+  // Liquid split's log.
+  EVENT_KIND_LIQUID_SPLIT_CREATED = 40;
+  // Liquid split's log. variant: mint or transfer; share: the amount of the
+  // token moved; old_value: sender; new_value: receiver.
+  EVENT_KIND_NFT_TRANSFER = 41;
+  // Receiver's log. contract: the liquid split; share; party: the sender.
+  EVENT_KIND_NFT_ADDED = 42;
+  // Sender's log. contract: the liquid split; share; party: the receiver.
+  EVENT_KIND_NFT_REMOVED = 43;
+
+  // Swappers.
+  //
+  // Swapper's log. amounts[0]: the token paid to the beneficiary (no
+  // amount); party: the beneficiary.
+  EVENT_KIND_SWAPPER_CREATED = 50;
+  // Swapper's log. old_value, new_value: beneficiary before and after.
+  EVENT_KIND_SWAPPER_BENEFICIARY_UPDATED = 51;
+  // Log of the new beneficiary. contract: the swapper.
+  EVENT_KIND_SWAPPER_BENEFICIARY_ADDED = 52;
+  // Log of the former beneficiary. contract: the swapper.
+  EVENT_KIND_SWAPPER_BENEFICIARY_REMOVED = 53;
+  // Swapper's log. amounts[0]: the token before, amounts[1]: the token
+  // after (no amounts).
+  EVENT_KIND_SWAPPER_TOKEN_UPDATED = 54;
+  // Swapper's log. old_value, new_value: oracle before and after.
+  EVENT_KIND_SWAPPER_ORACLE_UPDATED = 55;
+  // Swapper's log. old_value, new_value: the default offer factor.
+  EVENT_KIND_SWAPPER_DEFAULT_FACTOR_UPDATED = 56;
+  // Swapper's log. count: pairs set.
+  EVENT_KIND_SWAPPER_FACTOR_OVERRIDES_UPDATED = 57;
+  // Swapper's log. amounts[0]: token and amount given by the swapper,
+  // amounts[1]: token and amount it received; party: the beneficiary.
+  EVENT_KIND_SWAP_FUNDS = 58;
+  // Beneficiary's log. contract: the swapper; amounts as on the swap.
+  EVENT_KIND_SWAPPED_FUNDS_RECEIVED = 59;
+
+  // Pass-through wallets and diversifiers.
+  //
+  // Wallet's log. party: the pass-through account.
+  EVENT_KIND_PASS_THROUGH_WALLET_CREATED = 60;
+  // Wallet's log. old_value, new_value: pass-through account before and
+  // after.
+  EVENT_KIND_PASS_THROUGH_ACCOUNT_UPDATED = 61;
+  // Wallet's log. amounts: tokens and amounts passed on, the first four;
+  // count: number of tokens; party: the pass-through account. Detail (more
+  // than four tokens): Amounts.
+  EVENT_KIND_PASS_THROUGH_FUNDS = 62;
+  // Log of the pass-through account. contract: the wallet; amounts, count
+  // and detail as on the wallet's line.
+  EVENT_KIND_PASS_THROUGH_FUNDS_RECEIVED = 63;
+  // Wallet's log. count: swaps. Detail: Swaps.
+  EVENT_KIND_DIVERSIFIER_FUNDS_SWAPPED = 64;
+  // Log of the address a swap paid. contract: the wallet; amounts[0]: token
+  // and amount given, amounts[1]: token and amount received.
+  EVENT_KIND_DIVERSIFIER_SWAPPED_FUNDS_RECEIVED = 65;
+  // Wallet's log. count: calls. Detail: Calls.
+  EVENT_KIND_WALLET_CALLS_EXECUTED = 66;
+
+  // Warehouse.
+  //
+  // Owner's log. amounts[0]: token and amount withdrawn, amounts[1]: the
+  // same token and the reward paid to the withdrawer; party: the withdrawer.
+  EVENT_KIND_WAREHOUSE_WITHDRAWAL = 70;
+  // Owner's log. amounts[0]: token and amount approved; party: the spender.
+  EVENT_KIND_WAREHOUSE_APPROVAL = 71;
+  // Owner's log. new_value: the nonce.
+  EVENT_KIND_WAREHOUSE_NONCE_INVALIDATED = 72;
+  // Owner's log. party: the operator; flag: approved.
+  EVENT_KIND_WAREHOUSE_OPERATOR_SET = 73;
+  // Owner's log. new_value: the incentive; flag: paused.
+  EVENT_KIND_WAREHOUSE_WITHDRAW_CONFIG_UPDATED = 74;
+}
+
+// Variant tells apart the forms of one kind of event.
+enum Variant {
+  VARIANT_UNSPECIFIED = 0;
+  VARIANT_CREATED = 1;
+  VARIANT_UPDATED = 2;
+  VARIANT_TRANSFER = 3;
+  VARIANT_INITIATE = 4;
+  VARIANT_CANCEL = 5;
+  VARIANT_MINT = 6;
+}
+
+// ---------------------------------------------------------------------------
+// Parts shared by several files
+// ---------------------------------------------------------------------------
+
+// Token is one entry of a file's token table.
+message Token {
+  bytes address = 1;
+  // Absent where the token contract does not answer.
+  optional string symbol = 2;
+  optional int32 decimals = 3;
+}
+
+message TokenAmount {
+  // Position in the file's token table.
+  uint32 token = 1;
+  // Absolute value.
+  bytes amount = 2;
+  // The amount is below zero. The accounting this store reproduces lets a
+  // few sums go negative, for example the zero address's warehouse balance.
+  bool negative = 3;
+}
+
+// Line is one event in the activity log of an address: a summary. What a
+// click on the line reveals is in the detail file of the event, if detail is
+// set.
+message Line {
+  // Number of the event in the log of the address, from 0, in the order the
+  // events happened. A number is never reused or changed.
+  uint64 seq = 1;
+  EventKind kind = 2;
+  uint64 block = 3;
+  uint64 timestamp = 4;
+  bytes tx_hash = 5;
+  uint32 log_index = 6;
+  // A detail file d/{seq} exists.
+  bool detail = 7;
+  Variant variant = 8;
+
+  // The contract the line comes from, on lines in the log of another
+  // address, and its account type when the event happened.
+  bytes contract = 9;
+  AccountType contract_type = 10;
+  // The other party of the event and its account type when the event
+  // happened.
+  bytes party = 11;
+  AccountType party_type = 12;
+
+  // Tokens and amounts; what each entry means is said at the kind.
+  repeated TokenAmount amounts = 13;
+  // A number of things the event involved (recipients, tokens, calls).
+  uint32 count = 14;
+  // A share and the total it is a part of.
+  bytes share = 15;
+  bytes share_total = 16;
+  // A position in the contract's list.
+  uint32 index = 17;
+  // A setting before and after the event: an address or a number.
+  bytes old_value = 18;
+  bytes new_value = 19;
+  bool flag = 20;
+  uint64 stream_id = 21;
+}
+
+// ---------------------------------------------------------------------------
+// Head: v1/{chain}/a/{addr}
+// ---------------------------------------------------------------------------
+
+// Head is the first screen of an address. Each list part holds the first
+// rows and the total count; the rest is in the numbered files of the part.
+message Head {
+  Account account = 1;
+
+  oneof contract {
+    Split split = 2;
+    LiquidSplit liquid_split = 3;
+    Waterfall waterfall = 4;
+    Vesting vesting = 5;
+    Swapper swapper = 6;
+    PassThroughWallet pass_through_wallet = 7;
+    Oracle oracle = 8;
+  }
+
+  // The tokens this file mentions.
+  repeated Token tokens = 9;
+  Totals totals = 10;
+  Members members = 11;
+  Relations relations = 12;
+  Activity activity = 13;
+}
+
+message Account {
+  AccountType type = 1;
+  ParentKind parent = 2;
+  uint64 created_block = 3;
+}
+
+// Totals are the sums of an address per token.
+message Totals {
+  // Number of tokens the address has a total in.
+  uint32 count = 1;
+  // Number of t/ files; zero if rows holds every total.
+  uint32 pages = 2;
+  // The most recently changed first, at most 50.
+  repeated Total rows = 3;
+}
+
+message Total {
+  uint32 token = 1;
+  // What the address has earned from contracts and withdrawn.
+  bytes earned = 2;
+  bytes withdrawn = 3;
+  // What it holds inside SplitMain and inside the warehouse.
+  bytes split_main_balance = 4;
+  bytes warehouse_balance = 5;
+  // What a contract has distributed. A liquid split carries here what the
+  // split behind it distributed.
+  bytes distributed = 6;
+  // Block of the last change of any of the sums.
+  uint64 changed_block = 7;
+  bool earned_negative = 8;
+  bool withdrawn_negative = 9;
+  bool split_main_balance_negative = 10;
+  bool warehouse_balance_negative = 11;
+}
+
+// Members are the recipients of a split or the holders of a liquid split.
+message Members {
+  // Number of current members.
+  uint32 count = 1;
+  // Number of m/ files; zero if rows holds every entry.
+  uint32 pages = 2;
+  // Number of entries including former members.
+  uint32 entries = 3;
+  // The largest share first, at most 10. Earned amounts are given for the
+  // tokens of the head's totals only.
+  repeated Member rows = 4;
+}
+
+message Member {
+  bytes address = 1;
+  AccountType type = 2;
+  // Allocation of a recipient, holding of a holder.
+  bytes share = 3;
+  // Position in the contract's list of recipients.
+  uint32 index = 4;
+  // What the address has earned from the contract, per token. For a liquid
+  // split: from the split behind it.
+  repeated TokenAmount earned = 5;
+  // No longer a member. The entry stays because of what it earned; its
+  // share is zero and it sorts after every current member.
+  bool former = 6;
+}
+
+// Relations are the roles of the address in contracts.
+message Relations {
+  // Number of roles ever held, ended ones included.
+  uint32 count = 1;
+  // Number of r/ files.
+  uint32 chunks = 2;
+  // The newest first, at most 25.
+  repeated Relation rows = 3;
+}
+
+// Relation is one period in which the address held a role in a contract.
+// Nothing in it changes while the contract is used or reconfigured, except
+// the share and its total.
+message Relation {
+  bytes contract = 1;
+  AccountType contract_type = 2;
+  ParentKind parent = 3;
+  Role role = 4;
+  // Position in the contract's list (recipients, tranches).
+  uint32 index = 5;
+  // For recipients and holders.
+  bytes share = 6;
+  bytes share_total = 7;
+  // Block in which the role began.
+  uint64 since_block = 8;
+  bool ended = 9;
+}
+
+// Activity is the newest part of the log of the address.
+message Activity {
+  // Number the next event gets: the number of events so far.
+  uint64 next = 1;
+  // Number of e/ files.
+  uint32 chunks = 2;
+  // The newest first.
+  repeated Line lines = 3;
+}
+
+// ---------------------------------------------------------------------------
+// Contract settings
+// ---------------------------------------------------------------------------
+
+message Split {
+  // Controller (v1) or owner (v2). The zero address means "none".
+  bytes controller = 1;
+  bytes pending_controller = 2;
+  bytes distributor_fee = 3;
+  bool paused = 4;
+  Direction direction = 5;
+  bytes creator = 6;
+  bytes total_allocation = 7;
+  // The liquid split this split pays out for.
+  bytes liquid_split = 8;
+  // The recipients of the split could not be recovered from the chain.
+  bool recipients_unknown = 9;
+}
+
+message LiquidSplit {
+  // The split behind it.
+  bytes split = 1;
+  bytes distributor_fee = 2;
+  // Created by the factory.
+  bool factory_created = 3;
+}
+
+message Tranche {
+  bytes start = 1;
+  // Absent for the last tranche, which has no end.
+  optional bytes size = 2;
+  bytes claimed = 3;
+  bytes recipient = 4;
+  AccountType recipient_type = 5;
+}
+
+message Waterfall {
+  uint32 token = 1;
+  bytes total_claimed = 2;
+  // Recipient of tokens other than the waterfall's.
+  bytes non_waterfall_recipient = 3;
+  repeated Tranche tranches = 4;
+}
+
+message VestingStream {
+  uint64 id = 1;
+  uint32 token = 2;
+  bytes total = 3;
+  uint64 start_time = 4;
+  bytes claimed = 5;
+}
+
+message Vesting {
+  bytes beneficiary = 1;
+  AccountType beneficiary_type = 2;
+  // Seconds.
+  bytes period = 3;
+  repeated VestingStream streams = 4;
+}
+
+message PairOverride {
+  uint32 base = 1;
+  uint32 quote = 2;
+  bytes offer_factor = 3;
+}
+
+message SwapTotal {
+  uint32 input_token = 1;
+  bytes input_amount = 2;
+  repeated TokenAmount outputs = 3;
+}
+
+message Swapper {
+  bytes owner = 1;
+  bytes beneficiary = 2;
+  // Token paid to the beneficiary.
+  uint32 output_token = 3;
+  bytes oracle = 4;
+  bytes default_offer_factor = 5;
+  repeated PairOverride overrides = 6;
+  bool paused = 7;
+  repeated SwapTotal swap_totals = 8;
+}
+
+message PassThroughWallet {
+  bytes owner = 1;
+  bytes pass_through_account = 2;
+  AccountType pass_through_account_type = 3;
+  bool paused = 4;
+  repeated SwapTotal swap_totals = 5;
+}
+
+message ChainlinkFeed {
+  bytes aggregator = 1;
+  bytes decimals = 2;
+  bytes stale_after = 3;
+  bool mul = 4;
+}
+
+message OraclePair {
+  uint32 base = 1;
+  uint32 quote = 2;
+  // Uniswap V3 TWAP.
+  bytes pool = 3;
+  uint32 fee = 4;
+  bytes period = 5;
+  // Chainlink.
+  bool inverted = 6;
+  repeated ChainlinkFeed feeds = 7;
+}
+
+message Oracle {
+  OracleKind kind = 1;
+  optional bytes owner = 2;
+  optional bool paused = 3;
+  // Uniswap V3 TWAP.
+  optional bytes default_period = 4;
+  // Chainlink.
+  optional bytes sequencer_feed = 5;
+  repeated OraclePair pairs = 6;
+}
+
+// ---------------------------------------------------------------------------
+// Numbered files of an address
+// ---------------------------------------------------------------------------
+
+// ActivityChunk is v1/{chain}/a/{addr}/e/{n}: older lines, the newest first.
+// Chunk 0 is the oldest.
+message ActivityChunk {
+  repeated Token tokens = 1;
+  repeated Line lines = 2;
+}
+
+// ActivityIndex is v1/{chain}/a/{addr}/ei: entry n describes chunk n.
+message ActivityIndex {
+  message Entry {
+    // Lowest event number and its timestamp.
+    uint64 first_seq = 1;
+    uint64 first_timestamp = 2;
+  }
+
+  repeated Entry chunks = 1;
+}
+
+// MembersPage is v1/{chain}/a/{addr}/m/{n}. The pages together hold every
+// entry, those of the head included, the largest share first, with the
+// earned amounts in every token.
+message MembersPage {
+  repeated Token tokens = 1;
+  repeated Member rows = 2;
+}
+
+// RelationsChunk is v1/{chain}/a/{addr}/r/{n}: the roles older than those
+// in the head, the newest first. Chunk 0 is the oldest.
+message RelationsChunk {
+  repeated Relation rows = 1;
+}
+
+// TotalsPage is v1/{chain}/a/{addr}/t/{n}. The pages together hold every
+// total, those of the head included, ordered by token address.
+message TotalsPage {
+  repeated Token tokens = 1;
+  repeated Total rows = 2;
+}
+
+// ---------------------------------------------------------------------------
+// Detail: v1/{chain}/a/{addr}/d/{seq}
+// ---------------------------------------------------------------------------
+
+// Detail is what a click on a line reveals. It is written once, together
+// with its line.
+message Detail {
+  repeated Token tokens = 1;
+
+  oneof body {
+    Distribution distribution = 2;
+    SplitChange split_change = 3;
+    Amounts amounts = 4;
+    Calls calls = 5;
+    Swaps swaps = 6;
+  }
+}
+
+// Distribution lists who received what; the token is the line's.
+message Distribution {
+  message Payment {
+    bytes recipient = 1;
+    AccountType recipient_type = 2;
+    bytes amount = 3;
+  }
+
+  repeated Payment payments = 1;
+}
+
+// SplitChange lists the members a creation or update added and removed.
+message SplitChange {
+  message Entry {
+    bytes address = 1;
+    AccountType type = 2;
+    bytes share = 3;
+    uint32 index = 4;
+  }
+
+  repeated Entry added = 1;
+  repeated Entry removed = 2;
+  bytes total_allocation = 3;
+}
+
+message Amounts {
+  repeated TokenAmount amounts = 1;
+}
+
+message Calls {
+  message Call {
+    bytes to = 1;
+    bytes data = 2;
+    bytes value = 3;
+  }
+
+  repeated Call calls = 1;
+}
+
+message Swaps {
+  message Swap {
+    // The address the swap paid.
+    bytes account = 1;
+    uint32 input_token = 2;
+    bytes input_amount = 3;
+    uint32 output_token = 4;
+    bytes output_amount = 5;
+  }
+
+  repeated Swap swaps = 1;
+}
+
+// ---------------------------------------------------------------------------
+// Feeds
+// ---------------------------------------------------------------------------
+
+// FeedLine is a line of a contract's log together with the contract.
+message FeedLine {
+  // Chain id; set in the feed over all chains only.
+  uint64 chain = 1;
+  bytes contract = 2;
+  AccountType contract_type = 3;
+  // The line as it stands in the contract's log; its seq is the event
+  // number there.
+  Line line = 4;
+}
+
+// Feed is v1/{chain}/feed and v1/feed: the newest lines, the newest first.
+message Feed {
+  repeated Token tokens = 1;
+  // Number of feed/{n} files of the chain; zero in the feed over all chains.
+  uint32 chunks = 2;
+  repeated FeedLine lines = 3;
+}
+
+// FeedChunk is v1/{chain}/feed/{n}: older lines, the newest first. Chunk 0
+// is the oldest.
+message FeedChunk {
+  repeated Token tokens = 1;
+  repeated FeedLine lines = 2;
+}

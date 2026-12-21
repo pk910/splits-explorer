@@ -1,0 +1,62 @@
+// The indexer's own state, under v1/{chain}/x/. Browsers cannot read these
+// objects; they are written without the public-read grant.
+//
+// The objects use the same 4-byte header and compression as the files in
+// files.proto.
+syntax = "proto3";
+
+package splits.v1;
+
+import "splits/v1/files.proto";
+
+option go_package = "github.com/pk910/splits-explorer/indexer/splitspb";
+
+// Contract is one contract the indexer follows on a chain.
+message Contract {
+  bytes address = 1;
+  // Unspecified for an oracle that was only ever named by a swapper.
+  AccountType type = 2;
+  uint64 created_block = 3;
+  // Set for oracles.
+  OracleKind oracle = 4;
+}
+
+// ContractsChunk is v1/{chain}/x/contracts/{n}. The chunks together are the
+// contract registry; a later entry for an address replaces an earlier one.
+message ContractsChunk {
+  repeated Contract contracts = 1;
+}
+
+// TokensChunk is v1/{chain}/x/tokens/{n}: what the indexer knows about the
+// tokens of the chain. A later entry for an address replaces an earlier one.
+message TokensChunk {
+  repeated Token tokens = 1;
+}
+
+// Journal is v1/{chain}/x/j/{batch}: everything one batch writes. It is
+// stored before any of its objects, so that a batch that was interrupted
+// can be applied again. Every entry replaces a whole object, which makes
+// applying a journal twice harmless.
+message Journal {
+  message Put {
+    // Key below the prefix of the format, for example "1/a/{addr}/e/3".
+    string key = 1;
+    // The complete object, header included. Empty with remove.
+    bytes body = 2;
+    // The object is full and never written again: it is served as
+    // never-changing.
+    bool sealed = 3;
+    // The object is not for browsers.
+    bool private = 4;
+    // Delete the object instead of writing it.
+    bool remove = 5;
+  }
+
+  uint64 chain = 1;
+  uint64 batch = 2;
+  uint64 from_block = 3;
+  uint64 to_block = 4;
+  // Time of to_block.
+  uint64 block_time = 5;
+  repeated Put puts = 6;
+}
