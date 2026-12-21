@@ -8,12 +8,11 @@ import (
 	"math/big"
 	"sort"
 
-	"google.golang.org/protobuf/proto"
-
 	"github.com/pk910/splits-explorer/indexer/abi"
-	"github.com/pk910/splits-explorer/indexer/account"
+	"github.com/pk910/splits-explorer/indexer/activity"
 	"github.com/pk910/splits-explorer/indexer/chain"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/ledger"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
 )
 
 // This file is the port of swapper.mapping.ts: the SwapperFactory's
@@ -57,9 +56,9 @@ var (
 	// UniswapV3TWAPOracle entity that does not exist.
 	ErrNoOracle = errors.New("protocol: oracle must exist")
 	// ErrNegativeSwapBalance is returned when the swap accounting of an
-	// ExecCalls log would take a swapper's swap balance below zero. The
-	// subgraph would store the negative number; the SwapBalance record has
-	// no sign. The dump has no such row.
+	// ExecCalls log would take one of a swapper's swap totals below zero.
+	// The subgraph would store the negative number; a swap total has no
+	// sign. The dump has no such row.
 	ErrNegativeSwapBalance = errors.New("protocol: swap balance below zero")
 )
 
@@ -229,134 +228,88 @@ func quotePairValue(value any, what string) (base, quote []byte, err error) {
 	return base, quote, nil
 }
 
-// cloneRecord returns a deep copy of a state record's message.
-func cloneRecord[T proto.Message](record T) (T, error) {
-	clone, ok := proto.Clone(record).(T)
-	if !ok {
-		var zero T
-
-		return zero, fmt.Errorf("protocol: clone of %T has the wrong type", record)
-	}
-
-	return clone, nil
-}
-
-// swapperRecord is Swapper.load.
-func (r *logRun) swapperRecord(ctx context.Context, address []byte) (*spxpb.Swapper, error) {
-	file, err := r.file(ctx, address)
-	if err != nil {
-		return nil, err
-	}
-
-	return file.State().Swapper(), nil
-}
-
-// getSwapper is getSwapper of helpers.ts. It returns the stored swapper and
-// a copy to change.
+// getSwapper is getSwapper of helpers.ts. It returns the swapper's account,
+// its stored settings and a copy of them to change.
 func (r *logRun) getSwapper(
 	ctx context.Context,
 	address []byte,
-) (previous, next *spxpb.Swapper, err error) {
-	if previous, err = r.swapperRecord(ctx, address); err != nil {
-		return nil, nil, err
+) (account *ledger.Account, previous, next *splitspb.Swapper, err error) {
+	if account, err = r.account(ctx, address); err != nil {
+		return nil, nil, nil, err
 	}
 
-	if previous == nil {
-		return nil, nil, fmt.Errorf("%w: %s", ErrNoSwapper, hexAddress(address))
+	if previous = account.Swapper(); previous == nil {
+		return nil, nil, nil, fmt.Errorf("%w: %s", ErrNoSwapper, hexAddress(address))
 	}
 
-	if next, err = cloneRecord(previous); err != nil {
-		return nil, nil, err
-	}
-
-	return previous, next, nil
+	return account, previous, clone(previous), nil
 }
 
-// swapperRowEqual compares the columns of the Swapper entity itself; pair
-// overrides and swap balances are entities of their own.
-func swapperRowEqual(a, b *spxpb.Swapper) bool {
-	return a.GetParent() == b.GetParent() &&
-		bytes.Equal(a.GetOwner(), b.GetOwner()) &&
-		a.GetPaused() == b.GetPaused() &&
-		bytes.Equal(a.GetBeneficiary(), b.GetBeneficiary()) &&
-		bytes.Equal(a.GetTokenToBeneficiary(), b.GetTokenToBeneficiary()) &&
-		bytes.Equal(a.GetDefaultScaledOfferFactor(), b.GetDefaultScaledOfferFactor()) &&
-		bytes.Equal(a.GetOracle(), b.GetOracle())
+// sortSwapTotals orders swap totals by input token and their outputs by
+// token.
+func sortSwapTotals(account *ledger.Account, totals []*splitspb.SwapTotal) {
+	less := func(a, b uint32) bool {
+		return bytes.Compare(account.TokenAddress(a), account.TokenAddress(b)) < 0
+	}
+
+	sort.SliceStable(totals, func(i, j int) bool {
+		return less(totals[i].GetInputToken(), totals[j].GetInputToken())
+	})
+
+	for _, total := range totals {
+		outputs := total.GetOutputs()
+
+		sort.SliceStable(outputs, func(i, j int) bool {
+			return less(outputs[i].GetToken(), outputs[j].GetToken())
+		})
+	}
 }
 
 // saveSwapper is swapper.save() together with the saves of the swapper's
-// pair overrides and swap balances, which live inside its record.
-//
-// previous is the swapper as it was loaded, nil for a new one. Like
-// graph-node, which writes no new version of an entity that did not change,
-// saveSwapper moves changed_block only if the swapper's own columns changed
-// (see saveSplit); the OWNER, BENEFICIARY and ORACLE relations take their
-// since_block from it. The child rows are kept in the importer's order.
-func (r *logRun) saveSwapper(
-	ctx context.Context,
-	address []byte,
-	previous, next *spxpb.Swapper,
-) error {
-	rowChanged := previous == nil || !swapperRowEqual(previous, next)
-
-	pairLess := func(aFirst, aSecond, bFirst, bSecond []byte) bool {
-		if c := bytes.Compare(aFirst, bFirst); c != 0 {
-			return c < 0
-		}
-
-		return bytes.Compare(aSecond, bSecond) < 0
-	}
-
+// pair overrides and swap balances, which are part of its settings.
+// Overrides are ordered by base and quote token, swap totals by input token.
+// Settings equal to the stored ones are not written again.
+func (r *logRun) saveSwapper(ctx context.Context, account *ledger.Account, next *splitspb.Swapper) error {
 	sort.SliceStable(next.Overrides, func(i, j int) bool {
 		a, b := next.Overrides[i], next.Overrides[j]
 
-		return pairLess(a.GetBase(), a.GetQuote(), b.GetBase(), b.GetQuote())
+		c := bytes.Compare(account.TokenAddress(a.GetBase()), account.TokenAddress(b.GetBase()))
+		if c != 0 {
+			return c < 0
+		}
+
+		return bytes.Compare(account.TokenAddress(a.GetQuote()), account.TokenAddress(b.GetQuote())) < 0
 	})
-	sort.SliceStable(next.SwapBalances, func(i, j int) bool {
-		a, b := next.SwapBalances[i], next.SwapBalances[j]
 
-		return pairLess(a.GetInputToken(), a.GetOutputToken(), b.GetInputToken(), b.GetOutputToken())
-	})
+	sortSwapTotals(account, next.GetSwapTotals())
 
-	if rowChanged {
-		next.ChangedBlock = r.log.Block
-	} else {
-		next.ChangedBlock = previous.GetChangedBlock()
-	}
-
-	if !rowChanged && proto.Equal(previous, next) {
-		return nil
-	}
-
-	file, err := r.file(ctx, address)
-	if err != nil {
-		return err
-	}
-
-	file.Set(&spxpb.StateRecord{Record: &spxpb.StateRecord_Swapper{Swapper: next}})
-
-	return nil
+	return r.setSettings(ctx, account, next)
 }
 
 // createOracleIfMissing is createOracleIfMissing of swapper.mapping.ts: an
 // oracle a swapper names that none of the oracle factories has created is
-// stored as an unknown oracle, with nothing but its type.
+// stored as an unknown oracle, with nothing but its kind. An address that
+// has the settings of another contract already keeps those: a head holds
+// the settings of one contract.
 func (r *logRun) createOracleIfMissing(ctx context.Context, oracle []byte) error {
-	file, err := r.file(ctx, oracle)
+	account, err := r.account(ctx, oracle)
 	if err != nil {
 		return err
 	}
 
-	state := file.State()
-	if state.UniV3Oracle() != nil || state.ChainlinkOracle() != nil || state.UnknownOracle() != nil {
+	if account.Contract() != nil {
 		return nil
 	}
 
-	file.Set(&spxpb.StateRecord{Record: &spxpb.StateRecord_UnknownOracle{
-		UnknownOracle: &spxpb.UnknownOracle{
-			Base: &spxpb.OracleBase{Type: spxpb.OracleType_ORACLE_TYPE_UNKNOWN},
-		},
-	}})
+	err = r.setSettings(ctx, account, &splitspb.Oracle{Kind: splitspb.OracleKind_ORACLE_KIND_UNKNOWN})
+	if err != nil {
+		return err
+	}
+
+	// Nothing says when an oracle of somebody else was created.
+	if account.Info() == nil {
+		return r.setInfo(ctx, account, &splitspb.Account{Type: typeOracle})
+	}
 
 	return nil
 }
@@ -399,7 +352,8 @@ func pairOverrides(list []any, what string) ([]pairOverride, error) {
 // swapper.mapping.ts. A factor of zero removes the override.
 func (r *logRun) updatePairOverrides(
 	ctx context.Context,
-	swapper *spxpb.Swapper,
+	account *ledger.Account,
+	swapper *splitspb.Swapper,
 	overrides []pairOverride,
 ) error {
 	for _, override := range overrides {
@@ -411,20 +365,18 @@ func (r *logRun) updatePairOverrides(
 			return err
 		}
 
+		base, quote := account.Token(override.base), account.Token(override.quote)
 		kept := swapper.Overrides[:0:0]
 
 		for _, existing := range swapper.GetOverrides() {
-			if !bytes.Equal(existing.GetBase(), override.base) ||
-				!bytes.Equal(existing.GetQuote(), override.quote) {
+			if existing.GetBase() != base || existing.GetQuote() != quote {
 				kept = append(kept, existing)
 			}
 		}
 
 		if override.scaledOfferFactor.Sign() != 0 {
-			kept = append(kept, &spxpb.PairOverride{
-				Base:              override.base,
-				Quote:             override.quote,
-				ScaledOfferFactor: account.AmountBytes(override.scaledOfferFactor),
+			kept = append(kept, &splitspb.PairOverride{
+				Base: base, Quote: quote, OfferFactor: amountBytes(override.scaledOfferFactor),
 			})
 		}
 
@@ -491,7 +443,12 @@ func handleCreateSwapper(ctx context.Context, r *logRun, args abi.Args) error {
 		return err
 	}
 
-	err = r.createAccount(ctx, swapperAddress, spxpb.AccountType_ACCOUNT_TYPE_SWAPPER)
+	err = r.createAccount(ctx, swapperAddress, splitspb.AccountType_ACCOUNT_TYPE_SWAPPER)
+	if err != nil {
+		return err
+	}
+
+	account, err := r.account(ctx, swapperAddress)
 	if err != nil {
 		return err
 	}
@@ -499,31 +456,23 @@ func handleCreateSwapper(ctx context.Context, r *logRun, args abi.Args) error {
 	// "new Swapper(swapperId)": a factory creates an address once. Pair
 	// overrides and swap balances are entities of their own and would
 	// outlive a second creation.
-	previous, err := r.swapperRecord(ctx, swapperAddress)
-	if err != nil {
-		return err
+	swapper := &splitspb.Swapper{
+		Owner:              owner,
+		Paused:             paused,
+		Beneficiary:        beneficiary,
+		OutputToken:        account.Token(tokenToBeneficiary),
+		DefaultOfferFactor: amountBytes(defaultFactor),
+		Oracle:             oracle,
 	}
 
-	swapper := &spxpb.Swapper{
-		Owner:                    owner,
-		Paused:                   paused,
-		Beneficiary:              beneficiary,
-		TokenToBeneficiary:       tokenToBeneficiary,
-		DefaultScaledOfferFactor: account.AmountBytes(defaultFactor),
-		Oracle:                   oracle,
-	}
+	if previous := account.Swapper(); previous != nil {
+		kept := clone(previous)
 
-	if previous != nil {
-		kept, err := cloneRecord(previous)
-		if err != nil {
-			return err
-		}
-
-		swapper.Overrides, swapper.SwapBalances = kept.GetOverrides(), kept.GetSwapBalances()
+		swapper.Overrides, swapper.SwapTotals = kept.GetOverrides(), kept.GetSwapTotals()
 	}
 
 	for _, user := range [][]byte{owner, beneficiary} {
-		if err := r.createAccount(ctx, user, spxpb.AccountType_ACCOUNT_TYPE_USER); err != nil {
+		if err := r.createAccount(ctx, user, typeUser); err != nil {
 			return err
 		}
 	}
@@ -536,29 +485,29 @@ func handleCreateSwapper(ctx context.Context, r *logRun, args abi.Args) error {
 		return err
 	}
 
-	if err := r.updatePairOverrides(ctx, swapper, overrides); err != nil {
+	if err := r.updatePairOverrides(ctx, account, swapper, overrides); err != nil {
 		return err
 	}
 
-	if err := r.saveSwapper(ctx, swapperAddress, previous, swapper); err != nil {
+	if err := r.saveSwapper(ctx, account, swapper); err != nil {
 		return err
 	}
 
 	// "SwapperTemplate.create(address)": follow the swapper from now on.
 	err = r.trackContract(ctx, swapperAddress, chain.KindSwapper,
-		spxpb.AccountType_ACCOUNT_TYPE_SWAPPER)
+		splitspb.AccountType_ACCOUNT_TYPE_SWAPPER)
 	if err != nil {
 		return err
 	}
 
 	createID := jointID(prefixCreateSwapper, r.txHash, r.logIdx)
 
-	created := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_CREATE_SWAPPER,
+	created := r.newEvent(activity.CreateSwapper,
 		createID, swapperAddress)
-	created.event.SetData(encodeData(pair{"token", hexAddress(tokenToBeneficiary)}))
+	created.setData(pair{"token", hexAddress(tokenToBeneficiary)})
 	r.events.save(created)
 
-	r.saveBeneficiaryEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_SWAPPER_BENEFICIARY_ADDED,
+	r.saveBeneficiaryEvent(activity.SwapperBeneficiaryAdded,
 		prefixAdded, createID, swapperAddress, beneficiary)
 
 	return nil
@@ -567,7 +516,7 @@ func handleCreateSwapper(ctx context.Context, r *logRun, args abi.Args) error {
 // saveBeneficiaryEvent saves a swapperBeneficiaryAddedEvent or a
 // swapperBeneficiaryRemovedEvent, which differ in type and id prefix only.
 func (r *logRun) saveBeneficiaryEvent(
-	typ spxpb.AccountEventType,
+	typ activity.Type,
 	prefix, upstreamID string,
 	swapperAddress, beneficiary []byte,
 ) {
@@ -588,7 +537,7 @@ func handleSwapperSetBeneficiary(ctx context.Context, r *logRun, args abi.Args) 
 		return err
 	}
 
-	previous, swapper, err := r.getSwapper(ctx, swapperAddress)
+	account, previous, swapper, err := r.getSwapper(ctx, swapperAddress)
 	if err != nil {
 		return err
 	}
@@ -597,7 +546,7 @@ func handleSwapperSetBeneficiary(ctx context.Context, r *logRun, args abi.Args) 
 		return err
 	}
 
-	err = r.createAccount(ctx, newBeneficiary, spxpb.AccountType_ACCOUNT_TYPE_USER)
+	err = r.createAccount(ctx, newBeneficiary, typeUser)
 	if err != nil {
 		return err
 	}
@@ -605,20 +554,20 @@ func handleSwapperSetBeneficiary(ctx context.Context, r *logRun, args abi.Args) 
 	oldBeneficiary := previous.GetBeneficiary()
 	swapper.Beneficiary = newBeneficiary
 
-	if err := r.saveSwapper(ctx, swapperAddress, previous, swapper); err != nil {
+	if err := r.saveSwapper(ctx, account, swapper); err != nil {
 		return err
 	}
 
 	updateID := jointID(prefixUpdateSwapperBeneficiary, r.txHash, r.logIdx)
 
-	r.events.save(r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_UPDATE_SWAPPER_BENEFICIARY,
+	r.events.save(r.newEvent(activity.UpdateSwapperBeneficiary,
 		updateID, swapperAddress))
 
 	// If the beneficiary is set to the one it already is, both events are
 	// saved on the same account, as in the original.
-	r.saveBeneficiaryEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_SWAPPER_BENEFICIARY_ADDED,
+	r.saveBeneficiaryEvent(activity.SwapperBeneficiaryAdded,
 		prefixAdded, updateID, swapperAddress, newBeneficiary)
-	r.saveBeneficiaryEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_SWAPPER_BENEFICIARY_REMOVED,
+	r.saveBeneficiaryEvent(activity.SwapperBeneficiaryRemoved,
 		prefixRemoved, updateID, swapperAddress, oldBeneficiary)
 
 	return nil
@@ -636,7 +585,7 @@ func handleSwapperSetTokenToBeneficiary(ctx context.Context, r *logRun, args abi
 		return err
 	}
 
-	previous, swapper, err := r.getSwapper(ctx, swapperAddress)
+	account, previous, swapper, err := r.getSwapper(ctx, swapperAddress)
 	if err != nil {
 		return err
 	}
@@ -649,18 +598,18 @@ func handleSwapperSetTokenToBeneficiary(ctx context.Context, r *logRun, args abi
 		return err
 	}
 
-	swapper.TokenToBeneficiary = newToken
+	swapper.OutputToken = account.Token(newToken)
 
-	if err := r.saveSwapper(ctx, swapperAddress, previous, swapper); err != nil {
+	if err := r.saveSwapper(ctx, account, swapper); err != nil {
 		return err
 	}
 
-	event := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_UPDATE_SWAPPER_TOKEN,
+	event := r.newEvent(activity.UpdateSwapperToken,
 		jointID(prefixUpdateSwapperToken, r.txHash, r.logIdx), swapperAddress)
-	event.event.SetData(encodeData(
+	event.setData(
 		pair{"newToken", hexAddress(newToken)},
-		pair{"oldToken", hexAddress(previous.GetTokenToBeneficiary())},
-	))
+		pair{"oldToken", hexAddress(account.TokenAddress(previous.GetOutputToken()))},
+	)
 	r.events.save(event)
 
 	return nil
@@ -677,7 +626,7 @@ func handleSwapperSetOracle(ctx context.Context, r *logRun, args abi.Args) error
 		return err
 	}
 
-	previous, swapper, err := r.getSwapper(ctx, swapperAddress)
+	account, previous, swapper, err := r.getSwapper(ctx, swapperAddress)
 	if err != nil {
 		return err
 	}
@@ -692,16 +641,16 @@ func handleSwapperSetOracle(ctx context.Context, r *logRun, args abi.Args) error
 
 	swapper.Oracle = oracle
 
-	if err := r.saveSwapper(ctx, swapperAddress, previous, swapper); err != nil {
+	if err := r.saveSwapper(ctx, account, swapper); err != nil {
 		return err
 	}
 
-	event := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_UPDATE_SWAPPER_ORACLE,
+	event := r.newEvent(activity.UpdateSwapperOracle,
 		jointID(prefixUpdateSwapperOracle, r.txHash, r.logIdx), swapperAddress)
-	event.event.SetData(encodeData(
+	event.setData(
 		pair{"newOracle", hexAddress(oracle)},
 		pair{"oldOracle", hexAddress(previous.GetOracle())},
-	))
+	)
 	r.events.save(event)
 
 	return nil
@@ -723,7 +672,7 @@ func handleSwapperSetDefaultScaledOfferFactor(
 		return err
 	}
 
-	previous, swapper, err := r.getSwapper(ctx, swapperAddress)
+	account, previous, swapper, err := r.getSwapper(ctx, swapperAddress)
 	if err != nil {
 		return err
 	}
@@ -732,19 +681,19 @@ func handleSwapperSetDefaultScaledOfferFactor(
 		return err
 	}
 
-	swapper.DefaultScaledOfferFactor = account.AmountBytes(factor)
+	swapper.DefaultOfferFactor = amountBytes(factor)
 
-	if err := r.saveSwapper(ctx, swapperAddress, previous, swapper); err != nil {
+	if err := r.saveSwapper(ctx, account, swapper); err != nil {
 		return err
 	}
 
 	event := r.newEvent(
-		spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_UPDATE_DEFAULT_SCALED_OFFER_FACTOR,
+		activity.UpdateDefaultScaledOfferFactor,
 		jointID(prefixUpdateDefaultOfferFactor, r.txHash, r.logIdx), swapperAddress)
-	event.event.SetData(encodeData(
+	event.setData(
 		pair{"newScaledOfferFactor", factor.String()},
-		pair{"oldScaledOfferFactor", amountOf(previous.GetDefaultScaledOfferFactor()).String()},
-	))
+		pair{"oldScaledOfferFactor", amountOf(previous.GetDefaultOfferFactor()).String()},
+	)
 	r.events.save(event)
 
 	return nil
@@ -772,7 +721,7 @@ func handleSwapperSetPairScaledOfferFactors(
 		return err
 	}
 
-	previous, swapper, err := r.getSwapper(ctx, swapperAddress)
+	account, _, swapper, err := r.getSwapper(ctx, swapperAddress)
 	if err != nil {
 		return err
 	}
@@ -781,16 +730,16 @@ func handleSwapperSetPairScaledOfferFactors(
 		return err
 	}
 
-	if err := r.updatePairOverrides(ctx, swapper, overrides); err != nil {
+	if err := r.updatePairOverrides(ctx, account, swapper, overrides); err != nil {
 		return err
 	}
 
-	if err := r.saveSwapper(ctx, swapperAddress, previous, swapper); err != nil {
+	if err := r.saveSwapper(ctx, account, swapper); err != nil {
 		return err
 	}
 
 	r.events.save(r.newEvent(
-		spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_UPDATE_SCALED_OFFER_FACTOR_OVERRIDES,
+		activity.UpdateScaledOfferFactorOverrides,
 		jointID(prefixUpdateOfferFactorOverrde, r.txHash, r.logIdx), swapperAddress))
 
 	return nil
@@ -808,7 +757,7 @@ func handleSwapperSetPaused(ctx context.Context, r *logRun, args abi.Args) error
 		return err
 	}
 
-	previous, swapper, err := r.getSwapper(ctx, swapperAddress)
+	account, _, swapper, err := r.getSwapper(ctx, swapperAddress)
 	if err != nil {
 		return err
 	}
@@ -819,7 +768,7 @@ func handleSwapperSetPaused(ctx context.Context, r *logRun, args abi.Args) error
 
 	swapper.Paused = paused
 
-	return r.saveSwapper(ctx, swapperAddress, previous, swapper)
+	return r.saveSwapper(ctx, account, swapper)
 }
 
 // handleSwapperOwnershipTransferred is handleOwnershipTransferred of
@@ -834,7 +783,7 @@ func handleSwapperOwnershipTransferred(ctx context.Context, r *logRun, args abi.
 		return err
 	}
 
-	previous, swapper, err := r.getSwapper(ctx, swapperAddress)
+	account, _, swapper, err := r.getSwapper(ctx, swapperAddress)
 	if err != nil {
 		return err
 	}
@@ -843,13 +792,13 @@ func handleSwapperOwnershipTransferred(ctx context.Context, r *logRun, args abi.
 		return err
 	}
 
-	if err := r.createAccount(ctx, newOwner, spxpb.AccountType_ACCOUNT_TYPE_USER); err != nil {
+	if err := r.createAccount(ctx, newOwner, typeUser); err != nil {
 		return err
 	}
 
 	swapper.Owner = newOwner
 
-	return r.saveSwapper(ctx, swapperAddress, previous, swapper)
+	return r.saveSwapper(ctx, account, swapper)
 }
 
 // handleSwapperFlash is handleFlash of swapper.mapping.ts: a trader has
@@ -882,7 +831,7 @@ func handleSwapperFlash(ctx context.Context, r *logRun, args abi.Args) error {
 		return err
 	}
 
-	previous, swapper, err := r.getSwapper(ctx, swapperAddress)
+	account, _, swapper, err := r.getSwapper(ctx, swapperAddress)
 	if err != nil {
 		return err
 	}
@@ -918,7 +867,7 @@ func handleSwapperFlash(ctx context.Context, r *logRun, args abi.Args) error {
 			return err
 		}
 
-		err = r.updateSwapBalance(ctx, swapperAddress, swapper, inputToken, inputAmount,
+		err = r.updateSwapBalance(ctx, account, swapper, inputToken, inputAmount,
 			tokenToBeneficiary, amounts[i])
 		if err != nil {
 			return err
@@ -927,14 +876,14 @@ func handleSwapperFlash(ctx context.Context, r *logRun, args abi.Args) error {
 
 	if excess.Sign() > 0 {
 		// The excess amount was "swapped" for itself.
-		err := r.updateSwapBalance(ctx, swapperAddress, swapper, tokenToBeneficiary, excess,
+		err := r.updateSwapBalance(ctx, account, swapper, tokenToBeneficiary, excess,
 			tokenToBeneficiary, excess)
 		if err != nil {
 			return err
 		}
 	}
 
-	return r.saveSwapper(ctx, swapperAddress, previous, swapper)
+	return r.saveSwapper(ctx, account, swapper)
 }
 
 // handleSwapperExecCalls is handleExecCalls of swapper.mapping.ts: the owner
@@ -951,7 +900,7 @@ func handleSwapperExecCalls(ctx context.Context, r *logRun, args abi.Args) error
 		return err
 	}
 
-	previous, swapper, err := r.getSwapper(ctx, swapperAddress)
+	account, _, swapper, err := r.getSwapper(ctx, swapperAddress)
 	if err != nil {
 		return err
 	}
@@ -960,11 +909,11 @@ func handleSwapperExecCalls(ctx context.Context, r *logRun, args abi.Args) error
 		return err
 	}
 
-	if err := r.handleSwapperOwnerSwap(ctx, swapperAddress, swapper, calls); err != nil {
+	if err := r.handleSwapperOwnerSwap(ctx, account, swapper, calls); err != nil {
 		return err
 	}
 
-	return r.saveSwapper(ctx, swapperAddress, previous, swapper)
+	return r.saveSwapper(ctx, account, swapper)
 }
 
 // swapOutput is one output token of a swapTotal.
@@ -1029,10 +978,11 @@ func (s *swapTotals) update(inputToken, outputToken []byte, inputAmount, outputA
 // The guesses are ported as they are, including where they count twice.
 func (r *logRun) handleSwapperOwnerSwap(
 	ctx context.Context,
-	swapperAddress []byte,
-	swapper *spxpb.Swapper,
+	account *ledger.Account,
+	swapper *splitspb.Swapper,
 	calls []execCall,
 ) error {
+	swapperAddress := account.Address()
 	beneficiary := swapper.GetBeneficiary()
 	totals := &swapTotals{}
 
@@ -1120,7 +1070,7 @@ func (r *logRun) handleSwapperOwnerSwap(
 
 			// The whole input amount is booked once per output token, as
 			// in the original.
-			err := r.updateSwapBalance(ctx, swapperAddress, swapper, total.inputToken,
+			err := r.updateSwapBalance(ctx, account, swapper, total.inputToken,
 				total.inputAmount, output.token, output.amount)
 			if err != nil {
 				return err
@@ -1133,7 +1083,7 @@ func (r *logRun) handleSwapperOwnerSwap(
 
 // eventAmount is getBigIntFromAccountEventData of helpers.ts.
 func eventAmount(event *pendingEvent, field string) (*big.Int, error) {
-	text, ok := event.event.DataValue(field)
+	text, ok := event.event.Data[field]
 	if !ok {
 		return nil, fmt.Errorf("protocol: event %s: no %s in its data", event.id, field)
 	}
@@ -1146,50 +1096,89 @@ func eventAmount(event *pendingEvent, field string) (*big.Int, error) {
 	return amount, nil
 }
 
-// updateSwapBalance is updateSwapBalance of swapper.mapping.ts: it adds a
-// swap to the swapper's balance of the token pair, to its distributed amount
-// and to the beneficiary's earnings and withdrawals, and saves the
-// swapFundsEvent and receiveSwappedFundsEvent.
-//
-// A log has one swapFundsEvent per input token. Further swaps of the same
-// input token add to its amounts and overwrite its output token.
-func (r *logRun) updateSwapBalance(
-	ctx context.Context,
-	swapperAddress []byte,
-	swapper *spxpb.Swapper,
+// addSwapTotal adds a swap to the swap totals of a swapper or wallet: to
+// the input amount of the input token and to that token's amount of the
+// output token. negative is true if either would go below zero.
+func addSwapTotal(
+	account *ledger.Account,
+	totals []*splitspb.SwapTotal,
 	inputToken []byte,
 	inputAmount *big.Int,
 	outputToken []byte,
 	outputAmount *big.Int,
-) error {
-	beneficiary := swapper.GetBeneficiary()
+) (next []*splitspb.SwapTotal, negative bool) {
+	input, output := account.Token(inputToken), account.Token(outputToken)
 
-	var balance *spxpb.SwapBalance
+	var total *splitspb.SwapTotal
 
-	for _, candidate := range swapper.GetSwapBalances() {
-		if bytes.Equal(candidate.GetInputToken(), inputToken) &&
-			bytes.Equal(candidate.GetOutputToken(), outputToken) {
-			balance = candidate
+	for _, candidate := range totals {
+		if candidate.GetInputToken() == input {
+			total = candidate
 
 			break
 		}
 	}
 
-	if balance == nil {
-		balance = &spxpb.SwapBalance{InputToken: inputToken, OutputToken: outputToken}
-		swapper.SwapBalances = append(swapper.SwapBalances, balance)
+	if total == nil {
+		total = &splitspb.SwapTotal{InputToken: input}
+		totals = append(totals, total)
 	}
 
-	newInput := new(big.Int).Add(amountOf(balance.GetInputAmount()), inputAmount)
-	newOutput := new(big.Int).Add(amountOf(balance.GetOutputAmount()), outputAmount)
+	var amount *splitspb.TokenAmount
 
-	if newInput.Sign() < 0 || newOutput.Sign() < 0 {
+	for _, candidate := range total.GetOutputs() {
+		if candidate.GetToken() == output {
+			amount = candidate
+
+			break
+		}
+	}
+
+	if amount == nil {
+		amount = &splitspb.TokenAmount{Token: output}
+		total.Outputs = append(total.Outputs, amount)
+	}
+
+	newInput := new(big.Int).Add(amountOf(total.GetInputAmount()), inputAmount)
+	newOutput := new(big.Int).Add(amountOf(amount.GetAmount()), outputAmount)
+
+	total.InputAmount = amountBytes(newInput)
+	amount.Amount = amountBytes(newOutput)
+
+	return totals, newInput.Sign() < 0 || newOutput.Sign() < 0
+}
+
+// updateSwapBalance is updateSwapBalance of swapper.mapping.ts: it adds a
+// swap to the swapper's swap totals, to its distributed amount and to the
+// beneficiary's earnings and withdrawals, and saves the swapFundsEvent and
+// receiveSwappedFundsEvent.
+//
+// The original keeps a balance per pair of input and output token, each
+// with an input amount. A swap total holds the input amount of an input
+// token once, for all its output tokens: the sum of those of its pairs.
+//
+// A log has one swapFundsEvent per input token. Further swaps of the same
+// input token add to its amounts and overwrite its output token.
+func (r *logRun) updateSwapBalance(
+	ctx context.Context,
+	account *ledger.Account,
+	swapper *splitspb.Swapper,
+	inputToken []byte,
+	inputAmount *big.Int,
+	outputToken []byte,
+	outputAmount *big.Int,
+) error {
+	swapperAddress := account.Address()
+	beneficiary := swapper.GetBeneficiary()
+
+	var negative bool
+
+	swapper.SwapTotals, negative = addSwapTotal(account, swapper.GetSwapTotals(),
+		inputToken, inputAmount, outputToken, outputAmount)
+	if negative {
 		return fmt.Errorf("%w: swapper %s, %s for %s", ErrNegativeSwapBalance,
 			hexAddress(swapperAddress), hexAddress(inputToken), hexAddress(outputToken))
 	}
-
-	balance.InputAmount = account.AmountBytes(newInput)
-	balance.OutputAmount = account.AmountBytes(newOutput)
 
 	if err := r.updateDistributionAmount(ctx, swapperAddress, inputToken, inputAmount); err != nil {
 		return err
@@ -1202,8 +1191,7 @@ func (r *logRun) updateSwapBalance(
 		return err
 	}
 
-	err = r.addContractWithdrawals(ctx, swapperAddress, beneficiary, outputToken, outputAmount)
-	if err != nil {
+	if err := r.addContractWithdrawals(ctx, beneficiary, outputToken, outputAmount); err != nil {
 		return err
 	}
 
@@ -1220,20 +1208,18 @@ func (r *logRun) updateSwapBalance(
 			return err
 		}
 	} else {
-		swap = r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_SWAP_FUNDS, swapID,
-			swapperAddress)
+		swap = r.newEvent(activity.SwapFunds, swapID, swapperAddress)
 	}
 
-	swap.event.SetData(encodeData(
+	swap.setData(
 		pair{"inputToken", hexAddress(inputToken)},
 		pair{"outputToken", hexAddress(outputToken)},
 		pair{"inputAmount", eventInput.Add(eventInput, inputAmount).String()},
 		pair{"outputAmount", eventOutput.Add(eventOutput, outputAmount).String()},
-	))
+	)
 	r.events.save(swap)
 
-	received := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECEIVE_SWAPPED_FUNDS,
-		jointID(prefixReceive, swapID), beneficiary)
+	received := r.newEvent(activity.ReceiveSwappedFunds, jointID(prefixReceive, swapID), beneficiary)
 	received.event.UpstreamAccount = swapperAddress
 	received.upstreamID = swapID
 	r.events.save(received)

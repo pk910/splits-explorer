@@ -1,13 +1,11 @@
 package protocol
 
 import (
-	"context"
 	"encoding/json"
-	"fmt"
+	"math/big"
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -15,9 +13,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/pk910/splits-explorer/indexer/account"
+	"github.com/pk910/splits-explorer/indexer/activity"
 	"github.com/pk910/splits-explorer/indexer/chain"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/ledger"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
 )
 
 // The fixtures of swappers, oracles, pass-through wallets and diversifiers
@@ -183,56 +182,6 @@ type chainlinkFeedRow struct {
 	Mul          bool   `json:"mul"`
 }
 
-// chainTxn is a testTxn that answers contract reads and returns the logs of
-// transactions, both from what a test has prepared. A read or a transaction
-// nobody prepared is an error, not a revert: a test must not depend on a
-// read it does not know about.
-type chainTxn struct {
-	*testTxn
-
-	// reads maps "to|data" to the return data; nil is a revert.
-	reads map[string][]byte
-	// receipts maps a transaction hash to its logs.
-	receipts map[string][]chain.Log
-	// made lists the reads in the order they were made.
-	made *[]string
-}
-
-var (
-	_ Txn                  = (*chainTxn)(nil)
-	_ TransactionLogReader = (*chainTxn)(nil)
-)
-
-func readKey(to, data []byte) string { return hexAddress(to) + "|" + hexAddress(data) }
-
-func (x *chainTxn) Call(_ context.Context, to, data []byte) ([]byte, error) {
-	key := readKey(to, data)
-
-	result, known := x.reads[key]
-	if !known {
-		return nil, fmt.Errorf("chain txn: no recorded read %s", key)
-	}
-
-	if x.made != nil {
-		*x.made = append(*x.made, key)
-	}
-
-	if result == nil {
-		return nil, chain.ErrReverted
-	}
-
-	return result, nil
-}
-
-func (x *chainTxn) TransactionLogs(_ context.Context, txHash []byte) ([]chain.Log, error) {
-	logs, known := x.receipts[string(txHash)]
-	if !known {
-		return nil, fmt.Errorf("chain txn: no recorded logs of %s", hexAddress(txHash))
-	}
-
-	return logs, nil
-}
-
 func loadAreaFixture(t *testing.T, file string) *areaFixture {
 	t.Helper()
 
@@ -289,7 +238,15 @@ func (fx *areaFixture) chainData(t *testing.T) (reads map[string][]byte, receipt
 	return reads, receipts
 }
 
-// seedOracles stores the oracles that exist before the fixture's first log.
+// The names the subgraph gives the kinds of oracle, as the rows carry them.
+var oracleKindNames = map[splitspb.OracleKind]string{
+	splitspb.OracleKind_ORACLE_KIND_UNISWAP_V3_TWAP: "uniswapV3TWAP",
+	splitspb.OracleKind_ORACLE_KIND_CHAINLINK:       "chainlink",
+	splitspb.OracleKind_ORACLE_KIND_UNKNOWN:         "unknown",
+}
+
+// seedOracles stores the oracles that exist before the fixture's first log:
+// a head that says what kind of oracle the address is.
 func (fx *areaFixture) seedOracles(t *testing.T, env *testEnv) {
 	t.Helper()
 
@@ -300,178 +257,185 @@ func (fx *areaFixture) seedOracles(t *testing.T, env *testEnv) {
 	txn := env.begin()
 
 	for address, typeName := range fx.SeedOracles {
-		file, err := txn.Account(t.Context(), unhex(t, address))
+		account, err := txn.Account(t.Context(), unhex(t, address))
 		require.NoError(t, err)
 
-		base := &spxpb.OracleBase{Type: spxpb.OracleTypeFromName(typeName)}
+		kind := splitspb.OracleKind_ORACLE_KIND_UNSPECIFIED
 
-		switch base.GetType() {
-		case spxpb.OracleType_ORACLE_TYPE_UNISWAP_V3_TWAP:
-			file.Set(&spxpb.StateRecord{Record: &spxpb.StateRecord_Univ3Oracle{
-				Univ3Oracle: &spxpb.UniV3Oracle{Base: base},
-			}})
-		case spxpb.OracleType_ORACLE_TYPE_CHAINLINK:
-			file.Set(&spxpb.StateRecord{Record: &spxpb.StateRecord_ChainlinkOracle{
-				ChainlinkOracle: &spxpb.ChainlinkOracle{Base: base},
-			}})
-		default:
-			require.Failf(t, "seed oracle", "%s has type %q", address, typeName)
+		for candidate, name := range oracleKindNames {
+			if name == typeName && candidate != splitspb.OracleKind_ORACLE_KIND_UNKNOWN {
+				kind = candidate
+			}
 		}
+
+		require.NotZero(t, kind, "seed oracle %s has type %q", address, typeName)
+
+		account.SetInfo(&splitspb.Account{Type: typeOracle})
+		account.SetContract(&splitspb.Oracle{Kind: kind})
 	}
 
 	env.commit(txn)
 }
 
-// relationsOf returns every relation that points at a contract, on any
-// address the handlers touched, as "holder role since" lines.
-func relationsOf(env *testEnv, contract string) []string {
-	out := make([]string, 0, 4)
-
-	for address := range env.touched {
-		for _, rel := range env.relations([]byte(address)) {
-			if rel.Contract == contract {
-				out = append(out, strings.Join([]string{
-					hexAddress([]byte(address)), rel.Role.String(),
-					strconv.FormatUint(rel.Since, 10),
-				}, " "))
-			}
-		}
-	}
-
-	sort.Strings(out)
-
-	return out
-}
-
-// wantRelations builds the lines relationsOf returns from a row's columns,
-// the way the importer derives relations from a row.
-func wantRelations(block uint64, owner string, role spxpb.Role, holder string) []string {
-	line := func(address string, role spxpb.Role) string {
-		return strings.Join([]string{address, role.String(), strconv.FormatUint(block, 10)}, " ")
-	}
-
-	out := []string{line(holder, role)}
-	if owner != hexAddress(zeroAddress) {
-		out = append(out, line(owner, spxpb.Role_ROLE_OWNER))
-	}
-
-	sort.Strings(out)
-
-	return out
-}
-
-func parentName(parent spxpb.ParentEntityType) *string {
-	return optional(parent.SubgraphName(), parent != 0)
-}
-
-func checkEventBalances(t *testing.T, env *testEnv, fx *areaFixture) {
+// completeAreaEvents gives the expected events the amounts their rows do
+// not hold, which are rows of their own: a pass-through event the tokens
+// and amounts passed on, a diversifier's event its swaps, and the event of
+// each address a swap paid that one swap.
+func completeAreaEvents(t *testing.T, fx *areaFixture, events map[string]*activity.Event) {
 	t.Helper()
 
-	_, top := storedEvents(t, env)
+	for _, row := range fx.Expect.Balances {
+		event, ok := events[row.Event]
+		require.True(t, ok, "event %s of a balance", row.Event)
 
-	balances := make([]fundsBalanceRow, 0, len(fx.Expect.Balances))
-	swapped := make([]swapFundsRow, 0, len(fx.Expect.SwapDiversifierBalances))
-	swappedByID := make(map[string]*spxpb.SwapDiversifierBalance, len(fx.Expect.SwapDiversifierBalances))
-
-	const (
-		ownerSwap = spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_OWNER_SWAP_DIVERSIFIER_FUNDS
-		received  = spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECEIVE_OWNER_SWAPPED_DIVERSIFIER_FUNDS
-	)
-
-	for id, event := range top {
-		tokens := make([]string, 0, len(event.GetBalances()))
-
-		for _, balance := range event.GetBalances() {
-			tokens = append(tokens, hexAddress(balance.GetToken()))
-			balances = append(balances, fundsBalanceRow{
-				Event: id, Token: hexAddress(balance.GetToken()),
-				Amount: amountOf(balance.GetAmount()).String(), Block: event.GetBlock(),
-			})
-		}
-
-		assert.True(t, sort.StringsAreSorted(tokens), "balances of %s are ordered by token", id)
-
-		if event.GetType() != ownerSwap {
-			if event.GetType() != received {
-				assert.Empty(t, event.GetSwapBalances(), "event %s", id)
-			}
-
-			continue
-		}
-
-		ids := make([]string, 0, len(event.GetSwapBalances()))
-
-		for _, balance := range event.GetSwapBalances() {
-			require.Empty(t, balance.GetRawId())
-
-			balanceID := jointID(id, hexAddress(balance.GetAccount()),
-				hexAddress(balance.GetInputToken()), hexAddress(balance.GetOutputToken()))
-			ids = append(ids, balanceID)
-			swappedByID[balanceID] = balance
-			swapped = append(swapped, swapFundsRow{
-				ID: balanceID, Event: id,
-				InputToken:   hexAddress(balance.GetInputToken()),
-				InputAmount:  amountOf(balance.GetInputAmount()).String(),
-				OutputToken:  hexAddress(balance.GetOutputToken()),
-				OutputAmount: amountOf(balance.GetOutputAmount()).String(),
-				Block:        event.GetBlock(),
-			})
-		}
-
-		assert.True(t, sort.StringsAreSorted(ids), "swap balances of %s are ordered by id", id)
+		event.Balances = append(event.Balances, activity.TokenValue{
+			Token: unhex(t, row.Token), Amount: amountBytes(big10(row.Amount)),
+		})
 	}
 
-	sort.Slice(balances, func(i, j int) bool {
-		if balances[i].Event != balances[j].Event {
-			return balances[i].Event < balances[j].Event
+	for _, row := range fx.Expect.SwapDiversifierBalances {
+		event, ok := events[row.Event]
+		require.True(t, ok, "event %s of a swapped amount", row.Event)
+
+		// The id of a swapped amount is its event's id, the address paid
+		// and the two tokens.
+		parts := strings.Split(strings.TrimPrefix(row.ID, row.Event+idSeparator), idSeparator)
+		require.Len(t, parts, 3, "id %s", row.ID)
+		require.Equal(t, []string{row.InputToken, row.OutputToken}, parts[1:], "id %s", row.ID)
+
+		swap := activity.Swap{
+			Account:    unhex(t, parts[0]),
+			InputToken: unhex(t, row.InputToken), InputAmount: amountBytes(big10(row.InputAmount)),
+			OutputToken: unhex(t, row.OutputToken), OutputAmount: amountBytes(big10(row.OutputAmount)),
 		}
+		event.Swaps = append(event.Swaps, swap)
 
-		return balances[i].Token < balances[j].Token
-	})
-	sort.Slice(swapped, func(i, j int) bool { return swapped[i].ID < swapped[j].ID })
+		received, ok := events[jointID(prefixReceive, row.ID)]
+		require.True(t, ok, "receive event of %s", row.ID)
+		require.Equal(t, row.ID, received.Data["swapDiversifierFundsBalance"])
 
-	assert.Equal(t, append([]fundsBalanceRow{}, fx.Expect.Balances...), balances,
-		"pass_through_funds_balances")
-	assert.Equal(t, append([]swapFundsRow{}, fx.Expect.SwapDiversifierBalances...), swapped,
-		"swap_diversifier_funds_balances")
-
-	// A receive event carries a copy of the swapped amount it names.
-	for id, event := range top {
-		if event.GetType() != received {
-			continue
-		}
-
-		ref, ok := event.DataValue("swapDiversifierFundsBalance")
-		require.True(t, ok, "event %s", id)
-		require.Len(t, event.GetSwapBalances(), 1, "event %s", id)
-		require.Contains(t, swappedByID, ref, "event %s", id)
-		assert.True(t, proto.Equal(swappedByID[ref], event.GetSwapBalances()[0]), "event %s", id)
-		assert.Equal(t, "rec-"+ref, id)
+		received.Swaps = []activity.Swap{swap}
 	}
+}
+
+// ownedRoles returns the roles a swapper or wallet gives, as roleText
+// renders them: the owner, unless it is the zero address, and one other
+// address. latest maps each to the block of the row they come from: a role
+// began no later than its contract's row last changed.
+func ownedRoles(block uint64, owner string, role splitspb.Role, holder string) ([]string, map[string]uint64) {
+	roles := []string{roleText(holder, role, 0, "0", "0")}
+	if owner != hexAddress(zeroAddress) {
+		roles = append(roles, roleText(owner, splitspb.Role_ROLE_OWNER, 0, "0", "0"))
+	}
+
+	sort.Strings(roles)
+
+	latest := make(map[string]uint64, len(roles))
+	for _, text := range roles {
+		latest[text] = block
+	}
+
+	return roles, latest
+}
+
+// swapTotalRow is a swap total for comparisons: the input token with its
+// amount, and the amount of each output token.
+type swapTotalRow struct {
+	InputToken  string
+	InputAmount string
+	Outputs     map[string]string
+}
+
+// storedSwapTotals returns the swap totals of a swapper or wallet in their
+// stored order.
+func storedSwapTotals(account *ledger.Account, totals []*splitspb.SwapTotal) []swapTotalRow {
+	out := make([]swapTotalRow, 0, len(totals))
+
+	for _, total := range totals {
+		row := swapTotalRow{
+			InputToken:  hexAddress(account.TokenAddress(total.GetInputToken())),
+			InputAmount: amountOf(total.GetInputAmount()).String(),
+			Outputs:     make(map[string]string, len(total.GetOutputs())),
+		}
+
+		for _, output := range total.GetOutputs() {
+			row.Outputs[hexAddress(account.TokenAddress(output.GetToken()))] = signed(
+				output.GetAmount(), output.GetNegative())
+		}
+
+		out = append(out, row)
+	}
+
+	return out
+}
+
+// swapTotalRows collects swap totals from rows, ordered by input token.
+type swapTotalRows struct {
+	inputs map[string]*big.Int
+	rows   map[string]*swapTotalRow
+}
+
+func newSwapTotalRows() *swapTotalRows {
+	return &swapTotalRows{inputs: make(map[string]*big.Int, 4), rows: make(map[string]*swapTotalRow, 4)}
+}
+
+func (s *swapTotalRows) row(input string) *swapTotalRow {
+	if s.rows[input] == nil {
+		s.rows[input] = &swapTotalRow{InputToken: input, Outputs: make(map[string]string, 2)}
+		s.inputs[input] = new(big.Int)
+	}
+
+	return s.rows[input]
+}
+
+func (s *swapTotalRows) addInput(input, amount string) {
+	s.row(input)
+	s.inputs[input].Add(s.inputs[input], big10(amount))
+}
+
+func (s *swapTotalRows) sorted() []swapTotalRow {
+	tokens := make([]string, 0, len(s.rows))
+	for token := range s.rows {
+		tokens = append(tokens, token)
+	}
+
+	sort.Strings(tokens)
+
+	out := make([]swapTotalRow, 0, len(tokens))
+
+	for _, token := range tokens {
+		row := *s.rows[token]
+		row.InputAmount = s.inputs[token].String()
+		out = append(out, row)
+	}
+
+	return out
 }
 
 func checkSwappers(t *testing.T, env *testEnv, fx *areaFixture) {
 	t.Helper()
 
 	for _, row := range fx.Expect.Swappers {
-		swapper := env.snapshot(unhex(t, row.ID)).State.Swapper()
+		account := env.account(unhex(t, row.ID))
+
+		swapper := account.Swapper()
 		require.NotNil(t, swapper, "swapper %s", row.ID)
 
 		assert.Equal(t, row, swapperRow{
-			ID: row.ID, Block: row.Block, Parent: parentName(swapper.GetParent()),
+			ID: row.ID, Block: row.Block, Parent: parentOf(account),
 			Owner: hexAddress(swapper.GetOwner()), Paused: swapper.GetPaused(),
 			Beneficiary:              hexAddress(swapper.GetBeneficiary()),
-			TokenToBeneficiary:       hexAddress(swapper.GetTokenToBeneficiary()),
-			DefaultScaledOfferFactor: amountOf(swapper.GetDefaultScaledOfferFactor()).String(),
+			TokenToBeneficiary:       hexAddress(account.TokenAddress(swapper.GetOutputToken())),
+			DefaultScaledOfferFactor: amountOf(swapper.GetDefaultOfferFactor()).String(),
 			Oracle:                   hexAddress(swapper.GetOracle()),
 		})
 
 		overrides := make([]pairOverrideRow, 0, len(swapper.GetOverrides()))
 		for _, override := range swapper.GetOverrides() {
 			overrides = append(overrides, pairOverrideRow{
-				Swapper: row.ID, Base: hexAddress(override.GetBase()),
-				Quote:             hexAddress(override.GetQuote()),
-				ScaledOfferFactor: amountOf(override.GetScaledOfferFactor()).String(),
+				Swapper: row.ID, Base: hexAddress(account.TokenAddress(override.GetBase())),
+				Quote:             hexAddress(account.TokenAddress(override.GetQuote())),
+				ScaledOfferFactor: amountOf(override.GetOfferFactor()).String(),
 			})
 		}
 
@@ -482,31 +446,28 @@ func checkSwappers(t *testing.T, env *testEnv, fx *areaFixture) {
 			}
 		}
 
-		// The rows are recorded in the importer's order.
+		// The rows are recorded ordered by base and quote token.
 		assert.Equal(t, wantOverrides, overrides, "pair overrides of %s", row.ID)
 
-		balances := make([]swapBalanceRow, 0, len(swapper.GetSwapBalances()))
-		for _, balance := range swapper.GetSwapBalances() {
-			balances = append(balances, swapBalanceRow{
-				Swapper: row.ID, InputToken: hexAddress(balance.GetInputToken()),
-				InputAmount:  amountOf(balance.GetInputAmount()).String(),
-				OutputToken:  hexAddress(balance.GetOutputToken()),
-				OutputAmount: amountOf(balance.GetOutputAmount()).String(),
-			})
-		}
+		// A row is the balance of a pair of tokens. The swap total of an
+		// input token holds the sum of the input amounts of its pairs and
+		// the output amount of each.
+		want := newSwapTotalRows()
 
-		wantBalances := make([]swapBalanceRow, 0, len(fx.Expect.SwapBalances))
 		for _, balance := range fx.Expect.SwapBalances {
-			if balance.Swapper == row.ID {
-				wantBalances = append(wantBalances, balance)
+			if balance.Swapper != row.ID {
+				continue
 			}
+
+			want.addInput(balance.InputToken, balance.InputAmount)
+			want.row(balance.InputToken).Outputs[balance.OutputToken] = balance.OutputAmount
 		}
 
-		assert.Equal(t, wantBalances, balances, "swap balances of %s", row.ID)
+		assert.Equal(t, want.sorted(), storedSwapTotals(account, swapper.GetSwapTotals()),
+			"swap totals of %s", row.ID)
 
-		assert.Equal(t,
-			wantRelations(row.Block, row.Owner, spxpb.Role_ROLE_BENEFICIARY, row.Beneficiary),
-			relationsOf(env, row.ID), "relations of %s", row.ID)
+		roles, latest := ownedRoles(row.Block, row.Owner, splitspb.Role_ROLE_BENEFICIARY, row.Beneficiary)
+		assert.Equal(t, roles, rolesIn(t, env, account.Address(), latest), "roles in %s", row.ID)
 	}
 }
 
@@ -514,86 +475,100 @@ func checkWallets(t *testing.T, env *testEnv, fx *areaFixture) {
 	t.Helper()
 
 	for _, row := range fx.Expect.Wallets {
-		wallet := env.snapshot(unhex(t, row.ID)).State.PassThroughWallet()
+		account := env.account(unhex(t, row.ID))
+
+		wallet := account.PassThroughWallet()
 		require.NotNil(t, wallet, "wallet %s", row.ID)
 
 		assert.Equal(t, row, walletRow{
-			ID: row.ID, Block: row.Block, Parent: parentName(wallet.GetParent()),
+			ID: row.ID, Block: row.Block, Parent: parentOf(account),
 			Owner: hexAddress(wallet.GetOwner()), Paused: wallet.GetPaused(),
 			PassThroughAccount: hexAddress(wallet.GetPassThroughAccount()),
 		})
+		assert.Equal(t, env.typeOf(wallet.GetPassThroughAccount()), wallet.GetPassThroughAccountType(),
+			"type of the pass-through account of %s", row.ID)
 
-		balances := make([]walletBalanceRow, 0, len(wallet.GetSwapBalances()))
-		outputs := make([]walletOutputRow, 0, len(wallet.GetSwapBalances()))
+		want := newSwapTotalRows()
 
-		for _, balance := range wallet.GetSwapBalances() {
-			input := hexAddress(balance.GetInputToken())
-			balances = append(balances, walletBalanceRow{
-				Wallet: row.ID, InputToken: input,
-				InputAmount: amountOf(balance.GetInputAmount()).String(),
-			})
-
-			for _, output := range balance.GetOutputs() {
-				outputs = append(outputs, walletOutputRow{
-					Wallet: row.ID, InputToken: input, Token: hexAddress(output.GetToken()),
-					Amount: amountOf(output.GetAmount()).String(),
-				})
-			}
-		}
-
-		wantBalances := make([]walletBalanceRow, 0, len(fx.Expect.WalletSwapBalances))
 		for _, balance := range fx.Expect.WalletSwapBalances {
 			if balance.Wallet == row.ID {
-				wantBalances = append(wantBalances, balance)
+				want.addInput(balance.InputToken, balance.InputAmount)
 			}
 		}
 
-		wantOutputs := make([]walletOutputRow, 0, len(fx.Expect.WalletSwapBalanceOutputs))
 		for _, output := range fx.Expect.WalletSwapBalanceOutputs {
 			if output.Wallet == row.ID {
-				wantOutputs = append(wantOutputs, output)
+				want.row(output.InputToken).Outputs[output.Token] = output.Amount
 			}
 		}
 
-		assert.Equal(t, wantBalances, balances, "swap balances of %s", row.ID)
-		assert.Equal(t, wantOutputs, outputs, "swap balance outputs of %s", row.ID)
+		assert.Equal(t, want.sorted(), storedSwapTotals(account, wallet.GetSwapTotals()),
+			"swap totals of %s", row.ID)
 
-		assert.Equal(t,
-			wantRelations(row.Block, row.Owner, spxpb.Role_ROLE_PASS_THROUGH, row.PassThroughAccount),
-			relationsOf(env, row.ID), "relations of %s", row.ID)
+		roles, latest := ownedRoles(row.Block, row.Owner, splitspb.Role_ROLE_PASS_THROUGH,
+			row.PassThroughAccount)
+		assert.Equal(t, roles, rolesIn(t, env, account.Address(), latest), "roles in %s", row.ID)
 	}
 }
 
-func oracleRowOf(id string, base *spxpb.OracleBase) oracleRow {
-	return oracleRow{
-		ID: id, Type: base.GetType().SubgraphName(), CreatedBlock: base.GetCreatedBlock(),
-		LatestBlock: base.GetLatestBlock(), LatestActivity: base.GetLatestActivity(),
-		Owner: hexAddress(base.GetOwner()), Paused: base.GetPaused(),
+// storedOracle returns the oracle of a row with what every kind has in
+// common compared: the kind, the head's account part, owner and pause
+// state, the catalog entry and that the oracle is followed. latestBlock and
+// latestActivity of the row are not kept.
+func storedOracle(
+	t *testing.T,
+	env *testEnv,
+	row oracleRow,
+	kind splitspb.OracleKind,
+	followed chain.Kind,
+) (*ledger.Account, *splitspb.Oracle, oracleRow) {
+	t.Helper()
+
+	address := unhex(t, row.ID)
+	account := env.account(address)
+
+	oracle := account.Oracle()
+	require.NotNil(t, oracle, "oracle %s", row.ID)
+	require.Equal(t, kind, oracle.GetKind(), "oracle %s", row.ID)
+	require.NotNil(t, oracle.Owner, "oracle %s", row.ID)
+	require.NotNil(t, oracle.Paused, "oracle %s", row.ID)
+
+	// An oracle is no account of the protocol: its head says "oracle".
+	assert.Equal(t, typeOracle, account.Type(), "oracle %s", row.ID)
+
+	contract := env.catalog[string(address)]
+	require.NotNil(t, contract, "catalog entry of %s", row.ID)
+	assert.Equal(t, typeOracle, contract.GetType())
+	assert.Equal(t, row.CreatedBlock, contract.GetCreatedBlock())
+	assert.Equal(t, followed, env.tracked[string(address)])
+
+	return account, oracle, oracleRow{
+		ID: row.ID, Type: oracleKindNames[oracle.GetKind()],
+		CreatedBlock: account.Info().GetCreatedBlock(),
+		LatestBlock:  row.LatestBlock, LatestActivity: row.LatestActivity,
+		Owner: hexAddress(oracle.GetOwner()), Paused: oracle.GetPaused(),
 	}
 }
 
-func checkOracles(t *testing.T, env *testEnv, fx *areaFixture) {
+func checkUniOracles(t *testing.T, env *testEnv, fx *areaFixture) {
 	t.Helper()
 
 	for _, row := range fx.Expect.UniOracles {
-		oracle := env.snapshot(unhex(t, row.ID)).State.UniV3Oracle()
-		require.NotNil(t, oracle, "oracle %s", row.ID)
+		account, oracle, got := storedOracle(t, env, row,
+			splitspb.OracleKind_ORACLE_KIND_UNISWAP_V3_TWAP, chain.KindUniV3Oracle)
 
-		base := oracle.GetBase()
-		require.NotNil(t, base.CreatedBlock)
-		require.NotNil(t, base.Paused)
-		require.NotNil(t, base.Owner)
-
-		got := oracleRowOf(row.ID, base)
 		got.DefaultPeriod = optional(amountOf(oracle.GetDefaultPeriod()).String(),
 			oracle.DefaultPeriod != nil)
 		assert.Equal(t, row, got)
+		assert.Nil(t, oracle.SequencerFeed)
 
-		details := make([]uniPairRow, 0, len(oracle.GetPairDetails()))
-		for _, detail := range oracle.GetPairDetails() {
+		details := make([]uniPairRow, 0, len(oracle.GetPairs()))
+		for _, detail := range oracle.GetPairs() {
 			details = append(details, uniPairRow{
-				Oracle: row.ID, Base: hexAddress(detail.GetBase()), Quote: hexAddress(detail.GetQuote()),
-				Pool: hexAddress(detail.GetPool()), Fee: detail.GetFee(),
+				Oracle: row.ID,
+				Base:   hexAddress(account.TokenAddress(detail.GetBase())),
+				Quote:  hexAddress(account.TokenAddress(detail.GetQuote())),
+				Pool:   hexAddress(detail.GetPool()), Fee: detail.GetFee(),
 				Period: amountOf(detail.GetPeriod()).String(),
 			})
 		}
@@ -605,31 +580,27 @@ func checkOracles(t *testing.T, env *testEnv, fx *areaFixture) {
 			}
 		}
 
-		assert.Equal(t, want, details, "pair details of %s", row.ID)
-
-		// An oracle is not an account. The registry has it with the block
-		// it was created in.
-		assert.Nil(t, env.snapshot(unhex(t, row.ID)).State.Account())
-
-		contract := env.registry[string(unhex(t, row.ID))]
-		require.NotNil(t, contract, "registry entry of %s", row.ID)
-		assert.Equal(t, row.CreatedBlock, contract.GetCreatedBlock())
-		assert.Equal(t, chain.KindUniV3Oracle, env.tracked[string(unhex(t, row.ID))])
+		assert.Equal(t, want, details, "pairs of %s", row.ID)
 	}
+}
+
+func checkChainlinkOracles(t *testing.T, env *testEnv, fx *areaFixture) {
+	t.Helper()
 
 	for _, row := range fx.Expect.ChainlinkOracles {
-		oracle := env.snapshot(unhex(t, row.ID)).State.ChainlinkOracle()
-		require.NotNil(t, oracle, "oracle %s", row.ID)
+		account, oracle, got := storedOracle(t, env, row,
+			splitspb.OracleKind_ORACLE_KIND_CHAINLINK, chain.KindChainlinkOracle)
 
-		got := oracleRowOf(row.ID, oracle.GetBase())
 		got.SequencerFeed = optional(hexAddress(oracle.GetSequencerFeed()), oracle.SequencerFeed != nil)
 		assert.Equal(t, row, got)
+		assert.Nil(t, oracle.DefaultPeriod)
 
-		details := make([]chainlinkPairRow, 0, len(oracle.GetPairDetails()))
-		feeds := make([]chainlinkFeedRow, 0, 2*len(oracle.GetPairDetails()))
+		details := make([]chainlinkPairRow, 0, len(oracle.GetPairs()))
+		feeds := make([]chainlinkFeedRow, 0, 2*len(oracle.GetPairs()))
 
-		for _, detail := range oracle.GetPairDetails() {
-			base, quote := hexAddress(detail.GetBase()), hexAddress(detail.GetQuote())
+		for _, detail := range oracle.GetPairs() {
+			base := hexAddress(account.TokenAddress(detail.GetBase()))
+			quote := hexAddress(account.TokenAddress(detail.GetQuote()))
 			details = append(details, chainlinkPairRow{
 				Oracle: row.ID, Base: base, Quote: quote, Inverted: detail.GetInverted(),
 			})
@@ -637,8 +608,8 @@ func checkOracles(t *testing.T, env *testEnv, fx *areaFixture) {
 			for _, feed := range detail.GetFeeds() {
 				feeds = append(feeds, chainlinkFeedRow{
 					Oracle: row.ID, Base: base, Quote: quote,
-					ID:           jointID(row.ID, base, quote, hexAddress(feed.GetAggregatorV3())),
-					AggregatorV3: hexAddress(feed.GetAggregatorV3()),
+					ID:           jointID(row.ID, base, quote, hexAddress(feed.GetAggregator())),
+					AggregatorV3: hexAddress(feed.GetAggregator()),
 					Decimals:     amountOf(feed.GetDecimals()).String(),
 					StaleAfter:   amountOf(feed.GetStaleAfter()).String(),
 					Mul:          feed.GetMul(),
@@ -663,18 +634,19 @@ func checkOracles(t *testing.T, env *testEnv, fx *areaFixture) {
 		// The feeds of a pair are stored in the order of their ids, the
 		// rows are recorded in the order of their ids: pairs are ordered
 		// alike in both.
-		assert.Equal(t, wantDetails, details, "pair details of %s", row.ID)
+		assert.Equal(t, wantDetails, details, "pairs of %s", row.ID)
 		assert.Equal(t, wantFeeds, feeds, "feeds of %s", row.ID)
-
-		assert.Nil(t, env.snapshot(unhex(t, row.ID)).State.Account())
-
-		contract := env.registry[string(unhex(t, row.ID))]
-		require.NotNil(t, contract, "registry entry of %s", row.ID)
-		assert.Equal(t, row.CreatedBlock, contract.GetCreatedBlock())
-		assert.Equal(t, chain.KindChainlinkOracle, env.tracked[string(unhex(t, row.ID))])
 	}
+}
 
-	// Unknown oracles: exactly the listed ones, with nothing but a type.
+func checkOracles(t *testing.T, env *testEnv, fx *areaFixture) {
+	t.Helper()
+
+	checkUniOracles(t, env, fx)
+	checkChainlinkOracles(t, env, fx)
+
+	// Unknown oracles: exactly the listed ones, with nothing but a kind,
+	// and nobody follows them.
 	unknown := make([]string, 0, len(fx.Expect.UnknownOracles))
 
 	for address := range env.touched {
@@ -682,29 +654,28 @@ func checkOracles(t *testing.T, env *testEnv, fx *areaFixture) {
 			continue
 		}
 
-		record := env.snapshot([]byte(address)).State.UnknownOracle()
-		if record == nil {
+		oracle := env.account([]byte(address)).Oracle()
+		if oracle.GetKind() != splitspb.OracleKind_ORACLE_KIND_UNKNOWN {
 			continue
 		}
 
-		unknown = append(unknown, hexAddress([]byte(address)))
+		name := hexAddress([]byte(address))
+		unknown = append(unknown, name)
 
-		assert.True(t, proto.Equal(&spxpb.UnknownOracle{
-			Base: &spxpb.OracleBase{Type: spxpb.OracleType_ORACLE_TYPE_UNKNOWN},
-		}, record), "unknown oracle %s", hexAddress([]byte(address)))
+		assert.True(t, proto.Equal(&splitspb.Oracle{Kind: splitspb.OracleKind_ORACLE_KIND_UNKNOWN}, oracle),
+			"unknown oracle %s", name)
+		assert.NotContains(t, env.catalog, address, "unknown oracle %s", name)
 	}
 
 	sort.Strings(unknown)
 	assert.Equal(t, append([]string{}, fx.Expect.UnknownOracles...), unknown, "unknown oracles")
 }
 
-// runAreaFixture runs a fixture's logs, one batch per block, and compares
-// the store with the fixture's rows.
-func runAreaFixture(t *testing.T, fx *areaFixture, policy account.EventPolicy) *testEnv {
+// dispatchAreaFixture runs a fixture's logs, one batch per block.
+func dispatchAreaFixture(t *testing.T, fx *areaFixture) *testEnv {
 	t.Helper()
 
 	env := fixtureEnv(t, &fx.fixture)
-	env.policy = policy
 
 	fx.seedOracles(t, env)
 
@@ -761,21 +732,34 @@ func runAreaFixture(t *testing.T, fx *areaFixture, policy account.EventPolicy) *
 
 	assert.Len(t, needed, len(reads), "recorded reads that were made")
 
-	checkEvents(t, env, &fx.fixture)
-	checkEventBalances(t, env, fx)
+	return env
+}
+
+// runAreaFixture runs a fixture's logs and compares the files with the
+// fixture's rows.
+func runAreaFixture(t *testing.T, fx *areaFixture) *testEnv {
+	t.Helper()
+
+	env := dispatchAreaFixture(t, fx)
+
+	events := expectedEvents(t, fx.Expect.Events)
+	completeEvents(t, env, &fx.fixture, events)
+	completeAreaEvents(t, fx, events)
+	checkLines(t, env, events)
+
 	checkState(t, env, &fx.fixture)
 	checkSwappers(t, env, fx)
 	checkWallets(t, env, fx)
 	checkOracles(t, env, fx)
 
 	for _, row := range fx.Expect.Accounts {
-		if row.Type == typeUser.SubgraphName() {
+		if row.Type == accountTypeNames[typeUser] {
 			continue
 		}
 
-		contract := env.registry[string(unhex(t, row.ID))]
-		require.NotNil(t, contract, "registry entry of %s", row.ID)
-		assert.Equal(t, row.Type, contract.GetType().SubgraphName())
+		contract := env.catalog[string(unhex(t, row.ID))]
+		require.NotNil(t, contract, "catalog entry of %s", row.ID)
+		assert.Equal(t, row.Type, accountTypeNames[contract.GetType()])
 		assert.Equal(t, row.CreatedBlock, contract.GetCreatedBlock())
 	}
 
@@ -793,23 +777,36 @@ func areaFixtureFiles(t *testing.T) []string {
 }
 
 func TestAreaFixtures(t *testing.T) {
-	policies := []struct {
-		name   string
-		policy account.EventPolicy
-	}{
-		{"default policy", account.DefaultEventPolicy()},
-		// Everything the dump has, each event an entry of its own.
-		{"store everything", account.EventPolicy{}},
+	for _, file := range areaFixtureFiles(t) {
+		t.Run(strings.TrimSuffix(filepath.Base(file), ".json"), func(t *testing.T) {
+			runAreaFixture(t, loadAreaFixture(t, file))
+		})
 	}
+}
+
+// TestAreaOrdinaryEventsWriteNoOtherAccount looks at the batches of the
+// area's fixtures that wrote ordinary lines only (checkOrdinaryBatches): a
+// swap writes to the swapper or wallet and to the heads of the addresses it
+// paid, funds passed on to the wallet and the account they went to.
+func TestAreaOrdinaryEventsWriteNoOtherAccount(t *testing.T) {
+	seen := make(map[splitspb.EventKind]int, len(ordinaryKinds))
+	batches := 0
 
 	for _, file := range areaFixtureFiles(t) {
-		name := strings.TrimSuffix(filepath.Base(file), ".json")
+		batches += checkOrdinaryBatches(t, file, runAreaFixture(t, loadAreaFixture(t, file)), seen)
+	}
 
-		for _, variant := range policies {
-			t.Run(name+"/"+variant.name, func(t *testing.T) {
-				runAreaFixture(t, loadAreaFixture(t, file), variant.policy)
-			})
-		}
+	assert.GreaterOrEqual(t, batches, 5, "batches of ordinary events")
+
+	for _, kind := range []splitspb.EventKind{
+		splitspb.EventKind_EVENT_KIND_SWAP_FUNDS,
+		splitspb.EventKind_EVENT_KIND_SWAPPED_FUNDS_RECEIVED,
+		splitspb.EventKind_EVENT_KIND_PASS_THROUGH_FUNDS,
+		splitspb.EventKind_EVENT_KIND_PASS_THROUGH_FUNDS_RECEIVED,
+		splitspb.EventKind_EVENT_KIND_DIVERSIFIER_FUNDS_SWAPPED,
+		splitspb.EventKind_EVENT_KIND_DIVERSIFIER_SWAPPED_FUNDS_RECEIVED,
+	} {
+		assert.Positive(t, seen[kind], "batches with %s", kind)
 	}
 }
 

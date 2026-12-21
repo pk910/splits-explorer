@@ -1,16 +1,15 @@
 package protocol
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"math/big"
 	"sort"
 
 	"github.com/pk910/splits-explorer/indexer/abi"
-	"github.com/pk910/splits-explorer/indexer/account"
+	"github.com/pk910/splits-explorer/indexer/activity"
 	"github.com/pk910/splits-explorer/indexer/chain"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
 )
 
 // This file is the port of vesting.mapping.ts: the VestingModuleFactory and
@@ -28,13 +27,13 @@ const (
 )
 
 // getVestingModule is getVestingModule of helpers.ts.
-func (r *logRun) getVestingModule(ctx context.Context, module []byte) (*spxpb.Vesting, error) {
-	file, err := r.file(ctx, module)
+func (r *logRun) getVestingModule(ctx context.Context, module []byte) (*splitspb.Vesting, error) {
+	account, err := r.account(ctx, module)
 	if err != nil {
 		return nil, err
 	}
 
-	vesting := file.State().Vesting()
+	vesting := account.Vesting()
 	if vesting == nil {
 		return nil, fmt.Errorf("%w: %s", ErrNoVesting, hexAddress(module))
 	}
@@ -42,40 +41,18 @@ func (r *logRun) getVestingModule(ctx context.Context, module []byte) (*spxpb.Ve
 	return vesting, nil
 }
 
-// saveVesting stores the record of a vesting module with its streams.
-//
-// previous is the module as it was loaded, nil for a new one. changed_block
-// is the block of the last change of the module's own columns (streams are
-// rows of their own): the lower bound of the row's block_range in the dump.
-// The BENEFICIARY relation takes its since_block from it.
-func (r *logRun) saveVesting(
-	ctx context.Context,
-	module []byte,
-	previous, vesting *spxpb.Vesting,
-) error {
-	rowChanged := previous == nil ||
-		previous.GetParent() != vesting.GetParent() ||
-		!bytes.Equal(previous.GetPeriod(), vesting.GetPeriod()) ||
-		!bytes.Equal(previous.GetBeneficiary(), vesting.GetBeneficiary())
-
-	if rowChanged {
-		vesting.ChangedBlock = r.log.Block
-	} else {
-		vesting.ChangedBlock = previous.GetChangedBlock()
-	}
-
-	file, err := r.file(ctx, module)
+// saveVesting stores the settings of a vesting module with its streams.
+func (r *logRun) saveVesting(ctx context.Context, module []byte, vesting *splitspb.Vesting) error {
+	account, err := r.account(ctx, module)
 	if err != nil {
 		return err
 	}
 
-	file.Set(&spxpb.StateRecord{Record: &spxpb.StateRecord_Vesting{Vesting: vesting}})
-
-	return nil
+	return r.setSettings(ctx, account, vesting)
 }
 
 // streamID reads a stream id. The module numbers its streams from zero, so
-// an id that does not fit the record's 64 bits does not occur.
+// an id that does not fit the 64 bits a stream's id has does not occur.
 func streamID(id *big.Int) (uint64, error) {
 	if id.Sign() < 0 || !id.IsUint64() {
 		return 0, fmt.Errorf("protocol: vesting stream id %s does not fit 64 bits", id)
@@ -105,17 +82,22 @@ func handleCreateVestingModule(ctx context.Context, r *logRun, args abi.Args) er
 		return err
 	}
 
-	if err := r.createAccount(ctx, beneficiary, spxpb.AccountType_ACCOUNT_TYPE_USER); err != nil {
+	if err := r.createAccount(ctx, beneficiary, typeUser); err != nil {
 		return err
 	}
 
-	if err := r.createAccount(ctx, module, spxpb.AccountType_ACCOUNT_TYPE_VESTING); err != nil {
+	if err := r.createAccount(ctx, module, splitspb.AccountType_ACCOUNT_TYPE_VESTING); err != nil {
 		return err
 	}
 
 	// "VestingModuleTemplate.create(vestingModule)".
 	err = r.trackContract(ctx, module, chain.KindVestingModule,
-		spxpb.AccountType_ACCOUNT_TYPE_VESTING)
+		splitspb.AccountType_ACCOUNT_TYPE_VESTING)
+	if err != nil {
+		return err
+	}
+
+	beneficiaryType, err := r.accountType(ctx, beneficiary)
 	if err != nil {
 		return err
 	}
@@ -123,18 +105,16 @@ func handleCreateVestingModule(ctx context.Context, r *logRun, args abi.Args) er
 	// "new VestingModule(id)". The factory deploys a module per beneficiary
 	// and period once, so there is no earlier module whose streams or
 	// beneficiary would have to be kept in step.
-	// The module's row never changes after this (streams are rows of their
-	// own), so the reverse lookup "modules of a beneficiary" keeps the block
-	// of the creation, like the row's block_range in the dump.
-	err = r.saveVesting(ctx, module, nil, &spxpb.Vesting{
-		Period:      account.AmountBytes(period),
-		Beneficiary: beneficiary,
+	err = r.saveVesting(ctx, module, &splitspb.Vesting{
+		Period:          amountBytes(period),
+		Beneficiary:     beneficiary,
+		BeneficiaryType: beneficiaryType,
 	})
 	if err != nil {
 		return err
 	}
 
-	r.events.save(r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_CREATE_VESTING_MODULE,
+	r.events.save(r.newEvent(activity.CreateVestingModule,
 		jointID(prefixCreateVestingModule, r.txHash, r.logIdx), module))
 
 	return nil
@@ -177,23 +157,25 @@ func handleCreateVestingStream(ctx context.Context, r *logRun, args abi.Args) er
 	}
 
 	// The original saves the stream without looking at the module. Streams
-	// are part of the module's record here, so the module has to exist; a
+	// are part of the module's settings here, so the module has to exist; a
 	// followed vesting module always does.
 	previous, err := r.getVestingModule(ctx, module)
 	if err != nil {
 		return err
 	}
 
-	vesting, err := cloneModule(previous)
+	vesting := clone(previous)
+
+	account, err := r.account(ctx, module)
 	if err != nil {
 		return err
 	}
 
-	created := &spxpb.VestingStream{
-		StreamId:    stream,
-		Token:       token,
-		TotalAmount: account.AmountBytes(amount),
-		StartTime:   r.log.Timestamp,
+	created := &splitspb.VestingStream{
+		Id:        stream,
+		Token:     account.Token(token),
+		Total:     amountBytes(amount),
+		StartTime: r.log.Timestamp,
 	}
 
 	// "new VestingStream(id)" replaces a stream of the same id.
@@ -204,28 +186,29 @@ func handleCreateVestingStream(ctx context.Context, r *logRun, args abi.Args) er
 	}
 
 	sort.SliceStable(vesting.Streams, func(i, j int) bool {
-		return vesting.Streams[i].GetStreamId() < vesting.Streams[j].GetStreamId()
+		return vesting.Streams[i].GetId() < vesting.Streams[j].GetId()
 	})
 
-	if err := r.saveVesting(ctx, module, previous, vesting); err != nil {
+	if err := r.saveVesting(ctx, module, vesting); err != nil {
 		return err
 	}
 
-	event := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_CREATE_VESTING_STREAM,
+	event := r.newEvent(activity.CreateVestingStream,
 		jointID(prefixCreateVestingStream, r.txHash, r.logIdx), module)
-	event.event.SetData(encodeData(
+	event.setData(
 		pair{"token", hexAddress(token)},
 		pair{"amount", amount.String()},
-	))
+	)
 	r.events.save(event)
 
 	return nil
 }
 
-// streamIndex returns the position of a stream in the module's record, or -1.
-func streamIndex(vesting *spxpb.Vesting, id uint64) int {
+// streamIndex returns the position of a stream in the module's settings, or
+// -1.
+func streamIndex(vesting *splitspb.Vesting, id uint64) int {
 	for i, stream := range vesting.GetStreams() {
-		if stream.GetStreamId() == id {
+		if stream.GetId() == id {
 			return i
 		}
 	}
@@ -264,37 +247,39 @@ func handleReleaseFromVestingStream(ctx context.Context, r *logRun, args abi.Arg
 		return err
 	}
 
-	vesting, err := cloneModule(previous)
-	if err != nil {
-		return err
-	}
+	vesting := clone(previous)
 
 	at := streamIndex(vesting, stream)
 	if at < 0 {
 		return fmt.Errorf("%w: %s", ErrNoVestingStream, jointID(hexAddress(module), id.String()))
 	}
 
-	released := vesting.Streams[at]
-	claimed := amountOf(released.GetClaimedAmount())
-	released.ClaimedAmount = account.AmountBytes(claimed.Add(claimed, amount))
+	account, err := r.account(ctx, module)
+	if err != nil {
+		return err
+	}
 
-	if err := r.saveVesting(ctx, module, previous, vesting); err != nil {
+	released := vesting.Streams[at]
+	claimed := amountOf(released.GetClaimed())
+	released.Claimed = amountBytes(claimed.Add(claimed, amount))
+
+	if err := r.saveVesting(ctx, module, vesting); err != nil {
 		return err
 	}
 
 	releaseID := jointID(prefixReleaseVestingFunds, r.txHash, r.logIdx)
 
-	release := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RELEASE_VESTING_FUNDS,
+	release := r.newEvent(activity.ReleaseVestingFunds,
 		releaseID, module)
-	release.event.SetData(encodeData(
-		pair{"token", hexAddress(released.GetToken())},
+	release.setData(
+		pair{"token", hexAddress(account.TokenAddress(released.GetToken()))},
 		pair{"amount", amount.String()},
-	))
+	)
 	r.events.save(release)
 
 	beneficiary := vesting.GetBeneficiary()
 
-	receive := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECEIVE_VESTED_FUNDS,
+	receive := r.newEvent(activity.ReceiveVestedFunds,
 		jointID(prefixReceive, releaseID, hexAddress(beneficiary)), beneficiary)
 	receive.event.UpstreamAccount = module
 	receive.upstreamID = releaseID

@@ -14,15 +14,15 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/pk910/splits-explorer/indexer/abi"
-	"github.com/pk910/splits-explorer/indexer/account"
 	"github.com/pk910/splits-explorer/indexer/chain"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/ledger"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
 )
 
 // This file is the port of oracle.mapping.ts (Uniswap V3 TWAP oracles) and
-// chainlink-oracle.mapping.ts (Chainlink oracles). Oracles are not accounts:
-// their record lives in the object of their address, which has no Account
-// record, and they save no events.
+// chainlink-oracle.mapping.ts (Chainlink oracles). Oracles are not accounts
+// of the protocol: their settings are in the head of their address, whose
+// account part says "oracle", and they save no events.
 
 // embeddedFunction returns a function of an embedded ABI.
 func embeddedFunction(abiName, signature string) (*abi.Function, error) {
@@ -80,40 +80,98 @@ func (r *logRun) tryCall(
 	return decoded.At(0), true, nil
 }
 
-// oracleTouch is the block of code every oracle handler starts with:
-// latestBlock and latestActivity only move forward.
-func (r *logRun) oracleTouch(base *spxpb.OracleBase) {
-	if r.log.Block > base.GetLatestBlock() {
-		base.LatestBlock = proto.Uint64(r.log.Block)
-		base.LatestActivity = proto.Uint64(r.log.Timestamp)
-	}
-}
+// The original moves latestBlock and latestActivity of an oracle forward
+// with every event; the files keep neither.
 
-// newOracleBase returns the columns the create handlers set on both kinds of
-// oracle.
-func (r *logRun) newOracleBase(typ spxpb.OracleType, owner []byte, paused bool) *spxpb.OracleBase {
-	return &spxpb.OracleBase{
-		Type:           typ,
-		CreatedBlock:   proto.Uint64(r.log.Block),
-		LatestBlock:    proto.Uint64(r.log.Block),
-		LatestActivity: proto.Uint64(r.log.Timestamp),
-		Owner:          owner,
-		Paused:         proto.Bool(paused),
-	}
-}
-
-// trackOracle is "Template.create(address)" for an oracle. Oracles have no
-// account type; the engine files them in the contract registry by the oracle
-// type of their kind, with the block they were created in, as the importer
-// does from the oracle tables.
-func (r *logRun) trackOracle(oracle []byte, kind chain.Kind) error {
-	err := r.txn.Track(chain.NewContract{Address: oracle, Kind: kind},
-		spxpb.AccountType_ACCOUNT_TYPE_UNSPECIFIED, r.log.Block)
+// oracleOf returns the account of an oracle and its settings if they are
+// those of an oracle of the kind, nil otherwise.
+func (r *logRun) oracleOf(
+	ctx context.Context,
+	address []byte,
+	kind splitspb.OracleKind,
+) (*ledger.Account, *splitspb.Oracle, error) {
+	account, err := r.account(ctx, address)
 	if err != nil {
-		return fmt.Errorf("protocol: track %s: %w", hexAddress(oracle), err)
+		return nil, nil, err
+	}
+
+	if stored := account.Oracle(); stored.GetKind() == kind {
+		return account, stored, nil
+	}
+
+	return account, nil, nil
+}
+
+// saveOracle is oracle.save() together with the saves of the oracle's pair
+// details and feeds, which are part of its settings. Pairs are ordered by
+// base and quote token. The feeds of a pair are entities with the
+// aggregator in their id; they are ordered by that id. Settings equal to
+// the stored ones are not written again.
+func (r *logRun) saveOracle(ctx context.Context, account *ledger.Account, next *splitspb.Oracle) error {
+	sort.SliceStable(next.Pairs, func(i, j int) bool {
+		a, b := next.Pairs[i], next.Pairs[j]
+
+		c := bytes.Compare(account.TokenAddress(a.GetBase()), account.TokenAddress(b.GetBase()))
+		if c != 0 {
+			return c < 0
+		}
+
+		return bytes.Compare(account.TokenAddress(a.GetQuote()), account.TokenAddress(b.GetQuote())) < 0
+	})
+
+	for _, detail := range next.GetPairs() {
+		sort.SliceStable(detail.Feeds, func(i, j int) bool {
+			return hexAddress(detail.Feeds[i].GetAggregator()) < hexAddress(detail.Feeds[j].GetAggregator())
+		})
+	}
+
+	return r.setSettings(ctx, account, next)
+}
+
+// createOracle stores an oracle a factory has created and has it followed
+// ("Template.create(address)"). The head of its address says that it is an
+// oracle and when it was created, unless the address is an account of the
+// protocol already.
+func (r *logRun) createOracle(
+	ctx context.Context,
+	account *ledger.Account,
+	oracle *splitspb.Oracle,
+	kind chain.Kind,
+) error {
+	if accountRecord(account) == nil {
+		err := r.setInfo(ctx, account, &splitspb.Account{Type: typeOracle, CreatedBlock: r.log.Block})
+		if err != nil {
+			return err
+		}
+	}
+
+	if err := r.saveOracle(ctx, account, oracle); err != nil {
+		return err
+	}
+
+	err := r.txn.Track(chain.NewContract{Address: account.Address(), Kind: kind}, typeOracle, r.log.Block)
+	if err != nil {
+		return fmt.Errorf("protocol: track %s: %w", hexAddress(account.Address()), err)
 	}
 
 	return nil
+}
+
+// pairOf returns the pair of a base and a quote token in an oracle's
+// settings, adding it if it is new.
+func pairOf(account *ledger.Account, oracle *splitspb.Oracle, base, quote []byte) *splitspb.OraclePair {
+	basePosition, quotePosition := account.Token(base), account.Token(quote)
+
+	for _, candidate := range oracle.GetPairs() {
+		if candidate.GetBase() == basePosition && candidate.GetQuote() == quotePosition {
+			return candidate
+		}
+	}
+
+	stored := &splitspb.OraclePair{Base: basePosition, Quote: quotePosition}
+	oracle.Pairs = append(oracle.Pairs, stored)
+
+	return stored
 }
 
 // uniPairDetail is one element of the pairDetails lists of the Uniswap
@@ -197,7 +255,8 @@ func (r *logRun) poolFee(ctx context.Context, pool []byte) (uint32, error) {
 // for the pair and for its reverse ("for easier lookup").
 func (r *logRun) updateUniPairDetails(
 	ctx context.Context,
-	oracle *spxpb.UniV3Oracle,
+	account *ledger.Account,
+	oracle *splitspb.Oracle,
 	details []uniPairDetail,
 ) error {
 	// One read per pool and log: the original reads the fee for each of the
@@ -205,23 +264,9 @@ func (r *logRun) updateUniPairDetails(
 	fees := make(map[string]uint32, len(details))
 
 	set := func(base, quote []byte, detail *uniPairDetail, fee uint32) {
-		var stored *spxpb.UniV3PairDetail
-
-		for _, candidate := range oracle.GetPairDetails() {
-			if bytes.Equal(candidate.GetBase(), base) && bytes.Equal(candidate.GetQuote(), quote) {
-				stored = candidate
-
-				break
-			}
-		}
-
-		if stored == nil {
-			stored = &spxpb.UniV3PairDetail{Base: base, Quote: quote}
-			oracle.PairDetails = append(oracle.PairDetails, stored)
-		}
-
+		stored := pairOf(account, oracle, base, quote)
 		stored.Pool = detail.pool
-		stored.Period = account.AmountBytes(detail.period)
+		stored.Period = amountBytes(detail.period)
 		stored.Fee = fee
 	}
 
@@ -254,64 +299,33 @@ func (r *logRun) updateUniPairDetails(
 	return nil
 }
 
-// saveUniV3Oracle is oracle.save() together with the saves of the oracle's
-// pair details, which live inside its record, in the importer's order.
-func (r *logRun) saveUniV3Oracle(
-	ctx context.Context,
-	address []byte,
-	previous, next *spxpb.UniV3Oracle,
-) error {
-	sort.SliceStable(next.PairDetails, func(i, j int) bool {
-		a, b := next.PairDetails[i], next.PairDetails[j]
-
-		if c := bytes.Compare(a.GetBase(), b.GetBase()); c != 0 {
-			return c < 0
-		}
-
-		return bytes.Compare(a.GetQuote(), b.GetQuote()) < 0
-	})
-
-	if previous != nil && proto.Equal(previous, next) {
-		return nil
-	}
-
-	file, err := r.file(ctx, address)
-	if err != nil {
-		return err
-	}
-
-	file.Set(&spxpb.StateRecord{Record: &spxpb.StateRecord_Univ3Oracle{Univ3Oracle: next}})
-
-	return nil
-}
-
 // getUniV3Oracle is "Oracle.load(oracleId) as Oracle" of oracle.mapping.ts,
 // which stops the subgraph if the oracle does not exist. It returns the
-// stored oracle and a copy to change, already touched.
+// oracle's account and a copy of its settings to change.
 func (r *logRun) getUniV3Oracle(
 	ctx context.Context,
 	address []byte,
-) (previous, next *spxpb.UniV3Oracle, err error) {
-	file, err := r.file(ctx, address)
+) (*ledger.Account, *splitspb.Oracle, error) {
+	account, stored, err := r.oracleOf(ctx, address, splitspb.OracleKind_ORACLE_KIND_UNISWAP_V3_TWAP)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	if previous = file.State().UniV3Oracle(); previous == nil {
+	if stored == nil {
 		return nil, nil, fmt.Errorf("%w: %s", ErrNoOracle, hexAddress(address))
 	}
 
-	if next, err = cloneRecord(previous); err != nil {
-		return nil, nil, err
+	return account, clone(stored), nil
+}
+
+// periodBytes is a default period as the settings hold it: present even
+// when it is zero, as the column is not null.
+func periodBytes(period *big.Int) []byte {
+	if encoded := period.Bytes(); encoded != nil {
+		return encoded
 	}
 
-	if next.Base == nil {
-		next.Base = &spxpb.OracleBase{Type: spxpb.OracleType_ORACLE_TYPE_UNISWAP_V3_TWAP}
-	}
-
-	r.oracleTouch(next.Base)
-
-	return previous, next, nil
+	return []byte{}
 }
 
 // handleCreateUniV3Oracle is handleCreateUniV3Oracle of oracle.mapping.ts.
@@ -355,11 +369,12 @@ func handleCreateUniV3Oracle(ctx context.Context, r *logRun, args abi.Args) erro
 		return err
 	}
 
-	if err := r.createAccount(ctx, owner, spxpb.AccountType_ACCOUNT_TYPE_USER); err != nil {
+	if err := r.createAccount(ctx, owner, typeUser); err != nil {
 		return err
 	}
 
-	file, err := r.file(ctx, oracleAddress)
+	account, previous, err := r.oracleOf(ctx, oracleAddress,
+		splitspb.OracleKind_ORACLE_KIND_UNISWAP_V3_TWAP)
 	if err != nil {
 		return err
 	}
@@ -367,36 +382,19 @@ func handleCreateUniV3Oracle(ctx context.Context, r *logRun, args abi.Args) erro
 	// "new Oracle(oracleId)": a factory creates an address once. Pair
 	// details are entities of their own and would outlive a second
 	// creation.
-	previous := file.State().UniV3Oracle()
-
-	oracle := &spxpb.UniV3Oracle{
-		Base: r.newOracleBase(spxpb.OracleType_ORACLE_TYPE_UNISWAP_V3_TWAP, owner, paused),
-		// Set even when zero: the column is not null.
-		DefaultPeriod: defaultPeriod.Bytes(),
+	oracle := &splitspb.Oracle{
+		Kind:          splitspb.OracleKind_ORACLE_KIND_UNISWAP_V3_TWAP,
+		Owner:         owner,
+		Paused:        proto.Bool(paused),
+		DefaultPeriod: periodBytes(defaultPeriod),
+		Pairs:         clone(previous).GetPairs(),
 	}
 
-	if oracle.DefaultPeriod == nil {
-		oracle.DefaultPeriod = []byte{}
-	}
-
-	if previous != nil {
-		kept, err := cloneRecord(previous)
-		if err != nil {
-			return err
-		}
-
-		oracle.PairDetails = kept.GetPairDetails()
-	}
-
-	if err := r.updateUniPairDetails(ctx, oracle, details); err != nil {
+	if err := r.updateUniPairDetails(ctx, account, oracle, details); err != nil {
 		return err
 	}
 
-	if err := r.saveUniV3Oracle(ctx, oracleAddress, previous, oracle); err != nil {
-		return err
-	}
-
-	return r.trackOracle(oracleAddress, chain.KindUniV3Oracle)
+	return r.createOracle(ctx, account, oracle, chain.KindUniV3Oracle)
 }
 
 // handleUniV3SetDefaultPeriod is handleSetDefaultPeriod of oracle.mapping.ts.
@@ -408,16 +406,14 @@ func handleUniV3SetDefaultPeriod(ctx context.Context, r *logRun, args abi.Args) 
 		return err
 	}
 
-	previous, oracle, err := r.getUniV3Oracle(ctx, r.log.Address)
+	account, oracle, err := r.getUniV3Oracle(ctx, r.log.Address)
 	if err != nil {
 		return err
 	}
 
-	if oracle.DefaultPeriod = defaultPeriod.Bytes(); oracle.DefaultPeriod == nil {
-		oracle.DefaultPeriod = []byte{}
-	}
+	oracle.DefaultPeriod = periodBytes(defaultPeriod)
 
-	return r.saveUniV3Oracle(ctx, r.log.Address, previous, oracle)
+	return r.saveOracle(ctx, account, oracle)
 }
 
 // handleUniV3SetPairDetails is handleSetPairDetails of oracle.mapping.ts.
@@ -435,16 +431,16 @@ func handleUniV3SetPairDetails(ctx context.Context, r *logRun, args abi.Args) er
 		return err
 	}
 
-	previous, oracle, err := r.getUniV3Oracle(ctx, r.log.Address)
+	account, oracle, err := r.getUniV3Oracle(ctx, r.log.Address)
 	if err != nil {
 		return err
 	}
 
-	if err := r.updateUniPairDetails(ctx, oracle, details); err != nil {
+	if err := r.updateUniPairDetails(ctx, account, oracle, details); err != nil {
 		return err
 	}
 
-	return r.saveUniV3Oracle(ctx, r.log.Address, previous, oracle)
+	return r.saveOracle(ctx, account, oracle)
 }
 
 // handleUniV3SetPaused is handleSetPaused of oracle.mapping.ts.
@@ -456,14 +452,14 @@ func handleUniV3SetPaused(ctx context.Context, r *logRun, args abi.Args) error {
 		return err
 	}
 
-	previous, oracle, err := r.getUniV3Oracle(ctx, r.log.Address)
+	account, oracle, err := r.getUniV3Oracle(ctx, r.log.Address)
 	if err != nil {
 		return err
 	}
 
-	oracle.Base.Paused = proto.Bool(paused)
+	oracle.Paused = proto.Bool(paused)
 
-	return r.saveUniV3Oracle(ctx, r.log.Address, previous, oracle)
+	return r.saveOracle(ctx, account, oracle)
 }
 
 // handleUniV3OwnershipTransferred is handleOwnershipTransferred of
@@ -476,18 +472,18 @@ func handleUniV3OwnershipTransferred(ctx context.Context, r *logRun, args abi.Ar
 		return err
 	}
 
-	previous, oracle, err := r.getUniV3Oracle(ctx, r.log.Address)
+	account, oracle, err := r.getUniV3Oracle(ctx, r.log.Address)
 	if err != nil {
 		return err
 	}
 
-	if err := r.createAccount(ctx, newOwner, spxpb.AccountType_ACCOUNT_TYPE_USER); err != nil {
+	if err := r.createAccount(ctx, newOwner, typeUser); err != nil {
 		return err
 	}
 
-	oracle.Base.Owner = newOwner
+	oracle.Owner = newOwner
 
-	return r.saveUniV3Oracle(ctx, r.log.Address, previous, oracle)
+	return r.saveOracle(ctx, account, oracle)
 }
 
 // chainlinkPairDetail is one element of the pairDetails lists of the
@@ -576,10 +572,10 @@ func hexNumber(digits string) (*big.Int, bool) {
 //
 // The dump holds the feeds like that (178 of its 435 aggregators have 21
 // bytes), and so does this.
-func pathFeeds(path []byte) ([]*spxpb.ChainlinkFeed, error) {
+func pathFeeds(path []byte) ([]*splitspb.ChainlinkFeed, error) {
 	text := "0x" + hex.EncodeToString(path)
 	count := len(text) / feedSize
-	feeds := make([]*spxpb.ChainlinkFeed, 0, count)
+	feeds := make([]*splitspb.ChainlinkFeed, 0, count)
 
 	for i := range count {
 		feed := substring(text, feedSize*i, feedSize*(i+1)+2)
@@ -599,11 +595,11 @@ func pathFeeds(path []byte) ([]*spxpb.ChainlinkFeed, error) {
 		decimals, _ := hexNumber(substring(feed, 48, 50))
 		operation, ok := hexNumber(substring(feed, 50, 52))
 
-		feeds = append(feeds, &spxpb.ChainlinkFeed{
-			AggregatorV3: aggregator,
-			Decimals:     account.AmountBytes(decimals),
-			StaleAfter:   account.AmountBytes(staleAfter),
-			Mul:          ok && operation.Cmp(bigOne) == 0,
+		feeds = append(feeds, &splitspb.ChainlinkFeed{
+			Aggregator: aggregator,
+			Decimals:   amountBytes(decimals),
+			StaleAfter: amountBytes(staleAfter),
+			Mul:        ok && operation.Cmp(bigOne) == 0,
 		})
 	}
 
@@ -615,25 +611,12 @@ func pathFeeds(path []byte) ([]*spxpb.ChainlinkFeed, error) {
 // aggregator in their id: a pair keeps the feeds of an earlier path that the
 // new path does not name.
 func updateChainlinkPairDetail(
-	oracle *spxpb.ChainlinkOracle,
+	account *ledger.Account,
+	oracle *splitspb.Oracle,
 	base, quote, path []byte,
 	inverted bool,
 ) error {
-	var stored *spxpb.ChainlinkPairDetail
-
-	for _, candidate := range oracle.GetPairDetails() {
-		if bytes.Equal(candidate.GetBase(), base) && bytes.Equal(candidate.GetQuote(), quote) {
-			stored = candidate
-
-			break
-		}
-	}
-
-	if stored == nil {
-		stored = &spxpb.ChainlinkPairDetail{Base: base, Quote: quote}
-		oracle.PairDetails = append(oracle.PairDetails, stored)
-	}
-
+	stored := pairOf(account, oracle, base, quote)
 	stored.Inverted = inverted
 
 	feeds, err := pathFeeds(path)
@@ -645,7 +628,7 @@ func updateChainlinkPairDetail(
 		replaced := false
 
 		for i, existing := range stored.GetFeeds() {
-			if bytes.Equal(existing.GetAggregatorV3(), feed.GetAggregatorV3()) {
+			if bytes.Equal(existing.GetAggregator(), feed.GetAggregator()) {
 				stored.Feeds[i] = feed
 				replaced = true
 
@@ -668,7 +651,8 @@ func updateChainlinkPairDetail(
 // the same flag as the pair; both are ported as they are.
 func (r *logRun) updateChainlinkPairDetails(
 	ctx context.Context,
-	oracle *spxpb.ChainlinkOracle,
+	account *ledger.Account,
+	oracle *splitspb.Oracle,
 	details []chainlinkPairDetail,
 	invertReverse bool,
 ) error {
@@ -681,13 +665,13 @@ func (r *logRun) updateChainlinkPairDetails(
 			return err
 		}
 
-		err := updateChainlinkPairDetail(oracle, detail.base, detail.quote, detail.path,
+		err := updateChainlinkPairDetail(account, oracle, detail.base, detail.quote, detail.path,
 			detail.inverted)
 		if err != nil {
 			return err
 		}
 
-		err = updateChainlinkPairDetail(oracle, detail.quote, detail.base, detail.path,
+		err = updateChainlinkPairDetail(account, oracle, detail.quote, detail.base, detail.path,
 			detail.inverted != invertReverse)
 		if err != nil {
 			return err
@@ -697,78 +681,20 @@ func (r *logRun) updateChainlinkPairDetails(
 	return nil
 }
 
-// saveChainlinkOracle is oracle.save() together with the saves of the
-// oracle's pair details and feeds, which live inside its record.
-//
-// Pair details are kept in the importer's order. For the feeds of a pair the
-// importer keeps the order of the rows in the dump, which within a block is
-// whatever order graph-node wrote them in and cannot be derived from the
-// event; here they are ordered by their id, that is by aggregator.
-func (r *logRun) saveChainlinkOracle(
-	ctx context.Context,
-	address []byte,
-	previous, next *spxpb.ChainlinkOracle,
-) error {
-	sort.SliceStable(next.PairDetails, func(i, j int) bool {
-		a, b := next.PairDetails[i], next.PairDetails[j]
-
-		if c := bytes.Compare(a.GetBase(), b.GetBase()); c != 0 {
-			return c < 0
-		}
-
-		return bytes.Compare(a.GetQuote(), b.GetQuote()) < 0
-	})
-
-	for _, detail := range next.GetPairDetails() {
-		sort.SliceStable(detail.Feeds, func(i, j int) bool {
-			return hexAddress(detail.Feeds[i].GetAggregatorV3()) <
-				hexAddress(detail.Feeds[j].GetAggregatorV3())
-		})
-	}
-
-	if previous != nil && proto.Equal(previous, next) {
-		return nil
-	}
-
-	file, err := r.file(ctx, address)
-	if err != nil {
-		return err
-	}
-
-	file.Set(&spxpb.StateRecord{
-		Record: &spxpb.StateRecord_ChainlinkOracle{ChainlinkOracle: next},
-	})
-
-	return nil
-}
-
 // getChainlinkOracle is "Oracle.load(oracleId)" of
 // chainlink-oracle.mapping.ts. Unlike the Uniswap mapping, this one returns
-// without doing anything if the oracle does not exist: next is nil then.
+// without doing anything if the oracle does not exist: the settings are nil
+// then.
 func (r *logRun) getChainlinkOracle(
 	ctx context.Context,
 	address []byte,
-) (previous, next *spxpb.ChainlinkOracle, err error) {
-	file, err := r.file(ctx, address)
-	if err != nil {
+) (*ledger.Account, *splitspb.Oracle, error) {
+	account, stored, err := r.oracleOf(ctx, address, splitspb.OracleKind_ORACLE_KIND_CHAINLINK)
+	if err != nil || stored == nil {
 		return nil, nil, err
 	}
 
-	if previous = file.State().ChainlinkOracle(); previous == nil {
-		return nil, nil, nil
-	}
-
-	if next, err = cloneRecord(previous); err != nil {
-		return nil, nil, err
-	}
-
-	if next.Base == nil {
-		next.Base = &spxpb.OracleBase{Type: spxpb.OracleType_ORACLE_TYPE_CHAINLINK}
-	}
-
-	r.oracleTouch(next.Base)
-
-	return previous, next, nil
+	return account, clone(stored), nil
 }
 
 // sequencerFeed is "try_sequencerFeed()" of handleCreateChainlinkOracle: the
@@ -836,32 +762,24 @@ func handleCreateChainlinkOracle(ctx context.Context, r *logRun, args abi.Args) 
 		return err
 	}
 
-	if err := r.createAccount(ctx, owner, spxpb.AccountType_ACCOUNT_TYPE_USER); err != nil {
+	if err := r.createAccount(ctx, owner, typeUser); err != nil {
 		return err
 	}
 
-	file, err := r.file(ctx, oracleAddress)
+	account, previous, err := r.oracleOf(ctx, oracleAddress, splitspb.OracleKind_ORACLE_KIND_CHAINLINK)
 	if err != nil {
 		return err
 	}
 
 	// "new Oracle(oracleId)", see handleCreateUniV3Oracle.
-	previous := file.State().ChainlinkOracle()
-
-	oracle := &spxpb.ChainlinkOracle{
-		Base: r.newOracleBase(spxpb.OracleType_ORACLE_TYPE_CHAINLINK, owner, paused),
+	oracle := &splitspb.Oracle{
+		Kind:   splitspb.OracleKind_ORACLE_KIND_CHAINLINK,
+		Owner:  owner,
+		Paused: proto.Bool(paused),
+		Pairs:  clone(previous).GetPairs(),
 	}
 
-	if previous != nil {
-		kept, err := cloneRecord(previous)
-		if err != nil {
-			return err
-		}
-
-		oracle.PairDetails = kept.GetPairDetails()
-	}
-
-	if err := r.updateChainlinkPairDetails(ctx, oracle, details, true); err != nil {
+	if err := r.updateChainlinkPairDetails(ctx, account, oracle, details, true); err != nil {
 		return err
 	}
 
@@ -869,11 +787,7 @@ func handleCreateChainlinkOracle(ctx context.Context, r *logRun, args abi.Args) 
 		return err
 	}
 
-	if err := r.saveChainlinkOracle(ctx, oracleAddress, previous, oracle); err != nil {
-		return err
-	}
-
-	return r.trackOracle(oracleAddress, chain.KindChainlinkOracle)
+	return r.createOracle(ctx, account, oracle, chain.KindChainlinkOracle)
 }
 
 // handleChainlinkSetPairDetails is handleSetPairDetails of
@@ -892,16 +806,16 @@ func handleChainlinkSetPairDetails(ctx context.Context, r *logRun, args abi.Args
 		return err
 	}
 
-	previous, oracle, err := r.getChainlinkOracle(ctx, r.log.Address)
+	account, oracle, err := r.getChainlinkOracle(ctx, r.log.Address)
 	if err != nil || oracle == nil {
 		return err
 	}
 
-	if err := r.updateChainlinkPairDetails(ctx, oracle, details, false); err != nil {
+	if err := r.updateChainlinkPairDetails(ctx, account, oracle, details, false); err != nil {
 		return err
 	}
 
-	return r.saveChainlinkOracle(ctx, r.log.Address, previous, oracle)
+	return r.saveOracle(ctx, account, oracle)
 }
 
 // handleChainlinkSetPaused is handleSetPaused of chainlink-oracle.mapping.ts.
@@ -913,14 +827,14 @@ func handleChainlinkSetPaused(ctx context.Context, r *logRun, args abi.Args) err
 		return err
 	}
 
-	previous, oracle, err := r.getChainlinkOracle(ctx, r.log.Address)
+	account, oracle, err := r.getChainlinkOracle(ctx, r.log.Address)
 	if err != nil || oracle == nil {
 		return err
 	}
 
-	oracle.Base.Paused = proto.Bool(paused)
+	oracle.Paused = proto.Bool(paused)
 
-	return r.saveChainlinkOracle(ctx, r.log.Address, previous, oracle)
+	return r.saveOracle(ctx, account, oracle)
 }
 
 // handleChainlinkOwnershipTransferred is handleOwnershipTransferred of
@@ -933,16 +847,16 @@ func handleChainlinkOwnershipTransferred(ctx context.Context, r *logRun, args ab
 		return err
 	}
 
-	previous, oracle, err := r.getChainlinkOracle(ctx, r.log.Address)
+	account, oracle, err := r.getChainlinkOracle(ctx, r.log.Address)
 	if err != nil || oracle == nil {
 		return err
 	}
 
-	if err := r.createAccount(ctx, newOwner, spxpb.AccountType_ACCOUNT_TYPE_USER); err != nil {
+	if err := r.createAccount(ctx, newOwner, typeUser); err != nil {
 		return err
 	}
 
-	oracle.Base.Owner = newOwner
+	oracle.Owner = newOwner
 
-	return r.saveChainlinkOracle(ctx, r.log.Address, previous, oracle)
+	return r.saveOracle(ctx, account, oracle)
 }

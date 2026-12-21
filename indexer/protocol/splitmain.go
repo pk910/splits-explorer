@@ -7,9 +7,8 @@ import (
 	"math/big"
 
 	"github.com/pk910/splits-explorer/indexer/abi"
-	"github.com/pk910/splits-explorer/indexer/account"
 	"github.com/pk910/splits-explorer/indexer/chain"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
 )
 
 // This file is the port of polygon.mapping.ts: Splits v1 (SplitMain) on the
@@ -48,59 +47,49 @@ func handleCreateSplit(ctx context.Context, r *logRun, args abi.Args) error {
 
 	r.saveSetSplitEvent(splitAddress, "create")
 
-	if err := r.createAccount(ctx, controller, spxpb.AccountType_ACCOUNT_TYPE_USER); err != nil {
+	if err := r.createAccount(ctx, controller, typeUser); err != nil {
 		return err
 	}
 
-	if err := r.createAccount(ctx, splitAddress, spxpb.AccountType_ACCOUNT_TYPE_SPLIT); err != nil {
+	if err := r.createAccount(ctx, splitAddress, splitspb.AccountType_ACCOUNT_TYPE_SPLIT); err != nil {
 		return err
 	}
 
 	// A v1 split emits nothing itself and is not followed; it is a
-	// contract of the registry all the same.
+	// contract of the catalog all the same.
 	err = r.trackContract(ctx, splitAddress, chain.KindUnknown,
-		spxpb.AccountType_ACCOUNT_TYPE_SPLIT)
+		splitspb.AccountType_ACCOUNT_TYPE_SPLIT)
 	if err != nil {
 		return err
 	}
 
 	// "new Split(splitId)". SplitMain emits CreateSplit once per address,
 	// so there is no earlier split whose recipients would have to go.
-	previous, err := r.splitRecord(ctx, splitAddress)
-	if err != nil {
-		return err
-	}
-
-	split := &spxpb.Split{
+	split := &splitspb.Split{
 		Controller:        controller,
 		PendingController: zeroAddress,
-		DistributorFee:    account.AmountBytes(distributorFee),
-		Direction:         spxpb.DistributeDirection_DISTRIBUTE_DIRECTION_PULL,
+		DistributorFee:    amountBytes(distributorFee),
+		Direction:         splitspb.Direction_DIRECTION_PULL,
 		Creator:           zeroAddress,
 	}
 
-	err = r.setRecipients(splitAddress, split, accounts, allocations, recipientHooks{
+	err = r.setRecipients(ctx, splitAddress, accounts, allocations, recipientHooks{
 		before: func(accountAddress []byte) error {
-			return r.createAccount(ctx, accountAddress, spxpb.AccountType_ACCOUNT_TYPE_USER)
+			return r.createAccount(ctx, accountAddress, typeUser)
 		},
-		added: func(recipient *spxpb.Recipient) {
-			r.saveSplitRecipientAddedEvent(splitAddress, recipient, percentageScale)
+		added: func(entry *recipient) {
+			r.saveSplitRecipientAddedEvent(splitAddress, entry, percentageScale)
 		},
 	})
 	if err != nil {
 		return err
 	}
 
-	liquid, err := r.isLiquidSplit(ctx, controller)
-	if err != nil {
+	if err := r.saveSplit(ctx, splitAddress, split); err != nil {
 		return err
 	}
 
-	if liquid {
-		split.Parent = spxpb.ParentEntityType_PARENT_ENTITY_TYPE_LIQUID_SPLIT
-	}
-
-	return r.saveSplit(ctx, splitAddress, previous, split)
+	return r.markPayoutSplit(ctx, splitAddress, controller)
 }
 
 // handleUpdateSplit is handleUpdateSplit of polygon.mapping.ts.
@@ -135,10 +124,7 @@ func handleUpdateSplit(ctx context.Context, r *logRun, args abi.Args) error {
 		return err
 	}
 
-	split, err := cloneSplit(previous)
-	if err != nil {
-		return err
-	}
+	split := clone(previous)
 
 	// A split downstream of a liquid split gets no recipient events.
 	eventsAccount, err := r.getAccountIDForSplitEvents(ctx, splitAddress)
@@ -152,28 +138,28 @@ func handleUpdateSplit(ctx context.Context, r *logRun, args abi.Args) error {
 		return err
 	}
 
-	split.DistributorFee = account.AmountBytes(distributorFee)
+	split.DistributorFee = amountBytes(distributorFee)
 
 	hooks := recipientHooks{
 		before: func(accountAddress []byte) error {
-			return r.createAccount(ctx, accountAddress, spxpb.AccountType_ACCOUNT_TYPE_USER)
+			return r.createAccount(ctx, accountAddress, typeUser)
 		},
 	}
 
 	if saveRecipientEvents {
-		hooks.added = func(recipient *spxpb.Recipient) {
-			r.saveSplitRecipientAddedEvent(splitAddress, recipient, percentageScale)
+		hooks.added = func(entry *recipient) {
+			r.saveSplitRecipientAddedEvent(splitAddress, entry, percentageScale)
 		}
-		hooks.removed = func(recipient *spxpb.Recipient) {
-			r.saveSplitRecipientRemovedEvent(splitAddress, recipient)
+		hooks.removed = func(entry *recipient) {
+			r.saveSplitRecipientRemovedEvent(splitAddress, entry)
 		}
 	}
 
-	if err := r.setRecipients(splitAddress, split, accounts, allocations, hooks); err != nil {
+	if err := r.setRecipients(ctx, splitAddress, accounts, allocations, hooks); err != nil {
 		return err
 	}
 
-	return r.saveSplit(ctx, splitAddress, previous, split)
+	return r.saveSplit(ctx, splitAddress, split)
 }
 
 // handleDistributeETH is handleDistributeETH of polygon.mapping.ts.
@@ -278,7 +264,7 @@ func handleWithdrawal(ctx context.Context, r *logRun, args abi.Args) error {
 	}
 
 	for _, w := range withdrawals {
-		err := r.handleTokenWithdrawal(ctx, splitMain, accountAddress, w.token, w.amount)
+		err := r.handleTokenWithdrawal(ctx, accountAddress, w.token, w.amount)
 		if err != nil {
 			return err
 		}
@@ -310,19 +296,16 @@ func handleInitiateControlTransfer(ctx context.Context, r *logRun, args abi.Args
 		return err
 	}
 
-	split, err := cloneSplit(previous)
-	if err != nil {
-		return err
-	}
+	split := clone(previous)
 
-	err = r.createAccount(ctx, newPotentialController, spxpb.AccountType_ACCOUNT_TYPE_USER)
+	err = r.createAccount(ctx, newPotentialController, typeUser)
 	if err != nil {
 		return err
 	}
 
 	split.PendingController = newPotentialController
 
-	if err := r.saveSplit(ctx, splitAddress, previous, split); err != nil {
+	if err := r.saveSplit(ctx, splitAddress, split); err != nil {
 		return err
 	}
 
@@ -347,15 +330,12 @@ func handleCancelControlTransfer(ctx context.Context, r *logRun, args abi.Args) 
 		return err
 	}
 
-	split, err := cloneSplit(previous)
-	if err != nil {
-		return err
-	}
+	split := clone(previous)
 
 	oldPotentialController := previous.GetPendingController()
 	split.PendingController = zeroAddress
 
-	if err := r.saveSplit(ctx, splitAddress, previous, split); err != nil {
+	if err := r.saveSplit(ctx, splitAddress, split); err != nil {
 		return err
 	}
 
@@ -385,17 +365,14 @@ func handleControlTransfer(ctx context.Context, r *logRun, args abi.Args) error 
 		return err
 	}
 
-	split, err := cloneSplit(previous)
-	if err != nil {
-		return err
-	}
+	split := clone(previous)
 
 	// The old controller is the stored one, not the event's argument.
 	oldController := previous.GetController()
 	split.Controller = newController
 	split.PendingController = zeroAddress
 
-	if err := r.saveSplit(ctx, splitAddress, previous, split); err != nil {
+	if err := r.saveSplit(ctx, splitAddress, split); err != nil {
 		return err
 	}
 

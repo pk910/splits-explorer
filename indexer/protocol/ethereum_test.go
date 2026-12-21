@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"math/big"
+	"sort"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,7 +13,7 @@ import (
 
 	"github.com/pk910/splits-explorer/indexer/abi"
 	"github.com/pk910/splits-explorer/indexer/chain"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
 )
 
 // mainnetTxn is a testTxn that also returns transactions and their logs,
@@ -90,24 +91,6 @@ func newMainnetEnv(t *testing.T) *mainnetEnv {
 	env.chain.sources[string(testSwapperFactory)] = chain.SourceSwapperFactory
 	env.chain.sources[string(testWalletFactory)] = chain.SourcePassThroughWalletFactory
 	env.chain.sources[string(testRecoup)] = chain.SourceRecoup
-
-	// seedLiquidSplit stores a liquid split that names ethSplit before that
-	// split exists. A scenario that then creates ethSplit under another
-	// controller has a liquid split whose payout split it does not control.
-	// On a chain a liquid split creates its payout split itself, as the
-	// split's controller, so a split can find its liquid split there; in
-	// this state it cannot.
-	env.unreachable = func() bool {
-		if !env.exists(ethSplit) || !env.exists(ethLiquid) {
-			return false
-		}
-
-		split := env.snapshot(ethSplit).State.Split()
-		liquid := env.snapshot(ethLiquid).State.LiquidSplit()
-
-		return split != nil && bytes.Equal(liquid.GetSplit(), ethSplit) &&
-			!bytes.Equal(split.GetController(), ethLiquid)
-	}
 
 	return &mainnetEnv{
 		testEnv:      env,
@@ -340,20 +323,61 @@ func ethWithdrawalStep(
 	}
 }
 
-// recipients returns a stored split's recipients as "address=share".
+// recipients returns the current members of a stored split as
+// "address=share", in the order of their positions.
 func (m *mainnetEnv) recipients(splitAddress []byte) []string {
 	m.t.Helper()
 
-	split := m.snapshot(splitAddress).State.Split()
-	require.NotNil(m.t, split)
+	require.NotNil(m.t, m.account(splitAddress).Split())
 
-	out := make([]string, 0, len(split.GetRecipients()))
-	for _, recipient := range split.GetRecipients() {
-		out = append(out, hexAddress(recipient.GetAccount())[40:]+"="+
-			amountOf(recipient.GetOwnership()).String())
+	current := make([]member, 0, 4)
+
+	for _, entry := range m.members(splitAddress) {
+		if !entry.Former {
+			current = append(current, entry)
+		}
+	}
+
+	sort.Slice(current, func(i, j int) bool { return current[i].Index < current[j].Index })
+
+	out := make([]string, 0, len(current))
+	for _, entry := range current {
+		out = append(out, entry.Address[40:]+"="+entry.Share)
 	}
 
 	return out
+}
+
+// inSplitMain, withdrawn and distributed return one of the sums of an
+// address in a token, "" if the address has no total of the token.
+func (m *mainnetEnv) inSplitMain(address, token []byte) string {
+	m.t.Helper()
+
+	if stored := m.total(address, token); stored != nil {
+		return stored.SplitMain
+	}
+
+	return ""
+}
+
+func (m *mainnetEnv) withdrawn(address, token []byte) string {
+	m.t.Helper()
+
+	if stored := m.total(address, token); stored != nil {
+		return stored.Withdrawn
+	}
+
+	return ""
+}
+
+func (m *mainnetEnv) distributed(address, token []byte) string {
+	m.t.Helper()
+
+	if stored := m.total(address, token); stored != nil {
+		return stored.Distributed
+	}
+
+	return ""
 }
 
 // createDirect creates ethSplit in block 100, transaction 1, log 5, through
@@ -426,40 +450,42 @@ func TestEthereumCreateSplit(t *testing.T) {
 
 	assert.Equal(t, []string{"1 direct call verified"}, txn.recoveries(1))
 
-	state := m.snapshot(ethSplit).State
-	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_SPLIT, state.Type())
-	assert.Equal(t, uint64(100), state.Account().GetCreatedBlock())
+	account := m.account(ethSplit)
+	assert.Equal(t, splitspb.AccountType_ACCOUNT_TYPE_SPLIT, account.Type())
+	assert.Equal(t, uint64(100), account.Info().GetCreatedBlock())
 
-	split := state.Split()
+	split := account.Split()
 	require.NotNil(t, split)
 	assert.Equal(t, ethControl, split.GetController())
 	assert.Equal(t, zeroAddress, split.GetPendingController())
 	assert.Equal(t, zeroAddress, split.GetCreator())
 	assert.Equal(t, "10000", amountOf(split.GetDistributorFee()).String())
-	assert.Equal(t, spxpb.DistributeDirection_DISTRIBUTE_DIRECTION_PULL, split.GetDirection())
+	assert.Equal(t, splitspb.Direction_DIRECTION_PULL, split.GetDirection())
 	assert.False(t, split.GetRecipientsUnknown())
-	assert.Zero(t, split.GetParent())
+	assert.Zero(t, account.Info().GetParent())
 	assert.Equal(t, []string{"a1=500000", "b1=300000", "ca=200000"}, m.recipients(ethSplit))
 
-	// The split is a contract of the registry, the others are users.
-	require.NotNil(t, m.registry[string(ethSplit)])
-	assert.Equal(t, typeUser, m.snapshot(ethControl).State.Type())
-	assert.Equal(t, typeUser, m.snapshot(ethBob).State.Type())
+	// The split is a contract of the catalog, the others are users.
+	require.NotNil(t, m.catalog[string(ethSplit)])
+	assert.Equal(t, typeUser, m.typeOf(ethControl))
+	assert.Equal(t, typeUser, m.typeOf(ethBob))
 
 	sse := "sse-" + txHex(1) + "-5"
 	assert.Equal(t, []string{sse}, m.eventIDs(ethSplit))
-	assert.Equal(t, `{"type":"create"}`, dataOf(m.event(ethSplit, sse)))
-	assert.Len(t, m.event(ethSplit, sse).GetChildren(), 3)
+	assert.Equal(t, "type=create", dataOf(m.event(ethSplit, sse)))
+	assert.Len(t, m.childIDs(sse), 3)
+	assert.Equal(t, uint32(3), m.storedLine(m.event(ethSplit, sse).Event).GetCount())
 
 	added := m.event(ethBob, "add-"+sse+"-"+hexAddress(ethBob)+"-1")
-	assert.Equal(t, `{"ownership":"300000","totalAllocation":"1000000","idx":"1"}`, dataOf(added))
-	assert.Equal(t, sse, added.GetUpstreamEvent().ID())
+	assert.Equal(t, "idx=1 ownership=300000 totalAllocation=1000000", dataOf(added))
+	assert.Equal(t, sse, added.upstreamID)
+	assert.Same(t, m.event(ethSplit, sse).Event, added.Upstream)
 
 	assert.Equal(t, []relation{
-		{Role: roleRecipient, Contract: hexAddress(ethSplit), Since: 100, Idx: 1, Ownership: "300000"},
+		{Role: roleRecipient, Contract: hexAddress(ethSplit), Since: 100, Idx: 1, Share: "300000"},
 	}, m.relations(ethBob))
 	assert.Equal(t, []relation{
-		{Role: roleControl, Contract: hexAddress(ethSplit), Since: 100, Ownership: "0"},
+		{Role: roleControl, Contract: hexAddress(ethSplit), Since: 100, Share: "0"},
 	}, m.relations(ethControl))
 
 	// One transaction read, one getHash.
@@ -477,49 +503,56 @@ func TestEthereumUpdateSplit(t *testing.T) {
 	txn := m.run(ethUpdateStep(110, 2, 9, ethSplit))
 	assert.Equal(t, []string{"1 direct call verified"}, txn.recoveries(2))
 
-	split := m.snapshot(ethSplit).State.Split()
+	split := m.account(ethSplit).Split()
 	assert.Equal(t, "0", amountOf(split.GetDistributorFee()).String())
 	assert.Equal(t, ethControl, split.GetController())
 	assert.Equal(t, []string{"a1=500000", "b1=500000"}, m.recipients(ethSplit))
-	assert.Equal(t, uint64(110), m.snapshot(ethSplit).State.Account().GetLatestBlock())
 
 	// Bob's id is the same, so he gets no event although his share
 	// changed; Carol is removed.
 	sse := "sse-" + txHex(2) + "-9"
-	assert.Equal(t, `{"type":"update"}`, dataOf(m.event(ethSplit, sse)))
+	assert.Equal(t, "type=update", dataOf(m.event(ethSplit, sse)))
 	assert.Len(t, m.eventIDs(ethBob), 1)
-	assert.Equal(t, `{"idx":"2"}`, dataOf(m.event(ethCarol, "rem-"+sse+"-"+hexAddress(ethCarol)+"-2")))
+	assert.Equal(t, "idx=2", dataOf(m.event(ethCarol, "rem-"+sse+"-"+hexAddress(ethCarol)+"-2")))
 	assert.Empty(t, m.relations(ethCarol))
+
+	// Bob's role began with the split; only its share is another.
 	assert.Equal(t, []relation{
-		{Role: roleRecipient, Contract: hexAddress(ethSplit), Since: 110, Idx: 1, Ownership: "500000"},
+		{Role: roleRecipient, Contract: hexAddress(ethSplit), Since: 100, Idx: 1, Share: "500000"},
 	}, m.relations(ethBob))
 }
 
-// seedLiquidSplit stores a liquid split with holders ("account, share"
-// pairs) and a distributor fee.
-func (m *mainnetEnv) seedLiquidSplit(address []byte, fee int64, holders ...any) {
+// seedLiquidSplit stores a liquid split of the factory with holders
+// ("account, share" pairs) and a distributor fee. It names ethSplit as the
+// split behind it.
+func (m *mainnetEnv) seedLiquidSplit(address []byte, fee int64, shares ...any) {
 	m.t.Helper()
 
+	ctx := context.Background()
 	txn := m.testEnv.begin()
 	log := testLog(address, 90, 0x70, 1)
 	run := newLogRun(txn, &log)
 
-	record := &spxpb.LiquidSplit{
-		DistributorFee: big.NewInt(fee).Bytes(), FactoryGenerated: true, Split: ethSplit,
-	}
+	list := &holders{}
 
-	for i := 0; i+1 < len(holders); i += 2 {
-		holder, _ := holders[i].([]byte)
-		share, _ := holders[i+1].(int)
+	for i := 0; i+1 < len(shares); i += 2 {
+		accountAddress, _ := shares[i].([]byte)
+		share, _ := shares[i+1].(int)
 
-		record.Holders = append(record.Holders, &spxpb.Holder{
-			Account: holder, Ownership: big.NewInt(int64(share)).Bytes(),
+		list.entries = append(list.entries, &holder{
+			account: accountAddress, ownership: big.NewInt(int64(share)),
 		})
 	}
 
-	ctx := context.Background()
-	require.NoError(m.t, run.createAccount(ctx, address, spxpb.AccountType_ACCOUNT_TYPE_LIQUID_SPLIT))
-	require.NoError(m.t, run.saveLiquidSplit(ctx, address, nil, record))
+	require.NoError(m.t, run.createAccount(ctx, address, splitspb.AccountType_ACCOUNT_TYPE_LIQUID_SPLIT))
+
+	account, err := run.account(ctx, address)
+	require.NoError(m.t, err)
+	require.NoError(m.t, run.setSettings(ctx, account, &splitspb.LiquidSplit{
+		DistributorFee: amountBytes(big.NewInt(fee)), FactoryCreated: true, Split: ethSplit,
+	}))
+	require.NoError(m.t, run.saveHolders(ctx, address, list))
+	require.NoError(m.t, run.finish(ctx))
 	m.commit(txn)
 }
 
@@ -725,7 +758,7 @@ func TestEthereumLadder(t *testing.T) {
 			assert.Equal(t, []string{test.want}, txn.recoveries(tx))
 			assert.Equal(t, test.recipients, m.recipients(ethSplit))
 
-			split := m.snapshot(ethSplit).State.Split()
+			split := m.account(ethSplit).Split()
 			assert.Equal(t, test.want == "4 unknown", split.GetRecipientsUnknown())
 
 			// No relation outlives its recipient.
@@ -775,18 +808,18 @@ func TestEthereumPayoutSplit(t *testing.T) {
 			m.seedLiquidSplit(ethLiquid, 30000, ethAlice, 250000, ethCarol, 750000)
 
 			if !test.factory {
+				ctx := context.Background()
 				txn := m.testEnv.begin()
 				log := testLog(ethLiquid, 91, 0x71, 1)
 				run := newLogRun(txn, &log)
 
-				stored, err := run.liquidSplitRecord(context.Background(), ethLiquid)
+				account, err := run.account(ctx, ethLiquid)
 				require.NoError(t, err)
 
-				changed, err := cloneLiquidSplit(stored)
-				require.NoError(t, err)
-
-				changed.FactoryGenerated = false
-				require.NoError(t, run.saveLiquidSplit(context.Background(), ethLiquid, stored, changed))
+				changed := clone(account.LiquidSplit())
+				changed.FactoryCreated = false
+				require.NoError(t, run.setSettings(ctx, account, changed))
+				require.NoError(t, run.finish(ctx))
 				m.commit(txn)
 			}
 
@@ -800,7 +833,7 @@ func TestEthereumPayoutSplit(t *testing.T) {
 			txn := m.run(ethCreateStep(1, 5, test.split))
 			assert.Equal(t, []string{test.want}, txn.recoveries(1))
 
-			split := m.snapshot(test.split).State.Split()
+			split := m.account(test.split).Split()
 			assert.Equal(t, test.controller, split.GetController())
 
 			if test.want == "4 unknown" {
@@ -810,8 +843,10 @@ func TestEthereumPayoutSplit(t *testing.T) {
 			}
 
 			assert.Equal(t, []string{"00=500000", "01=500000"}, m.recipients(test.split))
-			assert.Equal(t, spxpb.ParentEntityType_PARENT_ENTITY_TYPE_LIQUID_SPLIT, split.GetParent())
+			assert.Equal(t, splitspb.ParentKind_PARENT_KIND_LIQUID_SPLIT,
+				m.account(test.split).Info().GetParent())
 			assert.Empty(t, split.GetDistributorFee())
+			assert.Equal(t, ethLiquid, split.GetLiquidSplit(), "linked with the liquid split that waited")
 		})
 	}
 }
@@ -826,25 +861,26 @@ func TestEthereumRecipientsUnknown(t *testing.T) {
 	m.onChain(ethSplit, onChain)
 	m.run(ethCreateStep(1, 5, ethSplit))
 
-	split := m.snapshot(ethSplit).State.Split()
+	split := m.account(ethSplit).Split()
 	require.NotNil(t, split)
 	assert.True(t, split.GetRecipientsUnknown())
-	assert.Empty(t, split.GetRecipients())
+	assert.Empty(t, m.members(ethSplit), "such a split has no members")
+	assert.Empty(t, split.GetTotalAllocation())
 	// The controller is read from SplitMain; the fee cannot be.
 	assert.Equal(t, ethControl, split.GetController())
 	assert.Empty(t, split.GetDistributorFee())
-	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_SPLIT, m.snapshot(ethSplit).State.Type())
+	assert.Equal(t, splitspb.AccountType_ACCOUNT_TYPE_SPLIT, m.typeOf(ethSplit))
 	assert.Equal(t, []string{"sse-" + txHex(1) + "-5"}, m.eventIDs(ethSplit))
-	assert.Empty(t, m.event(ethSplit, "sse-"+txHex(1)+"-5").GetChildren())
+	assert.Empty(t, m.childIDs("sse-"+txHex(1)+"-5"))
 	assert.Equal(t, []relation{
-		{Role: roleControl, Contract: hexAddress(ethSplit), Since: 100, Ownership: "0"},
+		{Role: roleControl, Contract: hexAddress(ethSplit), Since: 100, Share: "0"},
 	}, m.relations(ethControl))
 
 	// A distribution credits nobody but is counted on the split.
 	m.transaction(2, a(0x44), nil)
 	m.run(ethDistributeStep(105, 2, 1, ethSplit, zeroAddress, 1000, ethAlice))
-	assert.Equal(t, "1000", m.amount(ethSplit, kindDistributed, nil, zeroAddress))
-	assert.Empty(t, m.amount(ethBob, kindBalance, testSplitMain, zeroAddress))
+	assert.Equal(t, "1000", m.distributed(ethSplit, zeroAddress))
+	assert.Empty(t, m.inSplitMain(ethBob, zeroAddress))
 
 	// The next update is a call of SplitMain.
 	next := termsOf(0, nil, ethAlice, 500000, ethBob, 500000)
@@ -852,20 +888,24 @@ func TestEthereumRecipientsUnknown(t *testing.T) {
 	m.onChain(ethSplit, next)
 	m.run(ethUpdateStep(110, 3, 2, ethSplit))
 
-	split = m.snapshot(ethSplit).State.Split()
+	split = m.account(ethSplit).Split()
 	assert.False(t, split.GetRecipientsUnknown())
 	assert.Equal(t, []string{"a1=500000", "b1=500000"}, m.recipients(ethSplit))
-	assert.Len(t, m.event(ethSplit, "sse-"+txHex(3)+"-2").GetChildren(), 2)
+	assert.Len(t, m.childIDs("sse-"+txHex(3)+"-2"), 2)
 
 	// And an update nobody can read takes the recipients away again.
 	m.transaction(4, a(0x44), nil)
 	m.run(ethUpdateStep(120, 4, 2, ethSplit))
 
-	split = m.snapshot(ethSplit).State.Split()
+	split = m.account(ethSplit).Split()
 	assert.True(t, split.GetRecipientsUnknown())
-	assert.Empty(t, split.GetRecipients())
+	assert.Empty(t, m.members(ethSplit))
 	assert.Empty(t, m.relations(ethAlice))
-	assert.Empty(t, m.event(ethSplit, "sse-"+txHex(4)+"-2").GetChildren())
+	assert.Empty(t, m.childIDs("sse-"+txHex(4)+"-2"))
+
+	// The roles that ended stay in the list of the address.
+	require.Len(t, m.storedRelations(ethAlice), 1)
+	assert.True(t, m.storedRelations(ethAlice)[0].GetEnded())
 }
 
 // Several calls in one input: each event takes the call of its position.
@@ -886,7 +926,7 @@ func TestEthereumSeveralCalls(t *testing.T) {
 			txn.recoveries(1))
 		assert.Equal(t, []string{"a1=400000", "b1=600000"}, m.recipients(ethSplit))
 		assert.Equal(t, []string{"a1=100000", "ca=900000"}, m.recipients(ethSplit2))
-		assert.Equal(t, ethControl, m.snapshot(ethSplit).State.Split().GetController())
+		assert.Equal(t, ethControl, m.account(ethSplit).Split().GetController())
 		assert.Equal(t, 1, m.inputReads, "the transaction is read once")
 	})
 
@@ -914,25 +954,31 @@ func TestEthereumSeveralCalls(t *testing.T) {
 		assert.Equal(t, []string{"2 embedded calldata unverified", "2 embedded calldata verified"},
 			txn.recoveries(2))
 		assert.Equal(t, []string{"b1=500000", "ca=500000"}, m.recipients(ethSplit))
-		assert.Equal(t, "5000", amountOf(m.snapshot(ethSplit).State.Split().GetDistributorFee()).String())
+		assert.Equal(t, "5000", amountOf(m.account(ethSplit).Split().GetDistributorFee()).String())
 
 		// Both call handlers found the transaction's first setSplitEvent:
 		// all recipient events carry its id and log index. The second
-		// event is stored without them.
+		// event has none.
 		sse := "sse-" + txHex(2) + "-3"
 		assert.Equal(t, []string{
 			"sse-" + txHex(1) + "-5", sse, "sse-" + txHex(2) + "-8",
 		}, m.eventIDs(ethSplit))
-		assert.Empty(t, m.event(ethSplit, "sse-"+txHex(2)+"-8").GetChildren())
+		assert.Zero(t, m.storedLine(m.event(ethSplit, "sse-"+txHex(2)+"-8").Event).GetCount())
 
 		// Carol: added by the first update at idx 1, moved to idx 1 again.
 		// Bob: removed at idx 1 by the first, added at idx 0 by the second.
+		// What the second call handler saved stands under the first
+		// event's log index, without that event: its line was written
+		// when its own log was done.
 		addedLater := m.event(ethBob, "add-"+sse+"-"+hexAddress(ethBob)+"-0")
-		assert.Equal(t, uint64(3), addedLater.GetLogIndex())
-		assert.Nil(t, addedLater.GetUpstreamEvent())
-		assert.Equal(t, sse, addedLater.UpstreamID())
-		assert.Equal(t, `{"idx":"1"}`, dataOf(m.event(ethBob, "rem-"+sse+"-"+hexAddress(ethBob)+"-1")))
-		assert.Equal(t, `{"idx":"0"}`, dataOf(m.event(ethAlice, "rem-"+sse+"-"+hexAddress(ethAlice)+"-0")))
+		assert.Equal(t, uint32(3), addedLater.LogIndex)
+		assert.Nil(t, addedLater.Upstream)
+		assert.Equal(t, sse, addedLater.upstreamID)
+		assert.Equal(t, uint32(3), m.storedLine(addedLater.Event).GetLogIndex())
+		assert.Equal(t, uint32(1), m.storedLine(m.event(ethSplit, sse).Event).GetCount(),
+			"the first event's line counts what its own log added")
+		assert.Equal(t, "idx=1", dataOf(m.event(ethBob, "rem-"+sse+"-"+hexAddress(ethBob)+"-1")))
+		assert.Equal(t, "idx=0", dataOf(m.event(ethAlice, "rem-"+sse+"-"+hexAddress(ethAlice)+"-0")))
 		assert.Len(t, m.eventIDs(ethCarol), 1, "the same id is saved once")
 	})
 }
@@ -944,20 +990,26 @@ func TestEthereumLiquidSplitParent(t *testing.T) {
 	// The factory announces its clone before the clone creates its split.
 	m.createDirect(termsOf(0, ethLiquid, zeroAddress, 500000, a(1), 500000))
 
-	split := m.snapshot(ethSplit).State.Split()
-	assert.Equal(t, spxpb.ParentEntityType_PARENT_ENTITY_TYPE_LIQUID_SPLIT, split.GetParent())
+	assert.Equal(t, splitspb.ParentKind_PARENT_KIND_LIQUID_SPLIT, m.account(ethSplit).Info().GetParent())
+	assert.Equal(t, ethLiquid, m.account(ethSplit).Split().GetLiquidSplit())
 
 	// An update of the liquid split's split saves no recipient events, and
-	// its distribution goes to the liquid split's activity.
+	// its distribution goes to the liquid split's log.
 	next := termsOf(30000, nil, ethAlice, 250000, ethCarol, 750000)
 	m.transaction(2, testSplitMain, updateInput(t, ethSplit, next))
 	m.onChain(ethSplit, next)
 	m.run(ethUpdateStep(110, 2, 3, ethSplit), ethDistributeStep(110, 2, 4, ethSplit, zeroAddress, 1000, ethBob))
 
 	assert.Empty(t, m.eventIDs(ethCarol)[:0])
-	assert.Empty(t, m.event(ethSplit, "sse-"+txHex(2)+"-3").GetChildren())
+	assert.Empty(t, m.childIDs("sse-"+txHex(2)+"-3"))
 	assert.Equal(t, []string{"de-" + txHex(2) + "-4"}, m.eventIDs(ethLiquid))
-	assert.Equal(t, ethSplit, m.event(ethLiquid, "de-"+txHex(2)+"-4").GetUpstreamAccount())
+	assert.Equal(t, ethSplit, m.event(ethLiquid, "de-"+txHex(2)+"-4").UpstreamAccount)
+
+	// The liquid split carries what the split distributed and what its
+	// recipients earned from it.
+	assert.Equal(t, "1000", m.distributed(ethLiquid, zeroAddress))
+	assert.Equal(t, m.earnedFrom(ethSplit, ethCarol, zeroAddress), m.earnedFrom(ethLiquid, ethCarol, zeroAddress))
+	assert.NotEmpty(t, m.earnedFrom(ethLiquid, ethCarol, zeroAddress))
 }
 
 func TestEthereumDistribute(t *testing.T) {
@@ -979,27 +1031,28 @@ func TestEthereumDistribute(t *testing.T) {
 
 		// The event names the transaction's sender, not the distributor.
 		event := m.event(ethSplit, de)
-		assert.Equal(t, `{"token":"`+hexAddress(zeroAddress)+`","amount":"1000000","distributor":"`+
-			hexAddress(ethSender)+`"}`, dataOf(event))
-		assert.Equal(t, ethSplit, event.GetUpstreamAccount())
+		assert.Equal(t, "amount=1000000 distributor="+hexAddress(ethSender)+" token="+
+			hexAddress(zeroAddress), dataOf(event))
+		assert.Equal(t, ethSplit, event.UpstreamAccount)
+		assert.Equal(t, ethSender, m.storedLine(event.Event).GetParty())
 
 		// 1 % for the distributor, the rest by share.
-		assert.Equal(t, "495000", m.amount(ethAlice, kindBalance, testSplitMain, zeroAddress))
-		assert.Equal(t, "495000", m.amount(ethAlice, kindEarnings, ethSplit, zeroAddress))
-		assert.Equal(t, "297000", m.amount(ethBob, kindBalance, testSplitMain, zeroAddress))
+		assert.Equal(t, "495000", m.inSplitMain(ethAlice, zeroAddress))
+		assert.Equal(t, "495000", m.earnedFrom(ethSplit, ethAlice, zeroAddress))
+		assert.Equal(t, "297000", m.inSplitMain(ethBob, zeroAddress))
 		// Carol: 198000 as recipient and 10000 as distributor, which are
 		// no earnings.
-		assert.Equal(t, "208000", m.amount(ethCarol, kindBalance, testSplitMain, zeroAddress))
-		assert.Equal(t, "198000", m.amount(ethCarol, kindEarnings, ethSplit, zeroAddress))
-		assert.Equal(t, `{"token":"`+hexAddress(zeroAddress)+`","amount":"10000"}`,
+		assert.Equal(t, "208000", m.inSplitMain(ethCarol, zeroAddress))
+		assert.Equal(t, "198000", m.earnedFrom(ethSplit, ethCarol, zeroAddress))
+		assert.Equal(t, "amount=10000 token="+hexAddress(zeroAddress),
 			dataOf(m.event(ethCarol, "d-"+de+"-"+hexAddress(ethCarol))))
 
-		assert.Equal(t, "1", m.amount(ethSplit, kindBalance, testSplitMain, zeroAddress))
-		assert.Equal(t, "1000000", m.amount(ethSplit, kindWithdrawn, testSplitMain, zeroAddress))
-		assert.Equal(t, "1000000", m.amount(ethSplit, kindDistributed, nil, zeroAddress))
-		assert.Equal(t, uint64(110), m.snapshot(ethSplit).State.Account().GetLatestBlock())
-		assert.NotNil(t, m.snapshot(testSplitMain).State.BasicContract())
-		assert.Empty(t, m.amount(ethSender, kindBalance, testSplitMain, zeroAddress))
+		assert.Equal(t, "1", m.inSplitMain(ethSplit, zeroAddress))
+		assert.Equal(t, "1000000", m.withdrawn(ethSplit, zeroAddress))
+		assert.Equal(t, "1000000", m.distributed(ethSplit, zeroAddress))
+		assert.Equal(t, uint64(110), m.total(ethSplit, zeroAddress).Changed)
+		assert.Equal(t, typeUser, m.typeOf(testSplitMain))
+		assert.Empty(t, m.inSplitMain(ethSender, zeroAddress))
 	})
 
 	t.Run("no distributor named, the transaction is the call: its sender", func(t *testing.T) {
@@ -1008,9 +1061,9 @@ func TestEthereumDistribute(t *testing.T) {
 		m.transaction(2, testSplitMain, distributeETH(t, ethSplit, zeroAddress))
 		m.run(ethDistributeStep(110, 2, 7, ethSplit, zeroAddress, 1_000_000, zeroAddress))
 
-		assert.Equal(t, "10000", m.amount(ethSender, kindBalance, testSplitMain, zeroAddress))
-		assert.Equal(t, typeUser, m.snapshot(ethSender).State.Type())
-		assert.Equal(t, "495000", m.amount(ethAlice, kindBalance, testSplitMain, zeroAddress))
+		assert.Equal(t, "10000", m.inSplitMain(ethSender, zeroAddress))
+		assert.Equal(t, typeUser, m.typeOf(ethSender))
+		assert.Equal(t, "495000", m.inSplitMain(ethAlice, zeroAddress))
 	})
 
 	t.Run("no distributor named, a contract made the call: nobody", func(t *testing.T) {
@@ -1036,7 +1089,7 @@ func TestEthereumDistribute(t *testing.T) {
 
 				assert.False(t, m.exists(ethSender))
 				// The fee is taken off all the same.
-				assert.Equal(t, "495000", m.amount(ethAlice, kindBalance, testSplitMain, test.token))
+				assert.Equal(t, "495000", m.inSplitMain(ethAlice, test.token))
 			})
 		}
 	})
@@ -1053,9 +1106,9 @@ func TestEthereumDistribute(t *testing.T) {
 			ethDistributeStep(110, 2, 4, ethSplit, ethToken, 1000, zeroAddress))
 
 		// The split is updated first: the new recipients and no fee.
-		assert.Equal(t, "500", m.amount(ethAlice, kindBalance, testSplitMain, ethToken))
-		assert.Equal(t, "500", m.amount(ethBob, kindEarnings, ethSplit, ethToken))
-		assert.Empty(t, m.amount(ethCarol, kindBalance, testSplitMain, ethToken))
+		assert.Equal(t, "500", m.inSplitMain(ethAlice, ethToken))
+		assert.Equal(t, "500", m.earnedFrom(ethSplit, ethBob, ethToken))
+		assert.Empty(t, m.inSplitMain(ethCarol, ethToken))
 		assert.Equal(t, []string{hexAddress(ethToken)}, txn.tokenReads)
 	})
 
@@ -1074,12 +1127,13 @@ func TestEthereumDistribute(t *testing.T) {
 		// Both call handlers found the first event: its amount is
 		// distributed twice, its receive events exist once, and the
 		// second event has no receive events at all.
-		assert.Equal(t, "990000", m.amount(ethAlice, kindBalance, testSplitMain, ethToken))
-		assert.Equal(t, "2000000", m.amount(ethSplit, kindDistributed, nil, ethToken))
-		assert.Equal(t, `{"token":"`+hexAddress(ethToken)+`","amount":"2000000","distributor":"`+
-			hexAddress(ethSender)+`"}`, dataOf(m.event(ethSplit, second)))
-		assert.Empty(t, m.event(ethSplit, second).GetChildren())
-		assert.Len(t, m.event(ethSplit, first).GetChildren(), 3)
+		assert.Equal(t, "990000", m.inSplitMain(ethAlice, ethToken))
+		assert.Equal(t, "2000000", m.distributed(ethSplit, ethToken))
+		assert.Equal(t, "amount=2000000 distributor="+hexAddress(ethSender)+" token="+
+			hexAddress(ethToken), dataOf(m.event(ethSplit, second)))
+		assert.Empty(t, m.childIDs(second))
+		assert.Len(t, m.childIDs(first), 3)
+		assert.Zero(t, m.storedLine(m.event(ethSplit, second).Event).GetCount())
 		assert.Equal(t, []string{
 			"add-sse-" + txHex(1) + "-5-" + hexAddress(ethAlice) + "-0",
 			"rec-" + first + "-" + hexAddress(ethAlice),
@@ -1145,18 +1199,19 @@ func TestEthereumWithdrawal(t *testing.T) {
 
 		we := "we-" + txHex(3) + "-4-" + hexAddress(ethAlice)
 		event := m.event(ethAlice, we)
-		assert.Equal(t, "<none>", dataOf(event))
-		require.Len(t, event.GetChildren(), 2)
-		assert.Equal(t, "t-"+we+"-"+hexAddress(zeroAddress), event.GetChildren()[0].ID())
-		assert.Equal(t, `{"token":"`+hexAddress(ethToken)+`","amount":"499"}`,
-			dataOf(event.GetChildren()[1]))
+		assert.Empty(t, event.Data)
 
-		assert.Equal(t, "1", m.amount(ethAlice, kindBalance, testSplitMain, zeroAddress))
-		assert.Equal(t, "499", m.amount(ethAlice, kindWithdrawn, testSplitMain, zeroAddress))
-		assert.Equal(t, "1", m.amount(ethAlice, kindBalance, testSplitMain, ethToken))
-		assert.Equal(t, "499", m.amount(ethAlice, kindWithdrawn, testSplitMain, ethToken))
-		assert.Equal(t, "500", m.amount(ethAlice, kindBalance, testSplitMain, tokenTwo))
-		assert.Equal(t, uint64(110), m.snapshot(ethAlice).State.Account().GetLatestBlock())
+		children := m.childIDs(we)
+		require.Len(t, children, 2)
+		assert.Equal(t, "t-"+we+"-"+hexAddress(zeroAddress), children[0])
+		assert.Equal(t, "amount=499 token="+hexAddress(ethToken), dataOf(m.event(ethAlice, children[1])))
+		assert.Equal(t, uint32(2), m.storedLine(event.Event).GetCount())
+
+		assert.Equal(t, "1", m.inSplitMain(ethAlice, zeroAddress))
+		assert.Equal(t, "499", m.withdrawn(ethAlice, zeroAddress))
+		assert.Equal(t, "1", m.inSplitMain(ethAlice, ethToken))
+		assert.Equal(t, "499", m.withdrawn(ethAlice, ethToken))
+		assert.Equal(t, "500", m.inSplitMain(ethAlice, tokenTwo))
 		assert.Equal(t, 2, m.inputReads, "the creation and the distributions")
 	})
 
@@ -1167,23 +1222,22 @@ func TestEthereumWithdrawal(t *testing.T) {
 		}
 
 		tests := []struct {
-			name      string
-			to        []byte
-			input     []byte
-			tokens    [][]byte
-			asked     bool
-			wantBlock uint64
+			name   string
+			to     []byte
+			input  []byte
+			tokens [][]byte
+			asked  bool
 		}{
 			{"ETH was not asked for", testSplitMain, withdraw(0, ethAlice, ethToken),
-				[][]byte{ethToken}, false, 110},
+				[][]byte{ethToken}, false},
 			{"ETH was asked for, the balance was 1", testSplitMain, withdraw(1, ethAlice),
-				nil, true, 110},
-			{"asked for through a Safe", ethSafe, embedded(withdraw(7, ethAlice)), nil, true, 110},
-			{"nothing asked for at all", testSplitMain, withdraw(0, ethAlice), nil, false, 100},
-			{"the call of another account", ethSafe, embedded(withdraw(1, ethBob)), nil, false, 100},
+				nil, true},
+			{"asked for through a Safe", ethSafe, embedded(withdraw(7, ethAlice)), nil, true},
+			{"nothing asked for at all", testSplitMain, withdraw(0, ethAlice), nil, false},
+			{"the call of another account", ethSafe, embedded(withdraw(1, ethBob)), nil, false},
 			{"the call for other tokens", ethSafe, embedded(withdraw(1, ethAlice, tokenTwo)),
-				[][]byte{ethToken}, false, 110},
-			{"a contract built the call", a(0x44), []byte{1, 2, 3, 4}, nil, false, 100},
+				[][]byte{ethToken}, false},
+			{"a contract built the call", a(0x44), []byte{1, 2, 3, 4}, nil, false},
 		}
 
 		for _, test := range tests {
@@ -1200,18 +1254,18 @@ func TestEthereumWithdrawal(t *testing.T) {
 
 				// The ETH entry is always written.
 				we := "we-" + txHex(3) + "-4-" + hexAddress(ethAlice)
-				assert.Equal(t, `{"token":"`+hexAddress(zeroAddress)+`","amount":"0"}`,
-					dataOf(m.event(ethAlice, we).GetChildren()[0]))
+				assert.Equal(t, "amount=0 token="+hexAddress(zeroAddress),
+					dataOf(m.event(ethAlice, m.childIDs(we)[0])))
 
 				if test.asked {
-					assert.Equal(t, "1", m.amount(ethAlice, kindBalance, testSplitMain, zeroAddress))
-					assert.Equal(t, "0", m.amount(ethAlice, kindWithdrawn, testSplitMain, zeroAddress))
+					assert.Equal(t, "1", m.inSplitMain(ethAlice, zeroAddress))
+					assert.Equal(t, "0", m.withdrawn(ethAlice, zeroAddress))
 				} else {
-					assert.Equal(t, "500", m.amount(ethAlice, kindBalance, testSplitMain, zeroAddress))
-					assert.Empty(t, m.amount(ethAlice, kindWithdrawn, testSplitMain, zeroAddress))
+					assert.Equal(t, "500", m.inSplitMain(ethAlice, zeroAddress))
+					assert.Equal(t, "0", m.withdrawn(ethAlice, zeroAddress))
+					assert.Equal(t, uint64(105), m.total(ethAlice, zeroAddress).Changed,
+						"the total did not change")
 				}
-
-				assert.Equal(t, test.wantBlock, m.snapshot(ethAlice).State.Account().GetLatestBlock())
 			})
 		}
 	})
@@ -1226,15 +1280,15 @@ func TestEthereumWithdrawal(t *testing.T) {
 
 		// Both call handlers of Alice found her first event: its ETH and
 		// token amounts count twice. tokenTwo is in the second event only.
-		assert.Equal(t, "998", m.amount(ethAlice, kindWithdrawn, testSplitMain, zeroAddress))
-		assert.Equal(t, "998", m.amount(ethAlice, kindWithdrawn, testSplitMain, ethToken))
-		assert.Equal(t, "499", m.amount(ethAlice, kindWithdrawn, testSplitMain, tokenTwo))
-		assert.Equal(t, "499", m.amount(ethBob, kindWithdrawn, testSplitMain, zeroAddress))
+		assert.Equal(t, "998", m.withdrawn(ethAlice, zeroAddress))
+		assert.Equal(t, "998", m.withdrawn(ethAlice, ethToken))
+		assert.Equal(t, "499", m.withdrawn(ethAlice, tokenTwo))
+		assert.Equal(t, "499", m.withdrawn(ethBob, zeroAddress))
 
 		// The events are the chain's.
 		second := m.event(ethAlice, "we-"+txHex(3)+"-6-"+hexAddress(ethAlice))
-		assert.Equal(t, `{"token":"`+hexAddress(zeroAddress)+`","amount":"7"}`,
-			dataOf(second.GetChildren()[0]))
+		assert.Equal(t, "amount=7 token="+hexAddress(zeroAddress),
+			dataOf(m.event(ethAlice, m.childIDs(second.id)[0])))
 	})
 
 	t.Run("a token listed twice", func(t *testing.T) {
@@ -1244,20 +1298,18 @@ func TestEthereumWithdrawal(t *testing.T) {
 		// One tokenWithdrawalEvent, the last; the call handler read it
 		// for both entries of the list.
 		we := "we-" + txHex(3) + "-4-" + hexAddress(ethAlice)
-		event := m.event(ethAlice, we)
-		require.Len(t, event.GetChildren(), 2)
-		assert.Equal(t, `{"token":"`+hexAddress(ethToken)+`","amount":"0"}`,
-			dataOf(event.GetChildren()[1]))
-		assert.Equal(t, "0", m.amount(ethAlice, kindWithdrawn, testSplitMain, ethToken))
-		assert.Equal(t, "1", m.amount(ethAlice, kindBalance, testSplitMain, ethToken))
+		children := m.childIDs(we)
+		require.Len(t, children, 2)
+		assert.Equal(t, "amount=0 token="+hexAddress(ethToken), dataOf(m.event(ethAlice, children[1])))
+		assert.Equal(t, "0", m.withdrawn(ethAlice, ethToken))
+		assert.Equal(t, "1", m.inSplitMain(ethAlice, ethToken))
 	})
 
-	t.Run("a split's account is not moved forward", func(t *testing.T) {
+	t.Run("a split withdraws for itself", func(t *testing.T) {
 		m := funded(t)
 		m.run(ethWithdrawalStep(120, 3, 4, ethSplit, 5, addresses(), numbers()))
 
-		assert.Equal(t, uint64(105), m.snapshot(ethSplit).State.Account().GetLatestBlock())
-		assert.Equal(t, "1005", m.amount(ethSplit, kindWithdrawn, testSplitMain, zeroAddress))
+		assert.Equal(t, "1005", m.withdrawn(ethSplit, zeroAddress))
 	})
 
 	t.Run("tokens and amounts must pair up", func(t *testing.T) {
@@ -1282,7 +1334,7 @@ func TestEthereumSplitCreatedInTransaction(t *testing.T) {
 			args:  args("split", ethSplit, "newPotentialController", ethCarol),
 		})
 
-		assert.Equal(t, ethCarol, m.snapshot(ethSplit).State.Split().GetPendingController())
+		assert.Equal(t, ethCarol, m.account(ethSplit).Split().GetPendingController())
 	})
 
 	t.Run("the split is noted for the handlers of other contracts", func(t *testing.T) {
@@ -1303,12 +1355,12 @@ func TestEthereumSplitCreatedInTransaction(t *testing.T) {
 		// alone and marks it from a later one.
 		require.NoError(t, newLogRun(txn, &same).setSplitParentRecoup(context.Background(), ethSplit))
 
-		file, err := txn.Account(context.Background(), ethSplit)
+		account, err := txn.Account(context.Background(), ethSplit)
 		require.NoError(t, err)
-		assert.Zero(t, file.State().Split().GetParent())
+		assert.Zero(t, account.Info().GetParent())
 
 		require.NoError(t, newLogRun(txn, &next).setSplitParentRecoup(context.Background(), ethSplit))
-		assert.Equal(t, spxpb.ParentEntityType_PARENT_ENTITY_TYPE_RECOUP, file.State().Split().GetParent())
+		assert.Equal(t, splitspb.ParentKind_PARENT_KIND_RECOUP, account.Info().GetParent())
 	})
 }
 

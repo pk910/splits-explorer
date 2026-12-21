@@ -9,7 +9,7 @@ import (
 
 	"github.com/pk910/splits-explorer/indexer/abi"
 	"github.com/pk910/splits-explorer/indexer/chain"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
 )
 
 // applyFunc applies one decoded event: the body of a subgraph handler.
@@ -81,9 +81,9 @@ func splitCreatedRoute(
 // adding rows here.
 func routes() []route {
 	const (
-		v2   = spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2
-		v2o1 = spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2O1
-		v2o2 = spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2O2
+		v2   = splitspb.AccountType_ACCOUNT_TYPE_SPLIT_V2
+		v2o1 = splitspb.AccountType_ACCOUNT_TYPE_SPLIT_V2O1
+		v2o2 = splitspb.AccountType_ACCOUNT_TYPE_SPLIT_V2O2
 	)
 
 	splitMain := func(signature string, apply applyFunc) route {
@@ -129,21 +129,21 @@ func routes() []route {
 		splitCreatedRoute(chain.SourcePullSplitFactoryV2o1, abiSplitFactoryV21, sigSplitCreated,
 			splitCreatedVariant{accountType: v2o1}),
 		splitCreatedRoute(chain.SourcePullSplitFactoryV2o1, abiSplitFactoryV21, sigSplitCreatedSalt,
-			splitCreatedVariant{accountType: v2o1, salted: true}),
+			splitCreatedVariant{accountType: v2o1}),
 		splitCreatedRoute(chain.SourcePushSplitFactoryV2o1, abiSplitFactoryV21, sigSplitCreated,
 			splitCreatedVariant{accountType: v2o1, push: true}),
 		splitCreatedRoute(chain.SourcePushSplitFactoryV2o1, abiSplitFactoryV21, sigSplitCreatedSalt,
-			splitCreatedVariant{accountType: v2o1, push: true, salted: true}),
+			splitCreatedVariant{accountType: v2o1, push: true}),
 
 		// split-factory-v2-2.mapping.ts
 		splitCreatedRoute(chain.SourcePullSplitFactoryV2o2, abiSplitFactoryV22, sigSplitCreatedNonce,
 			splitCreatedVariant{accountType: v2o2}),
 		splitCreatedRoute(chain.SourcePullSplitFactoryV2o2, abiSplitFactoryV22, sigSplitCreatedSalt,
-			splitCreatedVariant{accountType: v2o2, salted: true}),
+			splitCreatedVariant{accountType: v2o2}),
 		splitCreatedRoute(chain.SourcePushSplitFactoryV2o2, abiSplitFactoryV22, sigSplitCreatedNonce,
 			splitCreatedVariant{accountType: v2o2, push: true}),
 		splitCreatedRoute(chain.SourcePushSplitFactoryV2o2, abiSplitFactoryV22, sigSplitCreatedSalt,
-			splitCreatedVariant{accountType: v2o2, push: true, salted: true}),
+			splitCreatedVariant{accountType: v2o2, push: true}),
 
 		// split-wallet-v2.mapping.ts
 		wallet("SplitUpdated((address[],uint256[],uint256,uint16))", handleSplitUpdated),
@@ -343,6 +343,9 @@ func emitterOf(txn Txn, log *chain.Log) (emitter, bool) {
 // that address, the kept logs are handled right after the creating log, in
 // log order.
 //
+// The lines of the kept logs are written before those of the creating log,
+// so that the log of every address stays in the order of the chain's logs.
+//
 // graph-node runs such logs after all other logs of the block, not right
 // after the creating one. The handlers between the two positions are those
 // of fixed contracts and of older followed contracts; none of them reads
@@ -380,52 +383,56 @@ func Dispatch(ctx context.Context, txn Txn, log *chain.Log) (handled bool, err e
 		return false, nil
 	}
 
-	args, err := row.dispatch(ctx, txn, log)
+	args, run, err := row.dispatch(ctx, txn, log)
 	if err != nil {
 		return false, err
 	}
 
-	if row.creates == chain.KindUnknown {
-		return true, nil
-	}
-
-	created, err := row.created(log, args)
-	if err != nil {
-		return false, err
-	}
-
-	for _, earlier := range takeKept(txn, log.Block, created) {
-		if _, err := Dispatch(ctx, txn, earlier); err != nil {
+	if row.creates != chain.KindUnknown {
+		created, err := row.created(log, args)
+		if err != nil {
 			return false, err
 		}
+
+		for _, earlier := range takeKept(txn, log.Block, created) {
+			if _, err := Dispatch(ctx, txn, earlier); err != nil {
+				return false, err
+			}
+		}
+	}
+
+	if err := run.events.flush(ctx, run); err != nil {
+		return false, row.failure(log, err)
 	}
 
 	return true, nil
 }
 
-// dispatch decodes a log of the row's event and applies it.
-func (row *route) dispatch(ctx context.Context, txn Txn, log *chain.Log) (abi.Args, error) {
-	fail := func(err error) (abi.Args, error) {
-		return abi.Args{}, fmt.Errorf("protocol: %s in block %d, log %d of %s: %w",
-			row.event.Name, log.Block, log.LogIndex, hexAddress(log.TxHash), err)
-	}
+// failure names the log a handler failed on.
+func (row *route) failure(log *chain.Log, err error) error {
+	return fmt.Errorf("protocol: %s in block %d, log %d of %s: %w",
+		row.event.Name, log.Block, log.LogIndex, hexAddress(log.TxHash), err)
+}
 
+// dispatch decodes a log of the row's event and applies it. The changes of
+// roles the log made are recorded; its lines are still to be written.
+func (row *route) dispatch(ctx context.Context, txn Txn, log *chain.Log) (abi.Args, *logRun, error) {
 	args, err := row.event.Decode(log.Topics, log.Data)
 	if err != nil {
-		return fail(err)
+		return abi.Args{}, nil, row.failure(log, err)
 	}
 
 	run := newLogRun(txn, log)
 
 	if err := row.apply(ctx, run, args); err != nil {
-		return fail(err)
+		return abi.Args{}, nil, row.failure(log, err)
 	}
 
-	if err := run.events.flush(ctx, txn); err != nil {
-		return fail(err)
+	if err := run.recordRoles(ctx); err != nil {
+		return abi.Args{}, nil, row.failure(log, err)
 	}
 
-	return args, nil
+	return args, run, nil
 }
 
 // keptLogsKey is the scratch key of the logs kept for contracts that may be

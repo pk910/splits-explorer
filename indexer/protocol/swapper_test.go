@@ -2,172 +2,22 @@ package protocol
 
 import (
 	"math/big"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/pk910/splits-explorer/indexer/abi"
+	"github.com/pk910/splits-explorer/indexer/activity"
 	"github.com/pk910/splits-explorer/indexer/chain"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/ledger"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
 )
 
-// areaEnv is a testEnv whose batches can answer contract reads and return
-// the logs of transactions (chainTxn).
-type areaEnv struct {
-	*testEnv
-
-	reads    map[string][]byte
-	receipts map[string][]chain.Log
-	made     []string
-}
-
-func newAreaEnv(t *testing.T) *areaEnv {
-	t.Helper()
-
-	return &areaEnv{
-		testEnv:  newTestEnv(t),
-		reads:    make(map[string][]byte, 4),
-		receipts: make(map[string][]chain.Log, 4),
-	}
-}
-
-// apply runs steps in one batch. It commits the batch, or returns the first
-// error and commits nothing.
-func (e *areaEnv) apply(steps ...step) error {
-	batch := e.begin()
-	txn := &chainTxn{testTxn: batch, reads: e.reads, receipts: e.receipts, made: &e.made}
-
-	for _, s := range steps {
-		if err := applyStep(txn, s); err != nil {
-			return err
-		}
-	}
-
-	e.commit(batch)
-
-	return nil
-}
-
-func (e *areaEnv) run(steps ...step) {
-	e.t.Helper()
-	require.NoError(e.t, e.apply(steps...))
-}
-
-// receipt sets the logs of test transaction 2, the one the ExecCalls tests
-// put their log in.
-func (e *areaEnv) receipt(logs ...chain.Log) {
-	hash := make([]byte, 32)
-	hash[31] = 2
-	e.receipts[string(hash)] = logs
-}
-
-// relationsTo returns the relations of some addresses that point at a
-// contract, as "holder role since" lines.
-func (e *areaEnv) relationsTo(contract []byte, holders ...[]byte) []string {
-	e.t.Helper()
-
-	out := make([]string, 0, len(holders))
-
-	for _, holder := range holders {
-		for _, rel := range e.relations(holder) {
-			if rel.Contract == hexAddress(contract) {
-				out = append(out, hexAddress(holder)[40:]+" "+rel.Role.String()+" "+
-					big.NewInt(int64(rel.Since)).String())
-			}
-		}
-	}
-
-	return out
-}
-
-func topicOf(address []byte) []byte {
-	topic := make([]byte, 32)
-	copy(topic[12:], address)
-
-	return topic
-}
-
-func transferLog(token, from, to []byte, amount int64) chain.Log {
-	return chain.Log{
-		Address: token, Topics: [][]byte{topicTransfer, topicOf(from), topicOf(to)},
-		Data: word(amount),
-	}
-}
-
-func depositLog(weth, depositor []byte, amount int64) chain.Log {
-	return chain.Log{
-		Address: weth, Topics: [][]byte{topicWethDeposit, topicOf(depositor)}, Data: word(amount),
-	}
-}
-
-func withdrawalLog(weth, recipient []byte, amount int64) chain.Log {
-	return chain.Log{
-		Address: weth, Topics: [][]byte{topicWethWithdrawal, topicOf(recipient)}, Data: word(amount),
-	}
-}
-
-func list(items ...any) []any { return items }
-
-func pairOverrideArg(base, quote []byte, factor int64) any {
-	return []any{[]any{base, quote}, big.NewInt(factor)}
-}
-
-func createSwapperArgs(
-	swapper, owner []byte,
-	paused bool,
-	beneficiary, token, oracle []byte,
-	factor int64,
-	overrides ...any,
-) abi.Args {
-	return args("swapper", swapper, "params", []any{
-		owner, paused, beneficiary, token, oracle, big.NewInt(factor), list(overrides...),
-	})
-}
-
-func callArg(to []byte, value int64) any {
-	return []any{to, big.NewInt(value), []byte{}}
-}
-
-func quoteArg(base, quote []byte, amount int64) any {
-	return []any{[]any{base, quote}, big.NewInt(amount), []byte{}}
-}
-
-func flashArgs(token []byte, excess int64, amounts []any, quotes ...any) abi.Args {
-	return args("beneficiary", a(0), "trader", a(0), "quoteParams", list(quotes...),
-		"tokenToBeneficiary", token, "amountsToBeneficiary", amounts,
-		"excessToBeneficiary", big.NewInt(excess))
-}
-
-var (
-	swapperA    = a(0x51)
-	ownerA      = a(0x01)
-	ownerB      = a(0x02)
-	beneficiary = a(0x0b)
-	otherPayee  = a(0x0c)
-	oracleA     = a(0xa1)
-	oracleB     = a(0xa2)
-	tokenA      = a(0xe1)
-	tokenB      = a(0xe2)
-	tokenC      = a(0xe3)
-	weth        = a(0xee)
-	pool        = a(0x77)
-)
-
-// newSwapper creates swapperA in block 10: owner ownerA, beneficiary
-// beneficiary, token tokenA, oracle oracleA, factor 990000.
-func newSwapper(t *testing.T, overrides ...any) *areaEnv {
-	t.Helper()
-
-	env := newAreaEnv(t)
-	env.run(step{
-		log:   testLog(a(0xfa), 10, 1, 3),
-		apply: handleCreateSwapper,
-		args: createSwapperArgs(swapperA, ownerA, false, beneficiary, tokenA, oracleA, 990000,
-			overrides...),
-	})
-
-	return env
+// tokenOf returns the token a position of an account's table stands for.
+func tokenOf(account *ledger.Account, position uint32) []byte {
+	return account.TokenAddress(position)
 }
 
 func TestCreateSwapper(t *testing.T) {
@@ -178,57 +28,66 @@ func TestCreateSwapper(t *testing.T) {
 		pairOverrideArg(tokenC, tokenA, 9), // the pair again: the last one counts
 	)
 
-	snap := env.snapshot(swapperA)
-	swapper := snap.State.Swapper()
+	account := env.account(swapperA)
+	swapper := account.Swapper()
 	require.NotNil(t, swapper)
 
-	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_SWAPPER, snap.State.Account().GetType())
-	assert.Equal(t, uint64(10), snap.State.Account().GetCreatedBlock())
+	assert.Equal(t, splitspb.AccountType_ACCOUNT_TYPE_SWAPPER, account.Type())
+	assert.Equal(t, uint64(10), account.Info().GetCreatedBlock())
+	assert.Zero(t, account.Info().GetParent())
 	assert.Equal(t, ownerA, swapper.GetOwner())
 	assert.False(t, swapper.GetPaused())
 	assert.Equal(t, beneficiary, swapper.GetBeneficiary())
-	assert.Equal(t, tokenA, swapper.GetTokenToBeneficiary())
+	assert.Equal(t, tokenA, tokenOf(account, swapper.GetOutputToken()))
 	assert.Equal(t, oracleA, swapper.GetOracle())
-	assert.Equal(t, "990000", amountOf(swapper.GetDefaultScaledOfferFactor()).String())
-	assert.Zero(t, swapper.GetParent())
+	assert.Equal(t, "990000", amountOf(swapper.GetDefaultOfferFactor()).String())
 
-	// Ordered by base and quote, as the importer orders them.
+	// Ordered by base and quote token.
 	require.Len(t, swapper.GetOverrides(), 2)
-	assert.Equal(t, tokenB, swapper.GetOverrides()[0].GetBase())
-	assert.Equal(t, "7", amountOf(swapper.GetOverrides()[0].GetScaledOfferFactor()).String())
-	assert.Equal(t, tokenC, swapper.GetOverrides()[1].GetBase())
-	assert.Equal(t, "9", amountOf(swapper.GetOverrides()[1].GetScaledOfferFactor()).String())
+	assert.Equal(t, tokenB, tokenOf(account, swapper.GetOverrides()[0].GetBase()))
+	assert.Equal(t, "7", amountOf(swapper.GetOverrides()[0].GetOfferFactor()).String())
+	assert.Equal(t, tokenC, tokenOf(account, swapper.GetOverrides()[1].GetBase()))
+	assert.Equal(t, "9", amountOf(swapper.GetOverrides()[1].GetOfferFactor()).String())
 
-	assert.Equal(t, typeUser, env.snapshot(ownerA).State.Type())
-	assert.Equal(t, typeUser, env.snapshot(beneficiary).State.Type())
+	assert.Equal(t, typeUser, env.typeOf(ownerA))
+	assert.Equal(t, typeUser, env.typeOf(beneficiary))
 
-	// The oracle nobody created is an unknown oracle, and not an account.
-	oracle := env.snapshot(oracleA).State
-	require.NotNil(t, oracle.UnknownOracle())
-	assert.Equal(t, spxpb.OracleType_ORACLE_TYPE_UNKNOWN, oracle.UnknownOracle().GetBase().GetType())
-	assert.Nil(t, oracle.UnknownOracle().GetBase().CreatedBlock)
-	assert.Nil(t, oracle.Account())
+	// The oracle nobody created is an unknown oracle: its head says that
+	// it is an oracle, and not when it was created.
+	oracle := env.account(oracleA)
+	require.NotNil(t, oracle.Oracle())
+	assert.Equal(t, splitspb.OracleKind_ORACLE_KIND_UNKNOWN, oracle.Oracle().GetKind())
+	assert.Equal(t, typeOracle, oracle.Type())
+	assert.Zero(t, oracle.Info().GetCreatedBlock())
+	assert.NotContains(t, env.catalog, string(oracleA))
 
 	assert.Equal(t, []string{"01 ROLE_OWNER 10", "0b ROLE_BENEFICIARY 10"},
 		env.relationsTo(swapperA, ownerA, beneficiary))
 
 	assert.Equal(t, chain.KindSwapper, env.tracked[string(swapperA)])
-	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_SWAPPER, env.registry[string(swapperA)].GetType())
-	assert.Equal(t, uint64(10), env.registry[string(swapperA)].GetCreatedBlock())
+	assert.Equal(t, splitspb.AccountType_ACCOUNT_TYPE_SWAPPER, env.catalog[string(swapperA)].GetType())
+	assert.Equal(t, uint64(10), env.catalog[string(swapperA)].GetCreatedBlock())
 
 	createID := "cswe-" + txHex(1) + "-3"
 	assert.Equal(t, []string{createID}, env.eventIDs(swapperA))
 
 	created := env.event(swapperA, createID)
-	assert.Equal(t, spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_CREATE_SWAPPER, created.GetType())
-	assert.Equal(t, `{"token":"`+hexAddress(tokenA)+`"}`, dataOf(created))
-	require.Len(t, created.GetChildren(), 1)
+	assert.Equal(t, activity.CreateSwapper, created.Type)
+	assert.Equal(t, "token="+hexAddress(tokenA), dataOf(created))
+	assert.Equal(t, []string{"add-" + createID}, env.childIDs(createID))
+
+	// The swapper's line names the token it pays out and the beneficiary.
+	line := env.storedLine(created.Event)
+	assert.Equal(t, beneficiary, line.GetParty())
+	require.Len(t, line.GetAmounts(), 1)
+	assert.Equal(t, tokenA, tokenOf(account, line.GetAmounts()[0].GetToken()))
 
 	added := env.event(beneficiary, "add-"+createID)
-	assert.Equal(t, spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_SWAPPER_BENEFICIARY_ADDED, added.GetType())
-	assert.Equal(t, swapperA, added.GetUpstreamAccount())
-	assert.Equal(t, createID, added.UpstreamID())
-	assert.Equal(t, "<none>", dataOf(added))
+	assert.Equal(t, activity.SwapperBeneficiaryAdded, added.Type)
+	assert.Equal(t, swapperA, added.UpstreamAccount)
+	assert.Equal(t, createID, added.upstreamID)
+	assert.Empty(t, added.Data)
+	assert.Equal(t, swapperA, env.storedLine(added.Event).GetContract())
 }
 
 func TestCreateSwapperTokensAndOracles(t *testing.T) {
@@ -258,9 +117,10 @@ func TestCreateSwapperTokensAndOracles(t *testing.T) {
 			args:  createSwapperArgs(swapperA, ownerA, true, beneficiary, tokenA, oracleA, 1),
 		})
 
-		assert.Nil(t, env.snapshot(oracleA).State.UnknownOracle())
-		assert.NotNil(t, env.snapshot(oracleA).State.UniV3Oracle())
-		assert.True(t, env.snapshot(swapperA).State.Swapper().GetPaused())
+		oracle := env.account(oracleA)
+		assert.Equal(t, splitspb.OracleKind_ORACLE_KIND_UNISWAP_V3_TWAP, oracle.Oracle().GetKind())
+		assert.Equal(t, uint64(5), oracle.Info().GetCreatedBlock())
+		assert.True(t, env.account(swapperA).Swapper().GetPaused())
 	})
 
 	t.Run("zero owner and zero beneficiary", func(t *testing.T) {
@@ -271,8 +131,8 @@ func TestCreateSwapperTokensAndOracles(t *testing.T) {
 			args:  createSwapperArgs(swapperA, zeroAddress, false, zeroAddress, tokenA, oracleA, 1),
 		})
 
-		// The importer writes BENEFICIARY for every swapper row and OWNER
-		// only for an owner that is not the zero address.
+		// Every swapper has a beneficiary; an owner at the zero address is
+		// none.
 		assert.Equal(t, []string{"00 ROLE_BENEFICIARY 10"}, env.relationsTo(swapperA, zeroAddress))
 	})
 
@@ -295,7 +155,8 @@ func TestCreateSwapperTokensAndOracles(t *testing.T) {
 
 func TestSwapperSetters(t *testing.T) {
 	const (
-		// Relations after the creation in block 10.
+		// Relations after the creation in block 10. A role keeps the block
+		// it began in whatever else changes about the swapper.
 		ownerAt10       = "01 ROLE_OWNER 10"
 		beneficiaryAt10 = "0b ROLE_BENEFICIARY 10"
 	)
@@ -306,7 +167,7 @@ func TestSwapperSetters(t *testing.T) {
 		name  string
 		apply applyFunc
 		args  abi.Args
-		check func(t *testing.T, env *areaEnv, swapper *spxpb.Swapper)
+		check func(t *testing.T, env *areaEnv, account *ledger.Account, swapper *splitspb.Swapper)
 		// relations of ownerA, ownerB, beneficiary and otherPayee.
 		relations []string
 		events    []string
@@ -316,84 +177,90 @@ func TestSwapperSetters(t *testing.T) {
 			name:  "SetBeneficiary",
 			apply: handleSwapperSetBeneficiary,
 			args:  args("beneficiary", otherPayee),
-			check: func(t *testing.T, env *areaEnv, swapper *spxpb.Swapper) {
+			check: func(t *testing.T, env *areaEnv, _ *ledger.Account, swapper *splitspb.Swapper) {
 				assert.Equal(t, otherPayee, swapper.GetBeneficiary())
-				assert.Equal(t, typeUser, env.snapshot(otherPayee).State.Type())
+				assert.Equal(t, typeUser, env.typeOf(otherPayee))
 
 				added := env.event(otherPayee, "add-"+updateID("usbe"))
-				assert.Equal(t, updateID("usbe"), added.UpstreamID())
-				assert.Equal(t, swapperA, added.GetUpstreamAccount())
+				assert.Equal(t, updateID("usbe"), added.upstreamID)
+				assert.Equal(t, swapperA, added.UpstreamAccount)
 
 				removed := env.event(beneficiary, "rem-"+updateID("usbe"))
-				assert.Equal(t, spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_SWAPPER_BENEFICIARY_REMOVED,
-					removed.GetType())
-				assert.Equal(t, updateID("usbe"), removed.UpstreamID())
+				assert.Equal(t, activity.SwapperBeneficiaryRemoved, removed.Type)
+				assert.Equal(t, updateID("usbe"), removed.upstreamID)
 
-				assert.Len(t, env.event(swapperA, updateID("usbe")).GetChildren(), 2)
+				assert.Len(t, env.childIDs(updateID("usbe")), 2)
+
+				line := env.storedLine(env.event(swapperA, updateID("usbe")).Event)
+				assert.Equal(t, beneficiary, line.GetOldValue())
+				assert.Equal(t, otherPayee, line.GetNewValue())
+
+				// The role of the beneficiary before ended where it stands.
+				ended := env.storedRelations(beneficiary)
+				require.Len(t, ended, 1)
+				assert.True(t, ended[0].GetEnded())
 			},
-			// The row changed: both of its relations carry the new block.
-			relations: []string{"01 ROLE_OWNER 20", "0c ROLE_BENEFICIARY 20"},
+			relations: []string{ownerAt10, "0c ROLE_BENEFICIARY 20"},
 			events:    []string{updateID("usbe")},
-			data:      "<none>",
 		},
 		{
 			name:  "SetBeneficiary to the same address",
 			apply: handleSwapperSetBeneficiary,
 			args:  args("beneficiary", beneficiary),
-			check: func(t *testing.T, env *areaEnv, _ *spxpb.Swapper) {
+			check: func(t *testing.T, env *areaEnv, _ *ledger.Account, _ *splitspb.Swapper) {
 				assert.Equal(t, []string{
 					"add-cswe-" + txHex(1) + "-3", "add-" + updateID("usbe"), "rem-" + updateID("usbe"),
 				}, env.eventIDs(beneficiary))
 			},
-			// Nothing changed: graph-node writes no new version of the row.
+			// Nothing changed: the settings are not written again.
 			relations: []string{ownerAt10, beneficiaryAt10},
 			events:    []string{updateID("usbe")},
-			data:      "<none>",
 		},
 		{
 			name:  "SetTokenToBeneficiary",
 			apply: handleSwapperSetTokenToBeneficiary,
 			args:  args("tokenToBeneficiary", tokenB),
-			check: func(t *testing.T, _ *areaEnv, swapper *spxpb.Swapper) {
-				assert.Equal(t, tokenB, swapper.GetTokenToBeneficiary())
+			check: func(t *testing.T, _ *areaEnv, account *ledger.Account, swapper *splitspb.Swapper) {
+				assert.Equal(t, tokenB, tokenOf(account, swapper.GetOutputToken()))
 			},
-			relations: []string{"01 ROLE_OWNER 20", "0b ROLE_BENEFICIARY 20"},
+			relations: []string{ownerAt10, beneficiaryAt10},
 			events:    []string{updateID("uste")},
-			data:      `{"newToken":"` + hexAddress(tokenB) + `","oldToken":"` + hexAddress(tokenA) + `"}`,
+			data:      "newToken=" + hexAddress(tokenB) + " oldToken=" + hexAddress(tokenA),
 		},
 		{
 			name:  "SetOracle",
 			apply: handleSwapperSetOracle,
 			args:  args("oracle", oracleB),
-			check: func(t *testing.T, env *areaEnv, swapper *spxpb.Swapper) {
+			check: func(t *testing.T, env *areaEnv, _ *ledger.Account, swapper *splitspb.Swapper) {
 				assert.Equal(t, oracleB, swapper.GetOracle())
-				assert.NotNil(t, env.snapshot(oracleB).State.UnknownOracle())
+				assert.Equal(t, splitspb.OracleKind_ORACLE_KIND_UNKNOWN,
+					env.account(oracleB).Oracle().GetKind())
 			},
-			relations: []string{"01 ROLE_OWNER 20", "0b ROLE_BENEFICIARY 20"},
+			relations: []string{ownerAt10, beneficiaryAt10},
 			events:    []string{updateID("usoe")},
-			data:      `{"newOracle":"` + hexAddress(oracleB) + `","oldOracle":"` + hexAddress(oracleA) + `"}`,
+			data:      "newOracle=" + hexAddress(oracleB) + " oldOracle=" + hexAddress(oracleA),
 		},
 		{
 			name:  "SetDefaultScaledOfferFactor",
 			apply: handleSwapperSetDefaultScaledOfferFactor,
 			args:  args("defaultScaledOfferFactor", big.NewInt(975000)),
-			check: func(t *testing.T, _ *areaEnv, swapper *spxpb.Swapper) {
-				assert.Equal(t, "975000", amountOf(swapper.GetDefaultScaledOfferFactor()).String())
+			check: func(t *testing.T, _ *areaEnv, _ *ledger.Account, swapper *splitspb.Swapper) {
+				assert.Equal(t, "975000", amountOf(swapper.GetDefaultOfferFactor()).String())
 			},
-			relations: []string{"01 ROLE_OWNER 20", "0b ROLE_BENEFICIARY 20"},
+			relations: []string{ownerAt10, beneficiaryAt10},
 			events:    []string{updateID("usdsofe")},
-			data:      `{"newScaledOfferFactor":"975000","oldScaledOfferFactor":"990000"}`,
+			data:      "newScaledOfferFactor=975000 oldScaledOfferFactor=990000",
 		},
 		{
 			name:  "SetDefaultScaledOfferFactor to zero",
 			apply: handleSwapperSetDefaultScaledOfferFactor,
 			args:  args("defaultScaledOfferFactor", big.NewInt(0)),
-			check: func(t *testing.T, _ *areaEnv, swapper *spxpb.Swapper) {
-				assert.Empty(t, swapper.GetDefaultScaledOfferFactor())
+			check: func(t *testing.T, _ *areaEnv, _ *ledger.Account, swapper *splitspb.Swapper) {
+				assert.Empty(t, swapper.GetDefaultOfferFactor())
 			},
-			relations: []string{"01 ROLE_OWNER 20", "0b ROLE_BENEFICIARY 20"},
+			relations: []string{ownerAt10, beneficiaryAt10},
 			events:    []string{updateID("usdsofe")},
-			data:      `{"newScaledOfferFactor":"0","oldScaledOfferFactor":"990000"}`,
+			data:      "newScaledOfferFactor=0 oldScaledOfferFactor=990000",
 		},
 		{
 			name:  "SetPairScaledOfferFactors",
@@ -404,33 +271,32 @@ func TestSwapperSetters(t *testing.T) {
 				pairOverrideArg(tokenC, tokenA, 12), // replaced
 				pairOverrideArg(tokenA, tokenC, 0),  // removing what is not there
 			)),
-			check: func(t *testing.T, _ *areaEnv, swapper *spxpb.Swapper) {
+			check: func(t *testing.T, _ *areaEnv, account *ledger.Account, swapper *splitspb.Swapper) {
 				require.Len(t, swapper.GetOverrides(), 2)
-				assert.Equal(t, tokenA, swapper.GetOverrides()[0].GetQuote())
-				assert.Equal(t, "12", amountOf(swapper.GetOverrides()[0].GetScaledOfferFactor()).String())
-				assert.Equal(t, tokenB, swapper.GetOverrides()[1].GetQuote())
-				assert.Equal(t, "11", amountOf(swapper.GetOverrides()[1].GetScaledOfferFactor()).String())
+				assert.Equal(t, tokenA, tokenOf(account, swapper.GetOverrides()[0].GetQuote()))
+				assert.Equal(t, "12", amountOf(swapper.GetOverrides()[0].GetOfferFactor()).String())
+				assert.Equal(t, tokenB, tokenOf(account, swapper.GetOverrides()[1].GetQuote()))
+				assert.Equal(t, "11", amountOf(swapper.GetOverrides()[1].GetOfferFactor()).String())
 			},
-			// Overrides are rows of their own: the swapper's row is as it was.
 			relations: []string{ownerAt10, beneficiaryAt10},
 			events:    []string{updateID("ussofoe")},
-			data:      "<none>",
 		},
 		{
 			name:  "SetPaused",
 			apply: handleSwapperSetPaused,
 			args:  args("paused", true),
-			check: func(t *testing.T, _ *areaEnv, swapper *spxpb.Swapper) {
+			check: func(t *testing.T, _ *areaEnv, _ *ledger.Account, swapper *splitspb.Swapper) {
 				assert.True(t, swapper.GetPaused())
 			},
-			relations: []string{"01 ROLE_OWNER 20", "0b ROLE_BENEFICIARY 20"},
+			relations: []string{ownerAt10, beneficiaryAt10},
 		},
 		{
 			name:  "SetPaused to what it is",
 			apply: handleSwapperSetPaused,
 			args:  args("paused", false),
-			check: func(t *testing.T, _ *areaEnv, swapper *spxpb.Swapper) {
+			check: func(t *testing.T, env *areaEnv, _ *ledger.Account, swapper *splitspb.Swapper) {
 				assert.False(t, swapper.GetPaused())
+				assert.Empty(t, env.writes[len(env.writes)-1].keys, "nothing changed, nothing is written")
 			},
 			relations: []string{ownerAt10, beneficiaryAt10},
 		},
@@ -438,20 +304,20 @@ func TestSwapperSetters(t *testing.T) {
 			name:  "OwnershipTransferred",
 			apply: handleSwapperOwnershipTransferred,
 			args:  args("oldOwner", ownerA, "newOwner", ownerB),
-			check: func(t *testing.T, env *areaEnv, swapper *spxpb.Swapper) {
+			check: func(t *testing.T, env *areaEnv, _ *ledger.Account, swapper *splitspb.Swapper) {
 				assert.Equal(t, ownerB, swapper.GetOwner())
-				assert.Equal(t, typeUser, env.snapshot(ownerB).State.Type())
+				assert.Equal(t, typeUser, env.typeOf(ownerB))
 			},
-			relations: []string{"02 ROLE_OWNER 20", "0b ROLE_BENEFICIARY 20"},
+			relations: []string{"02 ROLE_OWNER 20", beneficiaryAt10},
 		},
 		{
 			name:  "OwnershipTransferred to nobody",
 			apply: handleSwapperOwnershipTransferred,
 			args:  args("oldOwner", ownerA, "newOwner", zeroAddress),
-			check: func(t *testing.T, _ *areaEnv, swapper *spxpb.Swapper) {
+			check: func(t *testing.T, _ *areaEnv, _ *ledger.Account, swapper *splitspb.Swapper) {
 				assert.Equal(t, zeroAddress, swapper.GetOwner())
 			},
-			relations: []string{"0b ROLE_BENEFICIARY 20"},
+			relations: []string{beneficiaryAt10},
 		},
 	}
 
@@ -460,10 +326,9 @@ func TestSwapperSetters(t *testing.T) {
 			env := newSwapper(t, pairOverrideArg(tokenC, tokenA, 5), pairOverrideArg(tokenB, tokenA, 7))
 			env.run(step{log: testLog(swapperA, 20, 2, 4), apply: test.apply, args: test.args})
 
-			snap := env.snapshot(swapperA)
-			test.check(t, env, snap.State.Swapper())
+			account := env.account(swapperA)
+			test.check(t, env, account, account.Swapper())
 
-			assert.Equal(t, uint64(20), snap.State.Account().GetLatestBlock())
 			assert.Equal(t, test.relations,
 				env.relationsTo(swapperA, ownerA, ownerB, beneficiary, otherPayee))
 			assert.Equal(t, append([]string{"cswe-" + txHex(1) + "-3"}, test.events...),
@@ -482,19 +347,33 @@ func TestSwapperSetters(t *testing.T) {
 	}
 }
 
-// swapWant is one expected swap balance: "input output inputAmount
-// outputAmount" with the last bytes of the tokens.
-func swapBalancesOf(swapper *spxpb.Swapper) []string {
-	out := make([]string, 0, len(swapper.GetSwapBalances()))
+// swapTotalsOf renders swap totals as "input inputAmount: output=amount ..."
+// with the last bytes of the tokens.
+func swapTotalsOf(account *ledger.Account, totals []*splitspb.SwapTotal) []string {
+	out := make([]string, 0, len(totals))
 
-	for _, balance := range swapper.GetSwapBalances() {
-		out = append(out, hexAddress(balance.GetInputToken())[40:]+" "+
-			hexAddress(balance.GetOutputToken())[40:]+" "+
-			amountOf(balance.GetInputAmount()).String()+" "+
-			amountOf(balance.GetOutputAmount()).String())
+	for _, total := range totals {
+		outputs := make([]string, 0, len(total.GetOutputs()))
+
+		for _, output := range total.GetOutputs() {
+			outputs = append(outputs, hexAddress(tokenOf(account, output.GetToken()))[40:]+"="+
+				signed(output.GetAmount(), output.GetNegative()))
+		}
+
+		out = append(out, hexAddress(tokenOf(account, total.GetInputToken()))[40:]+" "+
+			amountOf(total.GetInputAmount()).String()+": "+strings.Join(outputs, " "))
 	}
 
 	return out
+}
+
+// swapperTotals returns the stored swap totals of swapperA.
+func swapperTotals(env *areaEnv) []string {
+	env.t.Helper()
+
+	account := env.account(swapperA)
+
+	return swapTotalsOf(account, account.Swapper().GetSwapTotals())
 }
 
 func TestSwapperFlash(t *testing.T) {
@@ -509,35 +388,40 @@ func TestSwapperFlash(t *testing.T) {
 			quoteArg(tokenA, tokenB, 100), quoteArg(tokenA, tokenB, 200), quoteArg(tokenC, tokenB, 40)),
 	})
 
-	swapper := env.snapshot(swapperA).State.Swapper()
-	assert.Equal(t, []string{"e1 e2 300 280", "e2 e2 5 5", "e3 e2 40 30"}, swapBalancesOf(swapper))
+	assert.Equal(t, []string{"e1 300: e2=280", "e2 5: e2=5", "e3 40: e2=30"}, swapperTotals(env))
 
-	assert.Equal(t, "300", env.amount(swapperA, kindDistributed, nil, tokenA))
-	assert.Equal(t, "5", env.amount(swapperA, kindDistributed, nil, tokenB))
-	assert.Equal(t, "40", env.amount(swapperA, kindDistributed, nil, tokenC))
-	assert.Equal(t, "315", env.amount(beneficiary, kindEarnings, swapperA, tokenB))
-	assert.Equal(t, "315", env.amount(beneficiary, kindWithdrawn, swapperA, tokenB))
+	assert.Equal(t, "300", env.total(swapperA, tokenA).Distributed)
+	assert.Equal(t, "5", env.total(swapperA, tokenB).Distributed)
+	assert.Equal(t, "40", env.total(swapperA, tokenC).Distributed)
+	// A direct transfer: earned and withdrawn at once.
+	assert.Equal(t, "315 315 0 0 0", env.sums(beneficiary, tokenB))
+	assert.Empty(t, env.members(swapperA), "only a split lists what was earned from it")
 
 	// One event per input token.
 	swapID := func(token []byte) string { return "sfe-" + hexAddress(token) + "-" + txHex(2) + "-4" }
 
 	assert.Equal(t, []string{"cswe-" + txHex(1) + "-3", swapID(tokenA), swapID(tokenB), swapID(tokenC)},
 		env.eventIDs(swapperA))
-	assert.Equal(t, `{"inputToken":"`+hexAddress(tokenA)+`","outputToken":"`+hexAddress(tokenB)+
-		`","inputAmount":"300","outputAmount":"280"}`, dataOf(env.event(swapperA, swapID(tokenA))))
-	assert.Equal(t, `{"inputToken":"`+hexAddress(tokenB)+`","outputToken":"`+hexAddress(tokenB)+
-		`","inputAmount":"5","outputAmount":"5"}`, dataOf(env.event(swapperA, swapID(tokenB))))
+	assert.Equal(t, "inputAmount=300 inputToken="+hexAddress(tokenA)+" outputAmount=280 outputToken="+
+		hexAddress(tokenB), dataOf(env.event(swapperA, swapID(tokenA))))
+	assert.Equal(t, "inputAmount=5 inputToken="+hexAddress(tokenB)+" outputAmount=5 outputToken="+
+		hexAddress(tokenB), dataOf(env.event(swapperA, swapID(tokenB))))
 
 	received := env.event(beneficiary, "rec-"+swapID(tokenA))
-	assert.Equal(t, spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECEIVE_SWAPPED_FUNDS, received.GetType())
-	assert.Equal(t, swapperA, received.GetUpstreamAccount())
-	assert.Equal(t, dataOf(env.event(swapperA, swapID(tokenA))), dataOf(received.GetUpstreamEvent()))
-	assert.Equal(t, "<none>", dataOf(received))
+	assert.Equal(t, activity.ReceiveSwappedFunds, received.Type)
+	assert.Equal(t, swapperA, received.UpstreamAccount)
+	assert.Same(t, env.event(swapperA, swapID(tokenA)).Event, received.Upstream)
+	assert.Empty(t, received.Data)
 
-	// The swapper's own row did not change.
+	// The beneficiary's line shows the amounts of the swap.
+	line := env.storedLine(received.Event)
+	require.Len(t, line.GetAmounts(), 2)
+	assert.Equal(t, "300", amountOf(line.GetAmounts()[0].GetAmount()).String())
+	assert.Equal(t, "280", amountOf(line.GetAmounts()[1].GetAmount()).String())
+
+	// A swap changes no role.
 	assert.Equal(t, []string{"01 ROLE_OWNER 10", "0b ROLE_BENEFICIARY 10"},
 		env.relationsTo(swapperA, ownerA, beneficiary))
-	assert.Equal(t, uint64(20), env.snapshot(swapperA).State.Account().GetLatestBlock())
 
 	t.Run("no excess, a second swap adds up", func(t *testing.T) {
 		env.run(step{
@@ -546,10 +430,9 @@ func TestSwapperFlash(t *testing.T) {
 			args:  flashArgs(tokenB, 0, numbers(1), quoteArg(tokenA, tokenB, 2)),
 		})
 
-		assert.Equal(t, []string{"e1 e2 302 281", "e2 e2 5 5", "e3 e2 40 30"},
-			swapBalancesOf(env.snapshot(swapperA).State.Swapper()))
-		assert.Equal(t, `{"inputToken":"`+hexAddress(tokenA)+`","outputToken":"`+hexAddress(tokenB)+
-			`","inputAmount":"2","outputAmount":"1"}`,
+		assert.Equal(t, []string{"e1 302: e2=281", "e2 5: e2=5", "e3 40: e2=30"}, swapperTotals(env))
+		assert.Equal(t, "inputAmount=2 inputToken="+hexAddress(tokenA)+" outputAmount=1 outputToken="+
+			hexAddress(tokenB),
 			dataOf(env.event(swapperA, "sfe-"+hexAddress(tokenA)+"-"+txHex(3)+"-0")))
 	})
 
@@ -579,7 +462,7 @@ func TestSwapperExecCalls(t *testing.T) {
 		name  string
 		calls []any
 		logs  []chain.Log
-		// balances are the swapper's swap balances afterwards.
+		// balances are the swapper's swap totals afterwards.
 		balances []string
 		// data maps the last byte of an input token to the amounts and the
 		// output token of its swapFundsEvent: "output inputAmount outputAmount".
@@ -589,13 +472,13 @@ func TestSwapperExecCalls(t *testing.T) {
 		{
 			name:     "ETH sent to the beneficiary",
 			calls:    list(callArg(beneficiary, 70), callArg(pool, 5), callArg(beneficiary, 30)),
-			balances: []string{"00 00 100 100"},
+			balances: []string{"00 100: 00=100"},
 			data:     map[byte]string{0x00: "00 100 100"},
 		},
 		{
 			name:     "a token sent to the beneficiary",
 			logs:     []chain.Log{transferLog(tokenA, swapperA, beneficiary, 40)},
-			balances: []string{"e1 e1 40 40"},
+			balances: []string{"e1 40: e1=40"},
 			data:     map[byte]string{0xe1: "e1 40 40"},
 		},
 		{
@@ -605,7 +488,7 @@ func TestSwapperExecCalls(t *testing.T) {
 				transferLog(tokenB, pool, swapperA, 90),
 				transferLog(tokenB, swapperA, beneficiary, 90),
 			},
-			balances: []string{"e1 e2 100 90", "e2 e2 90 90"},
+			balances: []string{"e1 100: e2=90", "e2 90: e2=90"},
 			data:     map[byte]string{0xe1: "e2 100 90", 0xe2: "e2 90 90"},
 		},
 		{
@@ -616,7 +499,7 @@ func TestSwapperExecCalls(t *testing.T) {
 				// With no output pending, a further input is no swap.
 				transferLog(tokenC, swapperA, pool, 7),
 			},
-			balances: []string{"e1 e2 100 90"},
+			balances: []string{"e1 100: e2=90"},
 			data:     map[byte]string{0xe1: "e2 100 90"},
 		},
 		{
@@ -626,9 +509,9 @@ func TestSwapperExecCalls(t *testing.T) {
 				transferLog(weth, swapperA, beneficiary, 50),
 			},
 			// The transfer counts WETH for WETH, the deposit takes it off
-			// again: a swap balance and an event of zero remain, as in
+			// again: a swap total and an event of zero remain, as in
 			// the dump.
-			balances: []string{"00 ee 50 50", "ee ee 0 0"},
+			balances: []string{"00 50: ee=50", "ee 0: ee=0"},
 			data:     map[byte]string{0x00: "ee 50 50", 0xee: "ee 0 0"},
 		},
 		{
@@ -636,7 +519,7 @@ func TestSwapperExecCalls(t *testing.T) {
 			calls: list(callArg(beneficiary, 50)),
 			logs:  []chain.Log{withdrawalLog(weth, swapperA, 50)},
 			// The swapFundsEvent of ETH names the output of the last booking.
-			balances: []string{"00 00 0 0", "ee 00 50 50"},
+			balances: []string{"00 0: 00=0", "ee 50: 00=50"},
 			data:     map[byte]string{0x00: "00 0 0", 0xee: "00 50 50"},
 		},
 		{
@@ -645,7 +528,7 @@ func TestSwapperExecCalls(t *testing.T) {
 				transferLog(tokenA, swapperA, pool, 100),
 				withdrawalLog(weth, pool, 60),
 			},
-			balances: []string{"e1 00 100 60"},
+			balances: []string{"e1 100: 00=60"},
 			data:     map[byte]string{0xe1: "00 100 60"},
 		},
 		{
@@ -655,17 +538,19 @@ func TestSwapperExecCalls(t *testing.T) {
 				depositLog(weth, pool, 60),
 				depositLog(weth, pool, 1), // no output pending any more
 			},
-			balances: []string{"00 e2 60 90"},
+			balances: []string{"00 60: e2=90"},
 			data:     map[byte]string{0x00: "e2 60 90"},
 		},
 		{
+			// The original books the log's whole input of 200 on each of the
+			// two pairs; the swap total of the input token holds their sum.
 			name: "one input, two outputs: the input counts once per output",
 			logs: []chain.Log{
 				transferLog(tokenA, swapperA, pool, 100),
 				transferLog(tokenB, pool, swapperA, 90),
 				transferLog(tokenC, pool, swapperA, 80),
 			},
-			balances: []string{"e1 e2 200 90", "e1 e3 200 80"},
+			balances: []string{"e1 400: e2=90 e3=80"},
 			// One event for the input token: the amounts of both bookings,
 			// the output token of the last.
 			data: map[byte]string{0xe1: "e3 400 170"},
@@ -683,7 +568,7 @@ func TestSwapperExecCalls(t *testing.T) {
 					topicTransfer, topicOf(swapperA), topicOf(beneficiary), make([]byte, 32),
 				}},
 			},
-			balances: []string{"e3 e3 0 0"},
+			balances: []string{"e3 0: e3=0"},
 			data:     map[byte]string{0xe3: "e3 0 0"},
 		},
 		{
@@ -722,8 +607,7 @@ func TestSwapperExecCalls(t *testing.T) {
 
 			require.NoError(t, err)
 
-			swapper := env.snapshot(swapperA).State.Swapper()
-			assert.Equal(t, test.balances, swapBalancesOf(swapper))
+			assert.Equal(t, test.balances, swapperTotals(env))
 
 			ids := []string{"cswe-" + txHex(1) + "-3"}
 
@@ -737,16 +621,13 @@ func TestSwapperExecCalls(t *testing.T) {
 				ids = append(ids, id)
 
 				event := env.event(swapperA, id)
-				output, _ := event.DataValue("outputToken")
-				inputAmount, _ := event.DataValue("inputAmount")
-				outputAmount, _ := event.DataValue("outputAmount")
-				assert.Equal(t, want, output[40:]+" "+inputAmount+" "+outputAmount, "event %s", id)
+				assert.Equal(t, want, event.Data["outputToken"][40:]+" "+event.Data["inputAmount"]+" "+
+					event.Data["outputAmount"], "event %s", id)
 
-				assert.Equal(t, id, env.event(beneficiary, "rec-"+id).UpstreamID())
+				assert.Equal(t, id, env.event(beneficiary, "rec-"+id).upstreamID)
 			}
 
 			assert.Equal(t, ids, env.eventIDs(swapperA))
-			assert.Equal(t, uint64(20), env.snapshot(swapperA).State.Account().GetLatestBlock())
 		})
 	}
 
@@ -762,13 +643,12 @@ func TestSwapperExecCalls(t *testing.T) {
 			args: args("calls", list(callArg(beneficiary, 3))),
 		})
 
-		assert.Equal(t, "100", env.amount(swapperA, kindDistributed, nil, tokenA))
-		assert.Equal(t, "90", env.amount(swapperA, kindDistributed, nil, tokenB))
-		assert.Equal(t, "3", env.amount(swapperA, kindDistributed, nil, eth))
+		assert.Equal(t, "100", env.total(swapperA, tokenA).Distributed)
+		assert.Equal(t, "90", env.total(swapperA, tokenB).Distributed)
+		assert.Equal(t, "3", env.total(swapperA, eth).Distributed)
 		// Earned twice: once as the swap's output, once as the transfer's.
-		assert.Equal(t, "180", env.amount(beneficiary, kindEarnings, swapperA, tokenB))
-		assert.Equal(t, "180", env.amount(beneficiary, kindWithdrawn, swapperA, tokenB))
-		assert.Equal(t, "3", env.amount(beneficiary, kindEarnings, swapperA, eth))
+		assert.Equal(t, "180 180 0 0 0", env.sums(beneficiary, tokenB))
+		assert.Equal(t, "3 3 0 0 0", env.sums(beneficiary, eth))
 	})
 
 	t.Run("a batch view that cannot read transaction logs", func(t *testing.T) {

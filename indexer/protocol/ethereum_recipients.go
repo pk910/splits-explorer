@@ -11,7 +11,7 @@ import (
 
 	"github.com/pk910/splits-explorer/indexer/abi"
 	"github.com/pk910/splits-explorer/indexer/chain"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
 )
 
 // This file recovers what the subgraph's call handlers on Ethereum mainnet
@@ -389,7 +389,7 @@ func (r *logRun) recoverSplitTerms(
 	ctx context.Context,
 	state *ethereumTx,
 	splitAddress []byte,
-	previous *spxpb.Split,
+	previous *splitspb.Split,
 	ordinal int,
 ) (*splitTerms, error) {
 	terms, err := r.runLadder(ctx, state, splitAddress, previous, ordinal)
@@ -419,7 +419,7 @@ func (r *logRun) runLadder(
 	ctx context.Context,
 	state *ethereumTx,
 	splitAddress []byte,
-	previous *spxpb.Split,
+	previous *splitspb.Split,
 	ordinal int,
 ) (*splitTerms, error) {
 	create := previous == nil
@@ -511,12 +511,14 @@ func (r *logRun) payoutSplitTerms(ctx context.Context, splitAddress []byte) (*sp
 		return nil, err
 	}
 
-	liquidSplit, err := r.liquidSplitRecord(ctx, controller)
-	if err != nil || liquidSplit == nil {
+	liquid, err := r.account(ctx, controller)
+	if err != nil || liquid.LiquidSplit() == nil {
 		return nil, err
 	}
 
-	if !liquidSplit.GetFactoryGenerated() || !bytes.Equal(liquidSplit.GetSplit(), splitAddress) {
+	liquidSplit := liquid.LiquidSplit()
+
+	if !liquidSplit.GetFactoryCreated() || !bytes.Equal(liquidSplit.GetSplit(), splitAddress) {
 		return nil, nil
 	}
 
@@ -546,7 +548,7 @@ func placeholderTerms() *splitTerms {
 func (r *logRun) contractBuiltTerms(
 	ctx context.Context,
 	transaction *chain.Transaction,
-	previous *spxpb.Split,
+	previous *splitspb.Split,
 	onChain []byte,
 ) (*splitTerms, error) {
 	functions, err := loadEthereumFunctions()
@@ -593,35 +595,34 @@ func (r *logRun) contractBuiltTerms(
 // split keep each holder's ownership by the formula of
 // scaledPercentBalanceOf: the terms are the stored holders, whatever built
 // the call.
-func (r *logRun) liquidSplitTerms(ctx context.Context, split *spxpb.Split) ([]*splitTerms, error) {
+func (r *logRun) liquidSplitTerms(ctx context.Context, split *splitspb.Split) ([]*splitTerms, error) {
 	if isZeroAddress(split.GetController()) {
 		return nil, nil
 	}
 
-	liquidSplit, err := r.liquidSplitRecord(ctx, split.GetController())
-	if err != nil || liquidSplit == nil {
+	liquid, err := r.account(ctx, split.GetController())
+	if err != nil || liquid.LiquidSplit() == nil {
 		return nil, err
 	}
 
-	holders := append([]*spxpb.Holder(nil), liquidSplit.GetHolders()...)
-
-	sort.SliceStable(holders, func(i, j int) bool {
-		return bytes.Compare(holders[i].GetAccount(), holders[j].GetAccount()) < 0
-	})
+	list, err := r.loadHolders(ctx, split.GetController())
+	if err != nil {
+		return nil, err
+	}
 
 	terms := &splitTerms{
-		accounts:       make([][]byte, 0, len(holders)),
-		allocations:    make([]*big.Int, 0, len(holders)),
-		distributorFee: amountOf(liquidSplit.GetDistributorFee()),
+		accounts:       make([][]byte, 0, len(list.entries)),
+		allocations:    make([]*big.Int, 0, len(list.entries)),
+		distributorFee: amountOf(liquid.LiquidSplit().GetDistributorFee()),
 		rule:           ruleLiquidSplitHolders,
 	}
 
-	// A holder who has given all tokens away stays in the record, with
+	// A holder who has given all tokens away stays in the list, with
 	// nothing.
-	for _, holder := range holders {
-		if share := amountOf(holder.GetOwnership()); share.Sign() > 0 {
-			terms.accounts = append(terms.accounts, holder.GetAccount())
-			terms.allocations = append(terms.allocations, share)
+	for _, entry := range list.entries {
+		if entry.ownership.Sign() > 0 {
+			terms.accounts = append(terms.accounts, entry.account)
+			terms.allocations = append(terms.allocations, entry.ownership)
 		}
 	}
 

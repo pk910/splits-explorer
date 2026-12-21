@@ -1,18 +1,15 @@
 package protocol
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"math/big"
 	"strconv"
 
-	"google.golang.org/protobuf/proto"
-
 	"github.com/pk910/splits-explorer/indexer/abi"
-	"github.com/pk910/splits-explorer/indexer/account"
+	"github.com/pk910/splits-explorer/indexer/activity"
 	"github.com/pk910/splits-explorer/indexer/chain"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
 )
 
 // This file is the port of waterfall.mapping.ts: the WaterfallModuleFactory
@@ -33,13 +30,13 @@ const (
 func (r *logRun) getWaterfallModule(
 	ctx context.Context,
 	module []byte,
-) (*spxpb.Waterfall, error) {
-	file, err := r.file(ctx, module)
+) (*splitspb.Waterfall, error) {
+	account, err := r.account(ctx, module)
 	if err != nil {
 		return nil, err
 	}
 
-	waterfall := file.State().Waterfall()
+	waterfall := account.Waterfall()
 	if waterfall == nil {
 		return nil, fmt.Errorf("%w: %s", ErrNoWaterfall, hexAddress(module))
 	}
@@ -53,70 +50,25 @@ func trancheID(module []byte, idx uint32) string {
 }
 
 // trancheAt is WaterfallTranche.load: the tranche at a position, or nil.
-func trancheAt(waterfall *spxpb.Waterfall, idx uint32) *spxpb.Tranche {
-	tranches := waterfall.GetTranches()
-
-	// Tranches are stored in order of their position.
-	if int(idx) < len(tranches) && tranches[idx].GetIdx() == idx {
+// Tranches are stored in the order of their positions.
+func trancheAt(waterfall *splitspb.Waterfall, idx uint32) *splitspb.Tranche {
+	if tranches := waterfall.GetTranches(); int(idx) < len(tranches) {
 		return tranches[idx]
-	}
-
-	for _, tranche := range tranches {
-		if tranche.GetIdx() == idx {
-			return tranche
-		}
 	}
 
 	return nil
 }
 
-// waterfallRowEqual compares the columns of the WaterfallModule entity
-// itself; tranches are entities of their own.
-func waterfallRowEqual(a, b *spxpb.Waterfall) bool {
-	return a.GetParent() == b.GetParent() &&
-		bytes.Equal(a.GetToken(), b.GetToken()) &&
-		bytes.Equal(a.GetTotalClaimed(), b.GetTotalClaimed()) &&
-		bytes.Equal(a.GetNonWaterfallRecipient(), b.GetNonWaterfallRecipient())
-}
-
 // saveWaterfall is waterfallModule.save() together with the save() of every
-// tranche.
-//
-// previous is the waterfall as it was loaded, nil for a new one. Like
-// graph-node, which writes no new version of an entity that did not change,
-// saveWaterfall leaves alone what is unchanged: changed_block moves with the
-// module's own columns and a tranche's since_block with that tranche. Those
-// are the lower bounds of the rows' block_range in the Postgres dump, which
-// the importer stores there. A payout moves both, so the relations of a
-// waterfall, which are derived when the batch ends (copies.Finish), do not
-// carry them.
-func (r *logRun) saveWaterfall(
-	ctx context.Context,
-	module []byte,
-	previous, next *spxpb.Waterfall,
-) error {
-	if previous != nil && proto.Equal(previous, next) {
-		return nil
-	}
-
-	if previous == nil || !waterfallRowEqual(previous, next) {
-		next.ChangedBlock = r.log.Block
-	}
-
-	for _, tranche := range next.GetTranches() {
-		if previous == nil || !proto.Equal(trancheAt(previous, tranche.GetIdx()), tranche) {
-			tranche.SinceBlock = r.log.Block
-		}
-	}
-
-	file, err := r.file(ctx, module)
+// tranche: it stores the settings of a waterfall. Settings equal to the
+// stored ones are not written again.
+func (r *logRun) saveWaterfall(ctx context.Context, module []byte, next *splitspb.Waterfall) error {
+	account, err := r.account(ctx, module)
 	if err != nil {
 		return err
 	}
 
-	file.Set(&spxpb.StateRecord{Record: &spxpb.StateRecord_Waterfall{Waterfall: next}})
-
-	return nil
+	return r.setSettings(ctx, account, next)
 }
 
 // handleCreateWaterfallModule is handleCreateWaterfallModule of
@@ -157,13 +109,13 @@ func handleCreateWaterfallModule(ctx context.Context, r *logRun, args abi.Args) 
 			hexAddress(module), len(recipients), len(thresholds))
 	}
 
-	if err := r.createAccount(ctx, module, spxpb.AccountType_ACCOUNT_TYPE_WATERFALL); err != nil {
+	if err := r.createAccount(ctx, module, splitspb.AccountType_ACCOUNT_TYPE_WATERFALL); err != nil {
 		return err
 	}
 
 	// "WaterfallModuleTemplate.create(waterfallModule)".
 	err = r.trackContract(ctx, module, chain.KindWaterfallModule,
-		spxpb.AccountType_ACCOUNT_TYPE_WATERFALL)
+		splitspb.AccountType_ACCOUNT_TYPE_WATERFALL)
 	if err != nil {
 		return err
 	}
@@ -173,27 +125,31 @@ func handleCreateWaterfallModule(ctx context.Context, r *logRun, args abi.Args) 
 	}
 
 	// The zero address ("none") gets an account like any other.
-	err = r.createAccount(ctx, nonWaterfallRecipient, spxpb.AccountType_ACCOUNT_TYPE_USER)
+	err = r.createAccount(ctx, nonWaterfallRecipient, typeUser)
 	if err != nil {
 		return err
 	}
 
 	// "new WaterfallModule(id)". The factory deploys a module once, so there
 	// is no earlier module whose tranches would have to go.
-	waterfall := &spxpb.Waterfall{
-		Token:                 token,
+	account, err := r.account(ctx, module)
+	if err != nil {
+		return err
+	}
+
+	waterfall := &splitspb.Waterfall{
+		Token:                 account.Token(token),
 		NonWaterfallRecipient: nonWaterfallRecipient,
-		Tranches:              make([]*spxpb.Tranche, 0, len(recipients)),
+		Tranches:              make([]*splitspb.Tranche, 0, len(recipients)),
 	}
 
 	createEventID := jointID(prefixCreateWaterfallModule, r.txHash, r.logIdx)
 	previousThreshold := new(big.Int)
 
 	for i, recipient := range recipients {
-		tranche := &spxpb.Tranche{
-			Idx:         uint32(i),
-			StartAmount: account.AmountBytes(previousThreshold),
-			Recipient:   recipient,
+		tranche := &splitspb.Tranche{
+			Start:     amountBytes(previousThreshold),
+			Recipient: recipient,
 		}
 
 		// The last recipient takes the residual: a tranche without a size.
@@ -205,12 +161,16 @@ func handleCreateWaterfallModule(ctx context.Context, r *logRun, args abi.Args) 
 			}
 
 			// A size is present even when it is zero.
-			tranche.Size = append([]byte{}, account.AmountBytes(size)...)
+			tranche.Size = append([]byte{}, amountBytes(size)...)
 			previousThreshold = thresholds[i]
 		}
 
-		err := r.createAccount(ctx, recipient, spxpb.AccountType_ACCOUNT_TYPE_USER)
+		err := r.createAccount(ctx, recipient, typeUser)
 		if err != nil {
+			return err
+		}
+
+		if tranche.RecipientType, err = r.accountType(ctx, recipient); err != nil {
 			return err
 		}
 
@@ -219,18 +179,18 @@ func handleCreateWaterfallModule(ctx context.Context, r *logRun, args abi.Args) 
 		// saveWaterfallRecipientAddedEvent. The id has no position: a
 		// recipient of several tranches has one event, saved once per
 		// tranche.
-		added := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_WATERFALL_RECIPIENT_ADDED,
+		added := r.newEvent(activity.WaterfallRecipientAdded,
 			jointID(prefixAdded, createEventID, hexAddress(recipient)), recipient)
 		added.event.UpstreamAccount = module
 		added.upstreamID = createEventID
 		r.events.save(added)
 	}
 
-	if err := r.saveWaterfall(ctx, module, nil, waterfall); err != nil {
+	if err := r.saveWaterfall(ctx, module, waterfall); err != nil {
 		return err
 	}
 
-	r.events.save(r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_CREATE_WATERFALL_MODULE,
+	r.events.save(r.newEvent(activity.CreateWaterfallModule,
 		createEventID, module))
 
 	return nil
@@ -256,10 +216,7 @@ func handleWaterfallFunds(ctx context.Context, r *logRun, args abi.Args) error {
 		return err
 	}
 
-	waterfall, err := cloneModule(previous)
-	if err != nil {
-		return err
-	}
+	waterfall := clone(previous)
 
 	if err := r.updateAccount(ctx, module); err != nil {
 		return err
@@ -271,10 +228,15 @@ func handleWaterfallFunds(ctx context.Context, r *logRun, args abi.Args) error {
 	}
 
 	totalClaimed := amountOf(waterfall.GetTotalClaimed())
-	waterfall.TotalClaimed = account.AmountBytes(totalClaimed.Add(totalClaimed, totalPayout))
+	waterfall.TotalClaimed = amountBytes(totalClaimed.Add(totalClaimed, totalPayout))
 
 	fundsEventID := jointID(prefixWaterfallFunds, r.txHash, r.logIdx)
-	token := waterfall.GetToken()
+	account, err := r.account(ctx, module)
+	if err != nil {
+		return err
+	}
+
+	token := account.TokenAddress(waterfall.GetToken())
 	remainingPayout := new(big.Int).Set(totalPayout)
 
 	for idx := uint32(0); remainingPayout.Sign() > 0; idx++ {
@@ -299,7 +261,7 @@ func handleWaterfallFunds(ctx context.Context, r *logRun, args abi.Args) error {
 		}
 	}
 
-	if err := r.saveWaterfall(ctx, module, previous, waterfall); err != nil {
+	if err := r.saveWaterfall(ctx, module, waterfall); err != nil {
 		return err
 	}
 
@@ -308,9 +270,10 @@ func handleWaterfallFunds(ctx context.Context, r *logRun, args abi.Args) error {
 		return err
 	}
 
-	event := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_WATERFALL_FUNDS,
-		fundsEventID, module)
-	event.event.SetData(encodeData(pair{"amount", totalPayout.String()}))
+	// The event does not name the token; the line takes it from here.
+	event := r.newEvent(activity.WaterfallFunds, fundsEventID, module)
+	event.event.Token = token
+	event.setData(pair{"amount", totalPayout.String()})
 	r.events.save(event)
 
 	return nil
@@ -324,8 +287,8 @@ func handleWaterfallFunds(ctx context.Context, r *logRun, args abi.Args) error {
 // The original's test for a full tranche compares two BigInt objects with
 // "===", which is never true; the arithmetic that follows gives the same
 // result for a full tranche, nothing taken.
-func updateWaterfallTrancheAmount(tranche *spxpb.Tranche, remainingPayout *big.Int) *big.Int {
-	claimed := amountOf(tranche.GetClaimedAmount())
+func updateWaterfallTrancheAmount(tranche *splitspb.Tranche, remainingPayout *big.Int) *big.Int {
+	claimed := amountOf(tranche.GetClaimed())
 	taken := new(big.Int).Set(remainingPayout)
 
 	// A tranche without a size is the residual and takes everything.
@@ -336,7 +299,7 @@ func updateWaterfallTrancheAmount(tranche *spxpb.Tranche, remainingPayout *big.I
 		}
 	}
 
-	tranche.ClaimedAmount = account.AmountBytes(claimed.Add(claimed, taken))
+	tranche.Claimed = amountBytes(claimed.Add(claimed, taken))
 
 	return taken
 }
@@ -357,18 +320,18 @@ func (r *logRun) saveWaterfallRecipientReceivedFunds(
 		return err
 	}
 
-	if err := r.addContractWithdrawals(ctx, module, recipient, token, amount); err != nil {
+	if err := r.addContractWithdrawals(ctx, recipient, token, amount); err != nil {
 		return err
 	}
 
-	event := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECEIVE_WATERFALL_FUNDS,
+	event := r.newEvent(activity.ReceiveWaterfallFunds,
 		jointID(prefixReceive, fundsEventID, hexAddress(recipient)), recipient)
 	event.event.UpstreamAccount = module
 	event.upstreamID = fundsEventID
-	event.event.SetData(encodeData(
+	event.setData(
 		pair{"token", hexAddress(token)},
 		pair{"amount", amount.String()},
-	))
+	)
 	r.events.save(event)
 
 	return nil
@@ -415,19 +378,19 @@ func handleRecoverNonWaterfallFunds(ctx context.Context, r *logRun, args abi.Arg
 	receiveID := jointID(prefixReceive, recoverID, hexAddress(recipient))
 
 	recoverEvent := r.newEvent(
-		spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECOVER_NON_WATERFALL_FUNDS, recoverID, module)
+		activity.RecoverNonWaterfallFunds, recoverID, module)
 	recoverEvent.event.UpstreamAccount = recipient
 	recoverEvent.upstreamID = receiveID
-	recoverEvent.event.SetData(encodeData(
+	recoverEvent.setData(
 		pair{"amount", amount.String()},
 		pair{"nonWaterfallToken", hexAddress(token)},
-	))
+	)
 	r.events.save(recoverEvent)
 
 	// The recipient gets no account here: it is the module's non-waterfall
 	// recipient or one of its tranche recipients, which have one.
 	receiveEvent := r.newEvent(
-		spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECEIVE_NON_WATERFALL_FUNDS, receiveID, recipient)
+		activity.ReceiveNonWaterfallFunds, receiveID, recipient)
 	receiveEvent.event.UpstreamAccount = module
 	receiveEvent.upstreamID = recoverID
 	r.events.save(receiveEvent)
@@ -437,5 +400,5 @@ func handleRecoverNonWaterfallFunds(ctx context.Context, r *logRun, args abi.Arg
 		return err
 	}
 
-	return r.addContractWithdrawals(ctx, module, recipient, token, amount)
+	return r.addContractWithdrawals(ctx, recipient, token, amount)
 }

@@ -5,11 +5,9 @@ import (
 	"errors"
 	"fmt"
 
-	"google.golang.org/protobuf/proto"
-
 	"github.com/pk910/splits-explorer/indexer/abi"
 	"github.com/pk910/splits-explorer/indexer/chain"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
 )
 
 // This file holds the dispatch rows of the vesting and waterfall modules
@@ -88,17 +86,6 @@ func moduleRoutes() []route {
 	}
 }
 
-// cloneModule returns a copy of a state record that a handler may change;
-// the records a file hands out are the stored ones.
-func cloneModule[T proto.Message](record T) (T, error) {
-	clone, ok := proto.Clone(record).(T)
-	if !ok {
-		return clone, fmt.Errorf("protocol: clone of %T has the wrong type", record)
-	}
-
-	return clone, nil
-}
-
 // handleCreateRecoup is handleCreateRecoup of templates.mapping.ts: the
 // waterfall a Recoup was built on, and every split among its tranche
 // recipients, get the parent "recoup".
@@ -118,19 +105,13 @@ func handleCreateRecoup(ctx context.Context, r *logRun, args abi.Args) error {
 		return err
 	}
 
-	previous, err := r.getWaterfallModule(ctx, module)
+	waterfall, err := r.getWaterfallModule(ctx, module)
 	if err != nil {
 		return err
 	}
 
-	waterfall, err := cloneModule(previous)
+	err = r.setParent(ctx, module, splitspb.ParentKind_PARENT_KIND_RECOUP)
 	if err != nil {
-		return err
-	}
-
-	waterfall.Parent = spxpb.ParentEntityType_PARENT_ENTITY_TYPE_RECOUP
-
-	if err := r.saveWaterfall(ctx, module, previous, waterfall); err != nil {
 		return err
 	}
 
@@ -156,17 +137,10 @@ func handleCreateRecoup(ctx context.Context, r *logRun, args abi.Args) error {
 // transaction (Ethereum mainnet, see handleCreateRecoup) did not exist for
 // it yet and stays unmarked.
 func (r *logRun) setSplitParentRecoup(ctx context.Context, address []byte) error {
-	previous, err := r.splitRecord(ctx, address)
-	if err != nil || previous == nil || r.splitCreatedByCall(address) {
+	split, err := r.splitRecord(ctx, address)
+	if err != nil || split == nil || r.splitCreatedByCall(address) {
 		return err
 	}
 
-	split, err := cloneSplit(previous)
-	if err != nil {
-		return err
-	}
-
-	split.Parent = spxpb.ParentEntityType_PARENT_ENTITY_TYPE_RECOUP
-
-	return r.saveSplit(ctx, address, previous, split)
+	return r.setParent(ctx, address, splitspb.ParentKind_PARENT_KIND_RECOUP)
 }

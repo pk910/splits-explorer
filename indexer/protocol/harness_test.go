@@ -1,12 +1,11 @@
 package protocol
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
 	"math/big"
-	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,38 +15,12 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/pk910/splits-explorer/indexer/abi"
-	"github.com/pk910/splits-explorer/indexer/account"
+	"github.com/pk910/splits-explorer/indexer/activity"
 	"github.com/pk910/splits-explorer/indexer/chain"
-	"github.com/pk910/splits-explorer/indexer/copies"
-	"github.com/pk910/splits-explorer/indexer/journal"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
-	"github.com/pk910/splits-explorer/indexer/store"
-	"github.com/pk910/splits-explorer/indexer/verify"
+	"github.com/pk910/splits-explorer/indexer/files"
+	"github.com/pk910/splits-explorer/indexer/ledger"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
 )
-
-// testDir returns a directory for a test's store. /tmp is RAM-backed on the
-// build machine and must not be written to: if the system's temporary
-// directory is there, the directory is made under .work/ in the module root
-// (git-ignored) instead.
-func testDir(t *testing.T) string {
-	t.Helper()
-
-	tmp := filepath.Clean(os.TempDir())
-	if tmp != "/tmp" && !strings.HasPrefix(tmp, "/tmp/") {
-		return t.TempDir()
-	}
-
-	root, err := filepath.Abs(filepath.Join("..", ".work"))
-	require.NoError(t, err)
-	require.NoError(t, os.MkdirAll(root, 0o755))
-
-	dir, err := os.MkdirTemp(root, "protocol-test-")
-	require.NoError(t, err)
-
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-
-	return dir
-}
 
 // addr parses a hex address, with or without 0x.
 func addr(s string) []byte {
@@ -105,18 +78,40 @@ func (c *testChain) Address(source chain.Source) ([]byte, uint64, bool) {
 
 func (c *testChain) Feature(feature chain.Feature) bool { return c.features[feature] }
 
+// memory is a store in memory: the files by key.
+type memory struct {
+	objects map[string][]byte
+	sealed  map[string]bool
+}
+
+var _ ledger.Reader = (*memory)(nil)
+
+func (m *memory) Read(_ context.Context, key string) ([]byte, bool, error) {
+	file, found := m.objects[key]
+
+	return file, found, nil
+}
+
+// savedEvent is an event a handler saved, as the test saw it when the log
+// was done: with its id and with the events of the log linked to it.
+type savedEvent struct {
+	*activity.Event
+
+	id         string
+	upstreamID string
+}
+
 // testEnv is a store plus what outlives a batch in the engine: the followed
-// contracts and the token registry.
+// contracts and what is known about tokens.
 type testEnv struct {
 	t       *testing.T
-	st      store.Store
+	store   *memory
 	chain   *testChain
-	policy  account.EventPolicy
 	tracked map[string]chain.Kind
-	// registry is the contract registry: the account type and the created
-	// block each contract was tracked with.
-	registry map[string]*spxpb.Contract
-	tokens   map[string]*spxpb.Token
+	// catalog holds the contracts as they were tracked: account type and
+	// created block.
+	catalog map[string]*splitspb.Contract
+	tokens  map[string]*splitspb.Token
 	// touched holds every address a batch asked for.
 	touched map[string]struct{}
 	batch   uint64
@@ -125,11 +120,13 @@ type testEnv struct {
 	calls map[string][]byte
 	// writes holds, per committed batch, which accounts were written.
 	writes []batchWrites
-	// unreachable, if set, reports that the store is in a state no chain
-	// leads the handlers to, so that its copies need not equal their
-	// originals. The copies are not checked then.
-	unreachable func() bool
+	// saved holds the events the handlers saved in steps run through
+	// applyStep, by id and in the order they were saved.
+	saved      map[string]*savedEvent
+	savedOrder []*savedEvent
 }
+
+var _ ledger.TokenSource = (*testEnv)(nil)
 
 var (
 	testSplitMain = addr("0x2ed6c4b5da6378c7897ac67ba9e43102feb694ee")
@@ -139,12 +136,9 @@ var (
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
 
-	st, err := store.NewFS(testDir(t))
-	require.NoError(t, err)
-
 	return &testEnv{
-		t:  t,
-		st: st,
+		t:     t,
+		store: &memory{objects: make(map[string][]byte, 64), sealed: make(map[string]bool, 4)},
 		chain: &testChain{
 			id: 100,
 			sources: map[string]chain.Source{
@@ -153,21 +147,31 @@ func newTestEnv(t *testing.T) *testEnv {
 			},
 			features: map[chain.Feature]bool{chain.FeatureSplitsV2: true},
 		},
-		policy:   account.DefaultEventPolicy(),
-		tracked:  make(map[string]chain.Kind, 4),
-		registry: make(map[string]*spxpb.Contract, 4),
-		tokens:   make(map[string]*spxpb.Token, 4),
-		touched:  make(map[string]struct{}, 16),
-		calls:    make(map[string][]byte, 4),
+		tracked: make(map[string]chain.Kind, 4),
+		catalog: make(map[string]*splitspb.Contract, 4),
+		tokens:  make(map[string]*splitspb.Token, 4),
+		touched: make(map[string]struct{}, 16),
+		calls:   make(map[string][]byte, 4),
+		saved:   make(map[string]*savedEvent, 16),
 	}
 }
 
-// testTxn is the batch view of a testEnv: a protocol.Txn on a filesystem
-// store.
+// Token is what the files say about a token: what the batch views learned.
+func (e *testEnv) Token(_ context.Context, address []byte) (*splitspb.Token, error) {
+	if token, ok := e.tokens[string(address)]; ok {
+		return token, nil
+	}
+
+	return &splitspb.Token{Address: address}, nil
+}
+
+// testTxn is the batch view of a testEnv: a protocol.Txn over the files in
+// memory.
 type testTxn struct {
-	env     *testEnv
-	files   map[string]*account.File
-	scratch map[string]*TxScratch
+	env      *testEnv
+	accounts map[string]*ledger.Account
+	scratch  map[string]*TxScratch
+	memory   *Batch
 	// tokenReads counts the tokens the batch asked for.
 	tokenReads []string
 	// block selects the answers of contract reads recorded for a block;
@@ -175,33 +179,30 @@ type testTxn struct {
 	block uint64
 }
 
-var (
-	_ Txn          = (*testTxn)(nil)
-	_ copies.Files = (*testTxn)(nil)
-)
+var _ Txn = (*testTxn)(nil)
 
-func (x *testTxn) Chain() chain.Contracts      { return x.env.chain }
-func (x *testTxn) Policy() account.EventPolicy { return x.env.policy }
+func (x *testTxn) Chain() chain.Contracts { return x.env.chain }
+func (x *testTxn) Batch() *Batch          { return x.memory }
 
-func (x *testTxn) Account(ctx context.Context, address []byte) (*account.File, error) {
+func (x *testTxn) Account(ctx context.Context, address []byte) (*ledger.Account, error) {
 	if len(address) != 20 {
 		return nil, errors.New("test txn: address is not 20 bytes")
 	}
 
-	if file, ok := x.files[string(address)]; ok {
-		return file, nil
+	if account, ok := x.accounts[string(address)]; ok {
+		return account, nil
 	}
 
 	x.env.touched[string(address)] = struct{}{}
 
-	file, err := account.Load(ctx, x.env.st, account.DefaultLimits(), x.env.chain.id, address)
+	account, err := ledger.Load(ctx, x.env.store, x.env.chain.id, address)
 	if err != nil {
 		return nil, err
 	}
 
-	x.files[string(address)] = file
+	x.accounts[string(address)] = account
 
-	return file, nil
+	return account, nil
 }
 
 func (x *testTxn) Tracked(address []byte) (chain.Kind, bool) {
@@ -210,28 +211,28 @@ func (x *testTxn) Tracked(address []byte) (chain.Kind, bool) {
 	return kind, ok
 }
 
-func (x *testTxn) Track(contract chain.NewContract, typ spxpb.AccountType, created uint64) error {
-	if typ == typeUser {
-		return errors.New("test txn: a user is not a contract")
+func (x *testTxn) Track(contract chain.NewContract, typ splitspb.AccountType, created uint64) error {
+	if typ == typeUser || typ == typeUnspecified {
+		return errors.New("test txn: tracked without a contract's account type")
 	}
 
 	if contract.Kind != chain.KindUnknown {
 		x.env.tracked[string(contract.Address)] = contract.Kind
 	}
 
-	x.env.registry[string(contract.Address)] = &spxpb.Contract{
+	x.env.catalog[string(contract.Address)] = &splitspb.Contract{
 		Address: contract.Address, Type: typ, CreatedBlock: created,
 	}
 
 	return nil
 }
 
-func (x *testTxn) Token(_ context.Context, address []byte) (*spxpb.Token, error) {
+func (x *testTxn) Token(_ context.Context, address []byte) (*splitspb.Token, error) {
 	x.tokenReads = append(x.tokenReads, hexAddress(address))
 
 	token, ok := x.env.tokens[string(address)]
 	if !ok {
-		token = &spxpb.Token{Address: address}
+		token = &splitspb.Token{Address: address}
 		x.env.tokens[string(address)] = token
 	}
 
@@ -261,54 +262,34 @@ func callKey(block uint64, to, data []byte) string {
 	return strconv.FormatUint(block, 10) + " " + hexAddress(to) + " " + hex.EncodeToString(data)
 }
 
-// begin starts a batch.
+// begin starts a batch. Its accounts are loaded anew from the files.
 func (e *testEnv) begin() *testTxn {
 	e.batch++
 
 	return &testTxn{
-		env:     e,
-		files:   make(map[string]*account.File, 16),
-		scratch: make(map[string]*TxScratch, 4),
+		env:      e,
+		accounts: make(map[string]*ledger.Account, 16),
+		scratch:  make(map[string]*TxScratch, 4),
+		memory:   NewBatch(),
 	}
-}
-
-// Loaded returns the files the batch has loaded so far.
-func (x *testTxn) Loaded() []*account.File {
-	out := make([]*account.File, 0, len(x.files))
-	for _, file := range x.files {
-		out = append(out, file)
-	}
-
-	return out
-}
-
-// Contracts returns the contract accounts of the registry.
-func (x *testTxn) Contracts() [][]byte {
-	out := make([][]byte, 0, len(x.env.registry))
-
-	for address, contract := range x.env.registry {
-		if contract.GetType() != spxpb.AccountType_ACCOUNT_TYPE_UNSPECIFIED {
-			out = append(out, []byte(address))
-		}
-	}
-
-	return out
 }
 
 // batchWrites says which accounts one batch wrote.
 type batchWrites struct {
-	// events are the types of the events the handlers emitted.
-	events map[spxpb.AccountEventType]struct{}
-	// byHandlers are the accounts the handlers changed, byCopies the ones
-	// that were changed once the copies were brought up to date.
-	byHandlers, byCopies []string
+	// kinds are the kinds of the lines the batch wrote.
+	kinds map[splitspb.EventKind]struct{}
+	// byHandlers are the accounts the handlers changed, afterFinish those
+	// that were changed once the batch was finished.
+	byHandlers, afterFinish []string
+	// keys are the files the batch wrote or removed.
+	keys []string
 }
 
-func dirtyFiles(files map[string]*account.File) []string {
-	out := make([]string, 0, len(files))
+func dirtyAccounts(accounts map[string]*ledger.Account) []string {
+	out := make([]string, 0, len(accounts))
 
-	for address, file := range files {
-		if file.Dirty() {
+	for address, account := range accounts {
+		if account.Dirty() {
 			out = append(out, hexAddress([]byte(address)))
 		}
 	}
@@ -318,70 +299,65 @@ func dirtyFiles(files map[string]*account.File) []string {
 	return out
 }
 
-// commit writes a batch to the store, as the engine does: the copies are
-// brought up to date first.
+// commit ends a batch as the engine does: the batch is finished, then every
+// account gives its files, which are written.
 func (e *testEnv) commit(txn *testTxn) {
 	e.t.Helper()
 
+	ctx := context.Background()
 	written := batchWrites{
-		events:     make(map[spxpb.AccountEventType]struct{}, 4),
-		byHandlers: dirtyFiles(txn.files),
+		kinds:      make(map[splitspb.EventKind]struct{}, 4),
+		byHandlers: dirtyAccounts(txn.accounts),
 	}
 
-	for _, file := range txn.files {
-		for _, encoded := range file.PendingEvents() {
-			event := &spxpb.Event{}
-			require.NoError(e.t, proto.Unmarshal(encoded, event))
-
-			written.events[event.GetType()] = struct{}{}
-		}
+	for _, line := range txn.memory.lines {
+		written.kinds[line.Line.GetKind()] = struct{}{}
 	}
 
-	require.NoError(e.t, copies.Finish(context.Background(), txn))
+	require.NoError(e.t, Finish(ctx, txn))
 
-	written.byCopies = dirtyFiles(txn.files)
-	e.writes = append(e.writes, written)
+	written.afterFinish = dirtyAccounts(txn.accounts)
 
-	addresses := make([]string, 0, len(txn.files))
-	for address := range txn.files {
+	feed := txn.memory.FeedLines()
+	for i := 1; i < len(feed); i++ {
+		require.False(e.t, ledger.FeedLess(
+			&splitspb.FeedLine{Contract: feed[i].Account.Address(), Line: feed[i].Line},
+			&splitspb.FeedLine{Contract: feed[i-1].Account.Address(), Line: feed[i-1].Line},
+		), "feed lines out of order")
+	}
+
+	addresses := make([]string, 0, len(txn.accounts))
+	for address := range txn.accounts {
 		addresses = append(addresses, address)
 	}
 
 	sort.Strings(addresses)
 
 	for _, address := range addresses {
-		result, err := txn.files[address].Commit(e.batch)
-		require.NoError(e.t, err)
+		outputs, err := txn.accounts[address].Files(ctx, e)
+		require.NoError(e.t, err, "files of %s", hexAddress([]byte(address)))
 
-		for _, m := range result.Mutations {
-			require.NoError(e.t, journal.Apply(context.Background(), e.st, m, e.batch))
+		for _, output := range outputs {
+			require.False(e.t, e.store.sealed[output.Key], "%s was sealed and is written again", output.Key)
+
+			written.keys = append(written.keys, output.Key)
+
+			if output.Remove {
+				delete(e.store.objects, output.Key)
+
+				continue
+			}
+
+			kind, err := files.KindOf(output.Body)
+			require.NoError(e.t, err)
+			require.Equal(e.t, output.Kind, kind)
+
+			e.store.objects[output.Key] = output.Body
+			e.store.sealed[output.Key] = output.Sealed
 		}
 	}
 
-	e.checkCopies()
-}
-
-// checkCopies verifies, as "verify" does for a whole chain, that every copy
-// in the store equals its original. The accounts of the store are the
-// addresses the batches asked for.
-func (e *testEnv) checkCopies() {
-	e.t.Helper()
-
-	if e.unreachable != nil && e.unreachable() {
-		return
-	}
-
-	check := verify.NewCopies()
-
-	for address := range e.touched {
-		if e.exists([]byte(address)) {
-			check.Account(e.snapshot([]byte(address)))
-		}
-	}
-
-	count, samples := check.Differences(10)
-	require.Zero(e.t, count, "copies that differ from their original:\n%s",
-		strings.Join(samples, "\n"))
+	e.writes = append(e.writes, written)
 }
 
 // step is one decoded event of a test scenario.
@@ -392,7 +368,7 @@ type step struct {
 }
 
 // applyStep runs one handler on hand-built arguments, as Dispatch does after
-// decoding.
+// decoding, and remembers the events the handler saved.
 func applyStep(txn Txn, s step) error {
 	run := newLogRun(txn, &s.log)
 
@@ -400,10 +376,37 @@ func applyStep(txn Txn, s step) error {
 		return err
 	}
 
-	return run.events.flush(context.Background(), txn)
+	if err := run.finish(context.Background()); err != nil {
+		return err
+	}
+
+	var env *testEnv
+
+	switch view := txn.(type) {
+	case *testTxn:
+		env = view.env
+	case interface{ testEnv() *testEnv }:
+		env = view.testEnv()
+	default:
+		return nil
+	}
+
+	for _, event := range run.events.order {
+		saved := &savedEvent{Event: event.event, id: event.id, upstreamID: event.upstreamID}
+
+		if _, known := env.saved[event.id]; !known {
+			env.savedOrder = append(env.savedOrder, saved)
+		}
+
+		env.saved[event.id] = saved
+	}
+
+	return nil
 }
 
-// run applies steps, each batch of steps in its own batch, and commits.
+func (x *testTxn) testEnv() *testEnv { return x.env }
+
+// run applies steps, each call in a batch of its own, and commits.
 func (e *testEnv) run(steps ...step) {
 	e.t.Helper()
 
@@ -470,130 +473,178 @@ func numbers(list ...int64) []any {
 	return out
 }
 
-// snapshot reads an account back from the store.
-func (e *testEnv) snapshot(address []byte) *account.Snapshot {
+// exists reports whether an address has a head.
+func (e *testEnv) exists(address []byte) bool {
+	_, found := e.store.objects[files.HeadKey(e.chain.id, address)]
+
+	return found
+}
+
+// account reads the files of an address back from the store.
+func (e *testEnv) account(address []byte) *ledger.Account {
 	e.t.Helper()
 
-	snap, err := account.Read(context.Background(), e.st, e.chain.id, address)
+	account, err := ledger.Load(context.Background(), e.store, e.chain.id, address)
 	require.NoError(e.t, err, "account %s", hexAddress(address))
 
-	return snap
+	return account
 }
 
-// exists reports whether an address has an object in the store.
-func (e *testEnv) exists(address []byte) bool {
+// typeOf returns the stored account type of an address.
+func (e *testEnv) typeOf(address []byte) splitspb.AccountType {
 	e.t.Helper()
 
-	_, err := account.Read(context.Background(), e.st, e.chain.id, address)
-	if errors.Is(err, account.ErrNoAccount) {
-		return false
-	}
+	return e.account(address).Type()
+}
 
+// signed is an amount field and its flag as a decimal number.
+func signed(amount []byte, negative bool) string {
+	return ledger.Signed(amount, negative).String()
+}
+
+// total is the sums of an address in a token, as decimal numbers.
+type total struct {
+	Earned, Withdrawn, SplitMain, Warehouse, Distributed string
+	Changed                                              uint64
+}
+
+// total returns the stored sums of an address in a token, nil if it has
+// none.
+func (e *testEnv) total(address, token []byte) *total {
+	e.t.Helper()
+
+	stored, err := e.account(address).Total(context.Background(), token)
 	require.NoError(e.t, err)
 
-	return true
-}
-
-// events returns the stored events of an account, oldest first.
-func (e *testEnv) events(address []byte) []*spxpb.Event {
-	e.t.Helper()
-
-	if !e.exists(address) {
+	if stored == nil {
 		return nil
 	}
 
-	snap := e.snapshot(address)
-	out := make([]*spxpb.Event, 0, snap.EventCount())
+	return &total{
+		Earned:      signed(stored.GetEarned(), stored.GetEarnedNegative()),
+		Withdrawn:   signed(stored.GetWithdrawn(), stored.GetWithdrawnNegative()),
+		SplitMain:   signed(stored.GetSplitMainBalance(), stored.GetSplitMainBalanceNegative()),
+		Warehouse:   signed(stored.GetWarehouseBalance(), stored.GetWarehouseBalanceNegative()),
+		Distributed: signed(stored.GetDistributed(), false),
+		Changed:     stored.GetChangedBlock(),
+	}
+}
 
-	require.NoError(e.t, snap.Events(context.Background(), func(event *spxpb.Event) error {
-		out = append(out, event)
+// sums returns the stored sums of an address in a token as
+// "earned withdrawn splitMain warehouse distributed", "" if it has none.
+func (e *testEnv) sums(address, token []byte) string {
+	e.t.Helper()
 
-		return nil
-	}))
+	stored := e.total(address, token)
+	if stored == nil {
+		return ""
+	}
+
+	return strings.Join([]string{
+		stored.Earned, stored.Withdrawn, stored.SplitMain, stored.Warehouse, stored.Distributed,
+	}, " ")
+}
+
+// member is an entry of a contract's member list for comparisons.
+type member struct {
+	Address string
+	Type    splitspb.AccountType
+	Share   string
+	Index   uint32
+	Former  bool
+	// Earned is what the address earned from the contract, by token.
+	Earned map[string]string
+}
+
+// members returns the stored member list of a contract in its order.
+func (e *testEnv) members(address []byte) []member {
+	e.t.Helper()
+
+	account := e.account(address)
+
+	stored, err := account.Members(context.Background())
+	require.NoError(e.t, err)
+
+	out := make([]member, 0, len(stored))
+
+	for _, entry := range stored {
+		row := member{
+			Address: hexAddress(entry.GetAddress()), Type: entry.GetType(),
+			Share: amountOf(entry.GetShare()).String(), Index: entry.GetIndex(), Former: entry.GetFormer(),
+		}
+
+		for _, earned := range entry.GetEarned() {
+			if row.Earned == nil {
+				row.Earned = make(map[string]string, len(entry.GetEarned()))
+			}
+
+			row.Earned[hexAddress(account.TokenAddress(earned.GetToken()))] = signed(
+				earned.GetAmount(), earned.GetNegative())
+		}
+
+		out = append(out, row)
+	}
 
 	return out
 }
 
-// eventIDs returns the ids of an account's events in stored order.
-func (e *testEnv) eventIDs(address []byte) []string {
+// earnedFrom returns what a contract's member list says an address earned
+// from it in a token, "" if it says nothing.
+func (e *testEnv) earnedFrom(contract, address, token []byte) string {
 	e.t.Helper()
 
-	events := e.events(address)
-	out := make([]string, 0, len(events))
-
-	for _, event := range events {
-		out = append(out, event.ID())
-	}
-
-	return out
-}
-
-// event returns the stored event of an account with an id.
-func (e *testEnv) event(address []byte, id string) *spxpb.Event {
-	e.t.Helper()
-
-	for _, event := range e.events(address) {
-		if event.ID() == id {
-			return event
+	for _, entry := range e.members(contract) {
+		if entry.Address == hexAddress(address) {
+			if amount, ok := entry.Earned[hexAddress(token)]; ok {
+				return amount
+			}
 		}
 	}
 
-	require.Failf(e.t, "event not found", "%s in %s", id, hexAddress(address))
-
-	return nil
-}
-
-// amount returns a stored amount as a decimal string, "" if there is no
-// record.
-func (e *testEnv) amount(
-	address []byte,
-	kind spxpb.TokenAmountKind,
-	contract, token []byte,
-) string {
-	e.t.Helper()
-
-	if !e.exists(address) {
-		return ""
-	}
-
-	value, ok := e.snapshot(address).State.Amount(kind, contract, token)
-	if !ok {
-		return ""
-	}
-
-	return value.String()
+	return ""
 }
 
 // relation describes a stored relation for comparisons.
 type relation struct {
-	Role      spxpb.Role
-	Contract  string
-	Since     uint64
-	Idx       uint32
-	Ownership string
+	Role     splitspb.Role
+	Contract string
+	Since    uint64
+	Idx      uint32
+	Share    string
 }
 
-// relations returns the live relations of an account, ordered by contract,
-// role and idx.
-func (e *testEnv) relations(address []byte) []relation {
+func (e *testEnv) storedRelations(address []byte) []*splitspb.Relation {
 	e.t.Helper()
 
 	if !e.exists(address) {
 		return nil
 	}
 
-	stored := e.snapshot(address).Relations
+	stored, err := e.account(address).Relations(context.Background())
+	require.NoError(e.t, err)
+
+	return stored
+}
+
+// relations returns the roles an address holds now, ordered by contract,
+// role and idx. Ended ones are left out.
+func (e *testEnv) relations(address []byte) []relation {
+	e.t.Helper()
+
+	stored := e.storedRelations(address)
 	out := make([]relation, 0, len(stored))
 
 	for _, rel := range stored {
-		require.False(e.t, rel.GetRemoved())
+		if rel.GetEnded() {
+			continue
+		}
 
 		out = append(out, relation{
-			Role:      rel.GetRole(),
-			Contract:  hexAddress(rel.GetContract()),
-			Since:     rel.GetSinceBlock(),
-			Idx:       rel.GetIdx(),
-			Ownership: amountOf(rel.GetOwnership()).String(),
+			Role:     rel.GetRole(),
+			Contract: hexAddress(rel.GetContract()),
+			Since:    rel.GetSinceBlock(),
+			Idx:      rel.GetIndex(),
+			Share:    amountOf(rel.GetShare()).String(),
 		})
 	}
 
@@ -613,21 +664,216 @@ func (e *testEnv) relations(address []byte) []relation {
 	return out
 }
 
-const (
-	kindBalance     = spxpb.TokenAmountKind_TOKEN_AMOUNT_KIND_BALANCE
-	kindEarnings    = spxpb.TokenAmountKind_TOKEN_AMOUNT_KIND_EARNINGS
-	kindWithdrawn   = spxpb.TokenAmountKind_TOKEN_AMOUNT_KIND_WITHDRAWN
-	kindDeposited   = spxpb.TokenAmountKind_TOKEN_AMOUNT_KIND_DEPOSITED
-	kindDistributed = spxpb.TokenAmountKind_TOKEN_AMOUNT_KIND_DISTRIBUTED
+// lines returns the stored log of an address, the oldest line first, with
+// the account whose token table the lines point into.
+func (e *testEnv) lines(address []byte) (*ledger.Account, []*splitspb.Line) {
+	e.t.Helper()
 
-	typeUser = spxpb.AccountType_ACCOUNT_TYPE_USER
-)
+	account := e.account(address)
 
-func dataOf(event *spxpb.Event) string {
-	data, ok := event.DataString()
-	if !ok {
-		return "<none>"
+	lines, err := account.Lines(context.Background())
+	require.NoError(e.t, err)
+
+	return account, lines
+}
+
+// lineKinds returns the stored log of an address as "log index, kind" of
+// each line.
+func (e *testEnv) lineKinds(address []byte) []string {
+	e.t.Helper()
+
+	_, lines := e.lines(address)
+	out := make([]string, 0, len(lines))
+
+	for _, line := range lines {
+		out = append(out, strconv.FormatUint(uint64(line.GetLogIndex()), 10)+" "+
+			strings.TrimPrefix(line.GetKind().String(), "EVENT_KIND_"))
 	}
 
-	return data
+	return out
+}
+
+// storedResolver resolves the lines of an expected event against the files:
+// tokens to the positions of the account that was read back, account types
+// to those the store holds now.
+type storedResolver struct {
+	env     *testEnv
+	account *ledger.Account
+}
+
+func (r storedResolver) Token(address []byte) uint32 { return r.account.Token(address) }
+
+func (r storedResolver) AccountType(address []byte) splitspb.AccountType {
+	if len(address) != 20 || !r.env.exists(address) {
+		return typeUnspecified
+	}
+
+	return r.env.typeOf(address)
+}
+
+// untyped returns a line without its number and without the account types
+// it shows. A line keeps the types of the time it was written, which an
+// expectation built later cannot know.
+func untyped(line *splitspb.Line) *splitspb.Line {
+	copied, _ := proto.Clone(line).(*splitspb.Line)
+	copied.Seq, copied.ContractType, copied.PartyType = 0, 0, 0
+
+	return copied
+}
+
+func untypedDetail(detail *splitspb.Detail) *splitspb.Detail {
+	copied, _ := proto.Clone(detail).(*splitspb.Detail)
+
+	for _, payment := range copied.GetDistribution().GetPayments() {
+		payment.RecipientType = 0
+	}
+
+	for _, entries := range [][]*splitspb.SplitChange_Entry{
+		copied.GetSplitChange().GetAdded(), copied.GetSplitChange().GetRemoved(),
+	} {
+		for _, entry := range entries {
+			entry.Type = 0
+		}
+	}
+
+	return copied
+}
+
+// storedLine finds the stored line of an event in the log of the address
+// the event stands under, and checks the detail behind it. It returns nil
+// for an event that has no line.
+func (e *testEnv) storedLine(event *activity.Event) *splitspb.Line {
+	e.t.Helper()
+
+	if _, ok := activity.KindOf(event.Type); !ok {
+		return nil
+	}
+
+	account, lines := e.lines(event.Account)
+
+	want, detail, err := activity.Line(event, storedResolver{env: e, account: account})
+	require.NoError(e.t, err)
+
+	want.Detail = detail != nil
+
+	for _, line := range lines {
+		if !proto.Equal(untyped(line), untyped(want)) {
+			continue
+		}
+
+		if detail != nil {
+			stored, err := account.Detail(context.Background(), line.GetSeq())
+			require.NoError(e.t, err)
+			require.True(e.t, proto.Equal(untypedDetail(detail), untypedDetail(stored)),
+				"detail of line %d of %s:\nwant %v\n got %v",
+				line.GetSeq(), hexAddress(event.Account), detail, stored)
+		}
+
+		return line
+	}
+
+	require.Failf(e.t, "line not stored", "%s of %s in block %d, log %d: want %v\nstored: %v",
+		event.Type, hexAddress(event.Account), event.Block, event.LogIndex, want, lines)
+
+	return nil
+}
+
+// event returns the event a handler saved under an id for an address. The
+// line of the event has to be in the stored log of the address, with its
+// detail.
+func (e *testEnv) event(address []byte, id string) *savedEvent {
+	e.t.Helper()
+
+	saved, ok := e.saved[id]
+	require.True(e.t, ok, "no event %s", id)
+	require.Equal(e.t, hexAddress(address), hexAddress(saved.Account), "account of event %s", id)
+
+	e.storedLine(saved.Event)
+
+	return saved
+}
+
+// eventIDs returns the ids of the events the handlers saved for an address
+// that have a line, in the order of block, log and id. Each of them has to
+// be stored, and the log of the address must hold no other line.
+func (e *testEnv) eventIDs(address []byte) []string {
+	e.t.Helper()
+
+	events := make([]*savedEvent, 0, 4)
+
+	for _, saved := range e.savedOrder {
+		saved = e.saved[saved.id]
+
+		if _, listed := activity.KindOf(saved.Type); listed && bytes.Equal(saved.Account, address) {
+			events = append(events, saved)
+		}
+	}
+
+	sort.SliceStable(events, func(i, j int) bool {
+		x, y := events[i], events[j]
+
+		switch {
+		case x.Block != y.Block:
+			return x.Block < y.Block
+		case x.LogIndex != y.LogIndex:
+			return x.LogIndex < y.LogIndex
+		default:
+			return x.id < y.id
+		}
+	})
+
+	ids := make([]string, 0, len(events))
+
+	for _, saved := range events {
+		e.storedLine(saved.Event)
+
+		ids = append(ids, saved.id)
+	}
+
+	if e.exists(address) {
+		_, lines := e.lines(address)
+		require.Len(e.t, lines, len(ids), "lines of %s", hexAddress(address))
+
+		for i, line := range lines {
+			require.Equal(e.t, uint64(i), line.GetSeq(), "numbers of the lines of %s", hexAddress(address))
+		}
+	} else {
+		require.Empty(e.t, ids)
+	}
+
+	return ids
+}
+
+// childIDs returns the ids of the saved events that name an event as their
+// upstream event, in order.
+func (e *testEnv) childIDs(id string) []string {
+	out := make([]string, 0, 4)
+
+	for _, saved := range e.saved {
+		if saved.upstreamID == id {
+			out = append(out, saved.id)
+		}
+	}
+
+	sort.Strings(out)
+
+	return out
+}
+
+// dataOf renders the named values of an event as "name=value" pairs in the
+// order of the names.
+func dataOf(event *savedEvent) string {
+	names := make([]string, 0, len(event.Data))
+	for name := range event.Data {
+		names = append(names, name)
+	}
+
+	sort.Strings(names)
+
+	pairs := make([]string, 0, len(names))
+	for _, name := range names {
+		pairs = append(pairs, name+"="+event.Data[name])
+	}
+
+	return strings.Join(pairs, " ")
 }

@@ -8,8 +8,7 @@ import (
 	"strconv"
 
 	"github.com/pk910/splits-explorer/indexer/abi"
-	"github.com/pk910/splits-explorer/indexer/account"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/activity"
 )
 
 // This file is the port of splits-warehouse.mapping.ts: the events of the
@@ -80,24 +79,25 @@ func handleWarehouseTransfer(ctx context.Context, r *logRun, args abi.Args) erro
 
 	transferEventID := jointID(prefixWarehouseTransfer, r.txHash, r.logIdx)
 
-	transfer := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_WAREHOUSE_TRANSFER,
+	transfer := r.newEvent(activity.WarehouseTransfer,
 		transferEventID, sender)
-	transfer.event.SetData(encodeData(
+	transfer.setData(
 		pair{"caller", hexAddress(caller)},
 		pair{"sender", hexAddress(sender)},
 		pair{"receiver", hexAddress(receiver)},
 		pair{"token", hexAddress(token)},
 		pair{"amount", amount.String()},
-	))
+	)
 	r.events.save(transfer)
 
 	// The original also builds a warehouseSentTransferEvent ("wste") for the
 	// sender but never saves it: no such event exists.
 
-	// The received event is saved without a transaction.
-	received := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_WAREHOUSE_RECEIVED_TRANSFER,
+	// The received event is saved without a transaction. Neither of the
+	// two events has a line: transfers inside the warehouse are not shown.
+	received := r.newEvent(activity.WarehouseReceivedTransfer,
 		jointID(prefixReceivedTransfer, r.txHash, r.logIdx), receiver)
-	received.event.NoTransaction = true
+	received.event.TxHash = nil
 	received.upstreamID = transferEventID
 	r.events.save(received)
 
@@ -117,12 +117,9 @@ func handleWarehouseTransfer(ctx context.Context, r *logRun, args abi.Args) erro
 		// Transfer between accounts.
 		return r.addContractEarnings(ctx, sender, receiver, token, amount)
 	case !bytes.Equal(caller, receiver):
-		// Deposit on behalf of the receiver.
-		if err := r.addContractEarnings(ctx, caller, receiver, token, amount); err != nil {
-			return err
-		}
-
-		return r.addContractDeposits(ctx, warehouse, receiver, token, amount)
+		// Deposit on behalf of the receiver. The original also counts it
+		// as a deposit of the receiver; deposits are not kept.
+		return r.addContractEarnings(ctx, caller, receiver, token, amount)
 	default:
 		return nil
 	}
@@ -176,18 +173,18 @@ func handleWarehouseWithdraw(ctx context.Context, r *logRun, args abi.Args) erro
 		return err
 	}
 
-	event := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_WAREHOUSE_WITHDRAW,
+	event := r.newEvent(activity.WarehouseWithdraw,
 		jointID(prefixWarehouseWithdraw, r.txHash, r.logIdx), owner)
-	event.event.SetData(encodeData(
+	event.setData(
 		pair{"withdrawer", hexAddress(withdrawer)},
 		pair{"owner", hexAddress(owner)},
 		pair{"token", hexAddress(token)},
 		pair{"amount", amount.String()},
 		pair{"reward", reward.String()},
-	))
+	)
 	r.events.save(event)
 
-	return r.addContractWithdrawals(ctx, warehouse, owner, token, amount)
+	return r.addContractWithdrawals(ctx, owner, token, amount)
 }
 
 // handleWarehouseApproval is handleApproval of splits-warehouse.mapping.ts.
@@ -218,13 +215,13 @@ func handleWarehouseApproval(ctx context.Context, r *logRun, args abi.Args) erro
 		return err
 	}
 
-	event := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_WAREHOUSE_APPROVAL,
+	event := r.newEvent(activity.WarehouseApproval,
 		jointID(prefixApproval, r.txHash, r.logIdx), owner)
-	event.event.SetData(encodeData(
+	event.setData(
 		pair{"owner", hexAddress(owner)},
 		pair{"spender", hexAddress(spender)},
 		pair{"amount", amount.String()},
-	))
+	)
 	r.events.save(event)
 
 	return nil
@@ -255,7 +252,7 @@ func handleWarehouseOperatorSet(ctx context.Context, r *logRun, args abi.Args) e
 
 	// The original fills a data map (owner, operator, approved) but never
 	// assigns it to the event: the event has no data.
-	r.events.save(r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_WAREHOUSE_OPERATOR_SET,
+	r.events.save(r.newEvent(activity.WarehouseOperatorSet,
 		jointID(prefixOperatorSet, r.txHash, r.logIdx), owner))
 
 	return nil
@@ -280,9 +277,9 @@ func handleWarehouseNonceInvalidation(ctx context.Context, r *logRun, args abi.A
 		return err
 	}
 
-	event := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_WAREHOUSE_NONCE_INVALIDATION,
+	event := r.newEvent(activity.WarehouseNonceInvalidation,
 		jointID(prefixNonceInvalidation, r.txHash, r.logIdx), owner)
-	event.event.SetData(encodeData(pair{"nonce", nonce.String()}))
+	event.setData(pair{"nonce", nonce.String()})
 	r.events.save(event)
 
 	return nil
@@ -318,25 +315,15 @@ func handleWarehouseWithdrawConfigUpdated(ctx context.Context, r *logRun, args a
 		return err
 	}
 
-	file, err := r.file(ctx, owner)
-	if err != nil {
-		return err
-	}
-
-	file.Set(&spxpb.StateRecord{Record: &spxpb.StateRecord_WithdrawConfig{
-		WithdrawConfig: &spxpb.WithdrawConfig{
-			Incentive: account.AmountBytes(incentive),
-			Paused:    paused,
-		},
-	}})
-
+	// The original keeps the configuration in an entity of the owner. The
+	// files keep the event only.
 	event := r.newEvent(
-		spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_WAREHOUSE_WITHDRAW_CONFIG_UPDATE,
+		activity.WarehouseWithdrawConfigUpdate,
 		jointID(prefixWithdrawConfigUpdate, r.txHash, r.logIdx), owner)
-	event.event.SetData(encodeData(
+	event.setData(
 		pair{"incentive", incentive.String()},
 		pair{"paused", strconv.FormatBool(paused)},
-	))
+	)
 	r.events.save(event)
 
 	return nil

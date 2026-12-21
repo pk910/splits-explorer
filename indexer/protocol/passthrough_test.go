@@ -1,14 +1,16 @@
 package protocol
 
 import (
+	"sort"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/pk910/splits-explorer/indexer/abi"
+	"github.com/pk910/splits-explorer/indexer/activity"
 	"github.com/pk910/splits-explorer/indexer/chain"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
 )
 
 var (
@@ -20,7 +22,14 @@ var (
 	plain    = a(0x0f) // a recipient that is no swapper
 )
 
-const typeDiversifier = spxpb.ParentEntityType_PARENT_ENTITY_TYPE_DIVERSIFIER
+const parentDiversifier = splitspb.ParentKind_PARENT_KIND_DIVERSIFIER
+
+// parentKind returns the stored parent kind of a contract.
+func (e *testEnv) parentKind(address []byte) splitspb.ParentKind {
+	e.t.Helper()
+
+	return e.account(address).Info().GetParent()
+}
 
 func createWalletStep(owner, passThrough []byte) step {
 	return step{
@@ -34,34 +43,35 @@ func TestCreatePassThroughWallet(t *testing.T) {
 	env := newAreaEnv(t)
 	env.run(createWalletStep(ownerA, zeroAddress))
 
-	snap := env.snapshot(walletA)
-	wallet := snap.State.PassThroughWallet()
+	account := env.account(walletA)
+	wallet := account.PassThroughWallet()
 	require.NotNil(t, wallet)
 
-	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_PASS_THROUGH_WALLET, snap.State.Account().GetType())
+	assert.Equal(t, splitspb.AccountType_ACCOUNT_TYPE_PASS_THROUGH_WALLET, account.Type())
+	assert.Equal(t, uint64(10), account.Info().GetCreatedBlock())
+	assert.Zero(t, account.Info().GetParent())
 	assert.Equal(t, ownerA, wallet.GetOwner())
 	assert.False(t, wallet.GetPaused())
 	assert.Equal(t, zeroAddress, wallet.GetPassThroughAccount())
-	assert.Zero(t, wallet.GetParent())
+	assert.Equal(t, typeUser, wallet.GetPassThroughAccountType())
 
 	// The zero address becomes a user account like any other pass-through
-	// account, and holds the relation.
-	assert.Equal(t, typeUser, env.snapshot(zeroAddress).State.Type())
-	assert.Equal(t, typeUser, env.snapshot(ownerA).State.Type())
+	// account, and holds the role.
+	assert.Equal(t, typeUser, env.typeOf(zeroAddress))
+	assert.Equal(t, typeUser, env.typeOf(ownerA))
 	assert.Equal(t, []string{"01 ROLE_OWNER 10", "00 ROLE_PASS_THROUGH 10"},
 		env.relationsTo(walletA, ownerA, zeroAddress))
 
 	assert.Equal(t, chain.KindPassThroughWallet, env.tracked[string(walletA)])
-	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_PASS_THROUGH_WALLET,
-		env.registry[string(walletA)].GetType())
-	assert.Equal(t, uint64(10), env.registry[string(walletA)].GetCreatedBlock())
+	assert.Equal(t, splitspb.AccountType_ACCOUNT_TYPE_PASS_THROUGH_WALLET,
+		env.catalog[string(walletA)].GetType())
+	assert.Equal(t, uint64(10), env.catalog[string(walletA)].GetCreatedBlock())
 
 	id := "cptwe-" + txHex(1) + "-3"
 	assert.Equal(t, []string{id}, env.eventIDs(walletA))
-	assert.Equal(t, spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_CREATE_PASS_THROUGH_WALLET,
-		env.event(walletA, id).GetType())
-	assert.Equal(t, `{"passThroughAccount":"`+hexAddress(zeroAddress)+`"}`,
-		dataOf(env.event(walletA, id)))
+	assert.Equal(t, activity.CreatePassThroughWallet, env.event(walletA, id).Type)
+	assert.Equal(t, "passThroughAccount="+hexAddress(zeroAddress), dataOf(env.event(walletA, id)))
+	assert.Equal(t, zeroAddress, env.storedLine(env.event(walletA, id).Event).GetParty())
 }
 
 func TestCreateDiversifier(t *testing.T) {
@@ -72,14 +82,20 @@ func TestCreateDiversifier(t *testing.T) {
 		args: args("diversifier", walletA),
 	})
 
-	snap := env.snapshot(walletA)
-	assert.Equal(t, typeDiversifier, snap.State.PassThroughWallet().GetParent())
+	assert.Equal(t, parentDiversifier, env.parentKind(walletA))
 
-	// The wallet's row changed in block 12; its account was not touched and
-	// there is no event.
-	assert.Equal(t, []string{"01 ROLE_OWNER 12", "62 ROLE_PASS_THROUGH 12"},
+	// The roles began in block 10 and stay; their relations name the
+	// parent kind the wallet has now. There is no event.
+	assert.Equal(t, []string{"01 ROLE_OWNER 10", "62 ROLE_PASS_THROUGH 10"},
 		env.relationsTo(walletA, ownerA, splitA))
-	assert.Equal(t, uint64(10), snap.State.Account().GetLatestBlock())
+
+	for _, holder := range [][]byte{ownerA, splitA} {
+		stored := env.storedRelations(holder)
+		require.Len(t, stored, 1)
+		assert.Equal(t, parentDiversifier, stored[0].GetParent())
+		assert.Equal(t, splitspb.AccountType_ACCOUNT_TYPE_PASS_THROUGH_WALLET, stored[0].GetContractType())
+	}
+
 	assert.Len(t, env.eventIDs(walletA), 1)
 
 	t.Run("a wallet nobody created", func(t *testing.T) {
@@ -135,31 +151,42 @@ func TestWalletSetPassThrough(t *testing.T) {
 			args: args("passThrough", plain),
 		})
 
-		snap := env.snapshot(walletA)
-		assert.Equal(t, plain, snap.State.PassThroughWallet().GetPassThroughAccount())
-		assert.Equal(t, uint64(20), snap.State.Account().GetLatestBlock())
-		assert.Equal(t, typeUser, env.snapshot(plain).State.Type())
-		assert.Equal(t, []string{"01 ROLE_OWNER 20", "0f ROLE_PASS_THROUGH 20"},
+		wallet := env.account(walletA).PassThroughWallet()
+		assert.Equal(t, plain, wallet.GetPassThroughAccount())
+		assert.Equal(t, typeUser, wallet.GetPassThroughAccountType())
+		assert.Equal(t, typeUser, env.typeOf(plain))
+		// The owner's role is as it was; the account before lost its role.
+		assert.Equal(t, []string{"01 ROLE_OWNER 10", "0f ROLE_PASS_THROUGH 20"},
 			env.relationsTo(walletA, ownerA, otherPayee, plain))
+		require.Len(t, env.storedRelations(otherPayee), 1)
+		assert.True(t, env.storedRelations(otherPayee)[0].GetEnded())
 
 		id := "uptae-" + txHex(2) + "-4"
-		assert.Equal(t, `{"oldPassThroughAccount":"`+hexAddress(otherPayee)+
-			`","newPassThroughAccount":"`+hexAddress(plain)+`"}`, dataOf(env.event(walletA, id)))
-		assert.Equal(t, spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_UPDATE_PASS_THROUGH_ACCOUNT,
-			env.event(walletA, id).GetType())
+		assert.Equal(t, "newPassThroughAccount="+hexAddress(plain)+" oldPassThroughAccount="+
+			hexAddress(otherPayee), dataOf(env.event(walletA, id)))
+		assert.Equal(t, activity.UpdatePassThroughAccount, env.event(walletA, id).Type)
 	})
 
 	t.Run("the mainnet diversifier factory points its wallet at the split", func(t *testing.T) {
 		env := newAreaEnv(t)
 		env.run(diversifierSteps(diversifierFactoryAddress)...)
 
-		assert.Equal(t, typeDiversifier, env.snapshot(walletA).State.PassThroughWallet().GetParent())
-		assert.Equal(t, typeDiversifier, env.snapshot(splitA).State.Split().GetParent())
-		assert.Equal(t, typeDiversifier, env.snapshot(swapperA).State.Swapper().GetParent())
-		assert.Equal(t, typeDiversifier, env.snapshot(swapperB).State.Swapper().GetParent())
-		assert.Nil(t, env.snapshot(plain).State.Swapper())
+		assert.Equal(t, parentDiversifier, env.parentKind(walletA))
+		assert.Equal(t, parentDiversifier, env.parentKind(splitA))
+		assert.Equal(t, parentDiversifier, env.parentKind(swapperA))
+		assert.Equal(t, parentDiversifier, env.parentKind(swapperB))
+		assert.Zero(t, env.parentKind(plain))
+		assert.Nil(t, env.account(plain).Swapper())
 
-		assert.Equal(t, ownerA, env.snapshot(walletA).State.PassThroughWallet().GetOwner())
+		wallet := env.account(walletA).PassThroughWallet()
+		assert.Equal(t, ownerA, wallet.GetOwner())
+		assert.Equal(t, splitspb.AccountType_ACCOUNT_TYPE_SPLIT, wallet.GetPassThroughAccountType())
+
+		// The relations of the parts' holders name the parent kind too.
+		for _, rel := range env.storedRelations(payeeA) {
+			assert.Equal(t, parentDiversifier, rel.GetParent())
+		}
+
 		assert.Equal(t, []string{"01 ROLE_OWNER 10", "62 ROLE_PASS_THROUGH 10"},
 			env.relationsTo(walletA, ownerA, diversifierFactoryAddress, zeroAddress, splitA))
 	})
@@ -170,9 +197,9 @@ func TestWalletSetPassThrough(t *testing.T) {
 		env := newAreaEnv(t)
 		env.run(diversifierSteps(a(0xfe))...)
 
-		assert.Equal(t, typeDiversifier, env.snapshot(walletA).State.PassThroughWallet().GetParent())
-		assert.Zero(t, env.snapshot(splitA).State.Split().GetParent())
-		assert.Zero(t, env.snapshot(swapperA).State.Swapper().GetParent())
+		assert.Equal(t, parentDiversifier, env.parentKind(walletA))
+		assert.Zero(t, env.parentKind(splitA))
+		assert.Zero(t, env.parentKind(swapperA))
 	})
 
 	t.Run("the mainnet factory, but the pass-through account was set before", func(t *testing.T) {
@@ -181,7 +208,7 @@ func TestWalletSetPassThrough(t *testing.T) {
 		steps[0] = createWalletStep(diversifierFactoryAddress, otherPayee)
 		env.run(steps...)
 
-		assert.Zero(t, env.snapshot(splitA).State.Split().GetParent())
+		assert.Zero(t, env.parentKind(splitA))
 	})
 
 	t.Run("the mainnet factory points its wallet at something that is no split", func(t *testing.T) {
@@ -201,19 +228,19 @@ func TestWalletSetters(t *testing.T) {
 		name      string
 		apply     applyFunc
 		args      abi.Args
-		check     func(t *testing.T, wallet *spxpb.PassThroughWallet)
+		check     func(t *testing.T, wallet *splitspb.PassThroughWallet)
 		relations []string
 	}{
 		{
 			name: "SetPaused", apply: handleWalletSetPaused, args: args("paused", true),
-			check: func(t *testing.T, wallet *spxpb.PassThroughWallet) {
+			check: func(t *testing.T, wallet *splitspb.PassThroughWallet) {
 				assert.True(t, wallet.GetPaused())
 			},
-			relations: []string{"01 ROLE_OWNER 20", "0c ROLE_PASS_THROUGH 20"},
+			relations: []string{"01 ROLE_OWNER 10", "0c ROLE_PASS_THROUGH 10"},
 		},
 		{
 			name: "SetPaused to what it is", apply: handleWalletSetPaused, args: args("paused", false),
-			check: func(t *testing.T, wallet *spxpb.PassThroughWallet) {
+			check: func(t *testing.T, wallet *splitspb.PassThroughWallet) {
 				assert.False(t, wallet.GetPaused())
 			},
 			relations: []string{"01 ROLE_OWNER 10", "0c ROLE_PASS_THROUGH 10"},
@@ -221,15 +248,15 @@ func TestWalletSetters(t *testing.T) {
 		{
 			name: "OwnershipTransferred", apply: handleWalletOwnershipTransferred,
 			args: args("oldOwner", ownerA, "newOwner", ownerB),
-			check: func(t *testing.T, wallet *spxpb.PassThroughWallet) {
+			check: func(t *testing.T, wallet *splitspb.PassThroughWallet) {
 				assert.Equal(t, ownerB, wallet.GetOwner())
 			},
-			relations: []string{"02 ROLE_OWNER 20", "0c ROLE_PASS_THROUGH 20"},
+			relations: []string{"02 ROLE_OWNER 20", "0c ROLE_PASS_THROUGH 10"},
 		},
 		{
 			name: "SetPassThrough to the same account", apply: handleWalletSetPassThrough,
 			args: args("passThrough", otherPayee),
-			check: func(t *testing.T, wallet *spxpb.PassThroughWallet) {
+			check: func(t *testing.T, wallet *splitspb.PassThroughWallet) {
 				assert.Equal(t, otherPayee, wallet.GetPassThroughAccount())
 			},
 			relations: []string{"01 ROLE_OWNER 10", "0c ROLE_PASS_THROUGH 10"},
@@ -242,9 +269,7 @@ func TestWalletSetters(t *testing.T) {
 			env.run(createWalletStep(ownerA, otherPayee))
 			env.run(step{log: testLog(walletA, 20, 2, 4), apply: test.apply, args: test.args})
 
-			snap := env.snapshot(walletA)
-			test.check(t, snap.State.PassThroughWallet())
-			assert.Equal(t, uint64(20), snap.State.Account().GetLatestBlock())
+			test.check(t, env.account(walletA).PassThroughWallet())
 			assert.Equal(t, test.relations, env.relationsTo(walletA, ownerA, ownerB, otherPayee))
 		})
 
@@ -270,35 +295,42 @@ func TestWalletPassThrough(t *testing.T) {
 			"amounts", numbers(7, 100, 0, 9)),
 	})
 
-	assert.Equal(t, "16", env.amount(walletA, kindDistributed, nil, tokenC))
-	assert.Equal(t, "100", env.amount(walletA, kindDistributed, nil, zeroAddress))
-	assert.Equal(t, "0", env.amount(walletA, kindDistributed, nil, tokenA))
-	assert.Equal(t, uint64(20), env.snapshot(walletA).State.Account().GetLatestBlock())
+	assert.Equal(t, "16", env.total(walletA, tokenC).Distributed)
+	assert.Equal(t, "100", env.total(walletA, zeroAddress).Distributed)
+	assert.Equal(t, "0", env.total(walletA, tokenA).Distributed)
 
 	id := "ptfe-" + txHex(2) + "-4"
 	funds := env.event(walletA, id)
-	assert.Equal(t, spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_PASS_THROUGH_FUNDS, funds.GetType())
-	assert.Equal(t, "<none>", dataOf(funds))
+	assert.Equal(t, activity.PassThroughFunds, funds.Type)
+	assert.Empty(t, funds.Data)
+	require.Len(t, funds.Balances, 3)
 
-	// Ordered by token.
-	require.Len(t, funds.GetBalances(), 3)
-	assert.Equal(t, zeroAddress, funds.GetBalances()[0].GetToken())
-	assert.Equal(t, "100", amountOf(funds.GetBalances()[0].GetAmount()).String())
-	assert.Equal(t, tokenA, funds.GetBalances()[1].GetToken())
-	assert.Empty(t, funds.GetBalances()[1].GetAmount())
-	assert.Equal(t, tokenC, funds.GetBalances()[2].GetToken())
-	assert.Equal(t, "9", amountOf(funds.GetBalances()[2].GetAmount()).String())
+	// The wallet's line: the amounts ordered by token, and who got them.
+	account := env.account(walletA)
+	line := env.storedLine(funds.Event)
+	assert.Equal(t, otherPayee, line.GetParty())
+	assert.Equal(t, uint32(3), line.GetCount())
+	assert.False(t, line.GetDetail(), "up to four amounts fit the line")
+	require.Len(t, line.GetAmounts(), 3)
+	assert.Equal(t, zeroAddress, account.TokenAddress(line.GetAmounts()[0].GetToken()))
+	assert.Equal(t, "100", amountOf(line.GetAmounts()[0].GetAmount()).String())
+	assert.Equal(t, tokenA, account.TokenAddress(line.GetAmounts()[1].GetToken()))
+	assert.Empty(t, line.GetAmounts()[1].GetAmount())
+	assert.Equal(t, tokenC, account.TokenAddress(line.GetAmounts()[2].GetToken()))
+	assert.Equal(t, "9", amountOf(line.GetAmounts()[2].GetAmount()).String())
 
 	received := env.event(otherPayee, "rec-"+id)
-	assert.Equal(t, spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECEIVE_PASS_THROUGH_FUNDS,
-		received.GetType())
-	assert.Equal(t, walletA, received.GetUpstreamAccount())
-	assert.Equal(t, id, received.UpstreamID())
-	// The copy of the upstream event carries the amounts.
-	assert.Len(t, received.GetUpstreamEvent().GetBalances(), 3)
-	assert.Empty(t, received.GetBalances())
+	assert.Equal(t, activity.ReceivePassThroughFunds, received.Type)
+	assert.Equal(t, walletA, received.UpstreamAccount)
+	assert.Equal(t, id, received.upstreamID)
+	assert.Empty(t, received.Balances)
 
-	// The wallet's row did not change.
+	// The receiver's line carries the amounts of the wallet's event.
+	receivedLine := env.storedLine(received.Event)
+	assert.Equal(t, walletA, receivedLine.GetContract())
+	assert.Len(t, receivedLine.GetAmounts(), 3)
+
+	// Passing funds on changes no role.
 	assert.Equal(t, []string{"01 ROLE_OWNER 10", "0c ROLE_PASS_THROUGH 10"},
 		env.relationsTo(walletA, ownerA, otherPayee))
 
@@ -319,35 +351,27 @@ func TestWalletPassThrough(t *testing.T) {
 	})
 }
 
-// walletBalancesOf lists a wallet's swap balances as "input inputAmount:
-// output amount, ...".
-func walletBalancesOf(wallet *spxpb.PassThroughWallet) []string {
-	out := make([]string, 0, len(wallet.GetSwapBalances()))
+// walletTotals returns the stored swap totals of walletA.
+func walletTotals(env *areaEnv) []string {
+	env.t.Helper()
 
-	for _, balance := range wallet.GetSwapBalances() {
-		line := hexAddress(balance.GetInputToken())[40:] + " " +
-			amountOf(balance.GetInputAmount()).String() + ":"
+	account := env.account(walletA)
 
-		for _, output := range balance.GetOutputs() {
-			line += " " + hexAddress(output.GetToken())[40:] + " " + amountOf(output.GetAmount()).String()
-		}
-
-		out = append(out, line)
-	}
-
-	return out
+	return swapTotalsOf(account, account.PassThroughWallet().GetSwapTotals())
 }
 
-// swappedOf lists the swapped amounts of an event as "account input output
-// inputAmount outputAmount".
-func swappedOf(event *spxpb.Event) []string {
-	out := make([]string, 0, len(event.GetSwapBalances()))
+// swappedOf lists swapped amounts as "account input output inputAmount
+// outputAmount", ordered by account and tokens.
+func swappedOf(swaps []activity.Swap) []string {
+	out := make([]string, 0, len(swaps))
 
-	for _, balance := range event.GetSwapBalances() {
-		out = append(out, hexAddress(balance.GetAccount())[40:]+" "+
-			hexAddress(balance.GetInputToken())[40:]+" "+hexAddress(balance.GetOutputToken())[40:]+" "+
-			amountOf(balance.GetInputAmount()).String()+" "+amountOf(balance.GetOutputAmount()).String())
+	for _, swap := range swaps {
+		out = append(out, hexAddress(swap.Account)[40:]+" "+
+			hexAddress(swap.InputToken)[40:]+" "+hexAddress(swap.OutputToken)[40:]+" "+
+			amountOf(swap.InputAmount).String()+" "+amountOf(swap.OutputAmount).String())
 	}
+
+	sort.Strings(out)
 
 	return out
 }
@@ -360,7 +384,7 @@ func TestWalletExecCalls(t *testing.T) {
 		name  string
 		calls []any
 		logs  []chain.Log
-		// balances are the wallet's swap balances afterwards, swapped the
+		// balances are the wallet's swap totals afterwards, swapped the
 		// amounts of the log's event.
 		balances []string
 		swapped  []string
@@ -371,13 +395,13 @@ func TestWalletExecCalls(t *testing.T) {
 			calls: list(callArg(plain, 10), callArg(pool, 99), callArg(payeeB, 20), callArg(plain, 5)),
 			// swapperA itself is no beneficiary, only its beneficiary is.
 			logs:     []chain.Log{transferLog(tokenA, walletA, swapperA, 1)},
-			balances: []string{"00 35: 00 35"},
+			balances: []string{"00 35: 00=35"},
 			swapped:  []string{"0e 00 00 20 20", "0f 00 00 15 15"},
 		},
 		{
 			name:     "a token sent to a swapper's beneficiary",
 			logs:     []chain.Log{transferLog(tokenA, walletA, payeeA, 40)},
-			balances: []string{"e1 40: e1 40"},
+			balances: []string{"e1 40: e1=40"},
 			swapped:  []string{"0d e1 e1 40 40"},
 		},
 		{
@@ -389,7 +413,7 @@ func TestWalletExecCalls(t *testing.T) {
 				// No ETH transfer of this amount: nothing.
 				withdrawalLog(weth, walletA, 8),
 			},
-			balances: []string{"00 57: 00 57", "ee 50: 00 50"},
+			balances: []string{"00 57: 00=57", "ee 50: 00=50"},
 			swapped:  []string{"0d 00 00 50 50", "0e ee 00 50 50", "0f 00 00 7 7"},
 		},
 		{
@@ -400,7 +424,7 @@ func TestWalletExecCalls(t *testing.T) {
 				// The wrap is used up: a second transfer is WETH for WETH.
 				transferLog(weth, walletA, payeeA, 50),
 			},
-			balances: []string{"00 50: ee 50", "ee 50: ee 50"},
+			balances: []string{"00 50: ee=50", "ee 50: ee=50"},
 			swapped:  []string{"0d 00 ee 50 50", "0d ee ee 50 50"},
 		},
 		{
@@ -412,7 +436,7 @@ func TestWalletExecCalls(t *testing.T) {
 				// that never comes.
 				transferLog(tokenC, pool, payeeA, 1),
 			},
-			balances: []string{"e1 100: e2 90"},
+			balances: []string{"e1 100: e2=90"},
 			swapped:  []string{"0e e1 e2 100 90"},
 		},
 		{
@@ -421,7 +445,7 @@ func TestWalletExecCalls(t *testing.T) {
 				transferLog(tokenB, pool, plain, 90),
 				transferLog(tokenA, walletA, pool, 100),
 			},
-			balances: []string{"e1 100: e2 90"},
+			balances: []string{"e1 100: e2=90"},
 			swapped:  []string{"0f e1 e2 100 90"},
 		},
 		{
@@ -436,7 +460,7 @@ func TestWalletExecCalls(t *testing.T) {
 				// No input pending: nothing.
 				withdrawalLog(weth, pool, 1),
 			},
-			balances: []string{"e1 300: 00 130", "e2 300: 00 80"},
+			balances: []string{"e1 300: 00=130", "e2 300: 00=80"},
 			swapped:  []string{"0d e1 00 100 60", "0d e2 00 300 80", "0e e1 00 200 70"},
 		},
 		{
@@ -451,7 +475,7 @@ func TestWalletExecCalls(t *testing.T) {
 				transferLog(tokenC, pool, payeeB, 30),
 				depositLog(weth, pool, 20),
 			},
-			balances: []string{"00 80: e2 90 e3 30"},
+			balances: []string{"00 80: e2=90 e3=30"},
 			swapped:  []string{"0d 00 e2 60 90", "0e 00 e3 20 30"},
 		},
 		{
@@ -461,7 +485,7 @@ func TestWalletExecCalls(t *testing.T) {
 				transferLog(tokenA, walletA, payeeA, 2),
 				transferLog(tokenA, walletA, payeeB, 3),
 			},
-			balances: []string{"e1 45: e1 45"},
+			balances: []string{"e1 45: e1=45"},
 			swapped:  []string{"0d e1 e1 42 42", "0e e1 e1 3 3"},
 		},
 		{
@@ -498,9 +522,7 @@ func TestWalletExecCalls(t *testing.T) {
 
 			require.NoError(t, err)
 
-			snap := env.snapshot(walletA)
-			assert.Equal(t, test.balances, walletBalancesOf(snap.State.PassThroughWallet()))
-			assert.Equal(t, uint64(20), snap.State.Account().GetLatestBlock())
+			assert.Equal(t, test.balances, walletTotals(env))
 
 			eventID := "osdfe-" + txHex(2) + "-4"
 
@@ -511,39 +533,43 @@ func TestWalletExecCalls(t *testing.T) {
 			}
 
 			event := env.event(walletA, eventID)
-			assert.Equal(t, spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_OWNER_SWAP_DIVERSIFIER_FUNDS,
-				event.GetType())
-			assert.Equal(t, "<none>", dataOf(event))
-			assert.Empty(t, event.GetChildren())
-			assert.Equal(t, test.swapped, swappedOf(event))
+			assert.Equal(t, activity.OwnerSwapDiversifierFunds, event.Type)
+			assert.Empty(t, event.Data)
+			assert.Empty(t, env.childIDs(eventID))
+			assert.Equal(t, test.swapped, swappedOf(event.Swaps))
+
+			// The wallet's line counts the swaps; the detail lists them.
+			line := env.storedLine(event.Event)
+			assert.Equal(t, uint32(len(test.swapped)), line.GetCount())
+			assert.True(t, line.GetDetail())
 
 			// Every swapped amount has its receive event on the recipient,
-			// with a copy of the amount, no transaction and no upstream event.
-			for _, balance := range event.GetSwapBalances() {
-				balanceID := jointID(eventID, hexAddress(balance.GetAccount()),
-					hexAddress(balance.GetInputToken()), hexAddress(balance.GetOutputToken()))
+			// with the amount, no transaction and no upstream event.
+			for _, swap := range event.Swaps {
+				balanceID := jointID(eventID, hexAddress(swap.Account),
+					hexAddress(swap.InputToken), hexAddress(swap.OutputToken))
 
-				received := env.event(balance.GetAccount(), "rec-"+balanceID)
-				assert.Equal(t,
-					spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECEIVE_OWNER_SWAPPED_DIVERSIFIER_FUNDS,
-					received.GetType())
-				assert.Equal(t, `{"swapDiversifierFundsBalance":"`+balanceID+`"}`, dataOf(received))
-				assert.Equal(t, walletA, received.GetUpstreamAccount())
-				assert.Empty(t, received.UpstreamID())
+				received := env.event(swap.Account, "rec-"+balanceID)
+				assert.Equal(t, activity.ReceiveOwnerSwappedDiversifierFunds, received.Type)
+				assert.Equal(t, "swapDiversifierFundsBalance="+balanceID, dataOf(received))
+				assert.Equal(t, walletA, received.UpstreamAccount)
+				assert.Empty(t, received.upstreamID)
+				assert.Empty(t, received.TxHash)
+				assert.Equal(t, []activity.Swap{swap}, received.Swaps)
 
-				_, hasTransaction := received.Transaction()
-				assert.False(t, hasTransaction)
-
-				assert.Equal(t, swappedOf(&spxpb.Event{
-					SwapBalances: []*spxpb.SwapDiversifierBalance{balance},
-				}), swappedOf(received))
+				receivedLine := env.storedLine(received.Event)
+				assert.Equal(t, walletA, receivedLine.GetContract())
+				assert.Empty(t, receivedLine.GetTxHash())
+				require.Len(t, receivedLine.GetAmounts(), 2)
+				assert.Equal(t, swap.InputAmount, receivedLine.GetAmounts()[0].GetAmount())
+				assert.Equal(t, swap.OutputAmount, receivedLine.GetAmounts()[1].GetAmount())
 
 				// What the recipient got from the wallet is earned and
 				// withdrawn at once.
-				earned := env.amount(balance.GetAccount(), kindEarnings, walletA, balance.GetOutputToken())
-				assert.NotEmpty(t, earned)
-				assert.Equal(t, earned,
-					env.amount(balance.GetAccount(), kindWithdrawn, walletA, balance.GetOutputToken()))
+				sums := env.total(swap.Account, swap.OutputToken)
+				require.NotNil(t, sums)
+				assert.NotEqual(t, "0", sums.Earned)
+				assert.Equal(t, sums.Earned, sums.Withdrawn)
 			}
 		})
 	}
@@ -574,8 +600,7 @@ func TestWalletExecCalls(t *testing.T) {
 
 		// No receipt prepared: the handler does not ask for one.
 		require.NoError(t, execCalls(env))
-		assert.Empty(t, env.snapshot(walletA).State.PassThroughWallet().GetSwapBalances())
-		assert.Equal(t, uint64(20), env.snapshot(walletA).State.Account().GetLatestBlock())
+		assert.Empty(t, env.account(walletA).PassThroughWallet().GetSwapTotals())
 		assert.Len(t, env.eventIDs(walletA), 2)
 	})
 

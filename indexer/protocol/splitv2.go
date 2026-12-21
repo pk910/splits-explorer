@@ -7,9 +7,9 @@ import (
 	"strconv"
 
 	"github.com/pk910/splits-explorer/indexer/abi"
-	"github.com/pk910/splits-explorer/indexer/account"
+	"github.com/pk910/splits-explorer/indexer/activity"
 	"github.com/pk910/splits-explorer/indexer/chain"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
 )
 
 // This file is the port of split-factory-v2.mapping.ts,
@@ -56,13 +56,11 @@ func argSplitParams(args abi.Args, name string) (*splitParams, error) {
 }
 
 // splitCreatedVariant is what distinguishes the SplitCreated handlers: the
-// factory's version and flow, and whether the event carries a salt.
+// factory's version and flow. The salt or nonce some of the events carry is
+// not kept.
 type splitCreatedVariant struct {
-	accountType spxpb.AccountType
+	accountType splitspb.AccountType
 	push        bool
-	// salted is true for SplitCreated(..., bytes32 salt). The variants
-	// without a fifth argument and with a nonce store no salt.
-	salted bool
 }
 
 // handleSplitCreated returns the handler of one SplitCreated variant. It is
@@ -90,35 +88,21 @@ func handleSplitCreated(variant splitCreatedVariant) applyFunc {
 			return err
 		}
 
-		var salt []byte
-
-		if variant.salted {
-			if salt, err = args.Bytes("salt"); err != nil {
-				return fmt.Errorf("protocol: SplitCreated: %w", err)
-			}
-		}
-
 		if err := r.createAccount(ctx, splitAddress, variant.accountType); err != nil {
 			return err
 		}
 
 		// "new Split(splitAddress)": a factory creates an address once.
-		previous, err := r.splitRecord(ctx, splitAddress)
-		if err != nil {
-			return err
-		}
-
-		split := &spxpb.Split{
+		split := &splitspb.Split{
 			Controller:        owner,
 			PendingController: zeroAddress,
-			DistributorFee:    account.AmountBytes(params.distributionIncentive),
-			Direction:         spxpb.DistributeDirection_DISTRIBUTE_DIRECTION_PULL,
+			DistributorFee:    amountBytes(params.distributionIncentive),
+			Direction:         splitspb.Direction_DIRECTION_PULL,
 			Creator:           owner,
-			Salt:              salt,
 		}
 
 		if variant.push {
-			split.Direction = spxpb.DistributeDirection_DISTRIBUTE_DIRECTION_PUSH
+			split.Direction = splitspb.Direction_DIRECTION_PUSH
 		}
 
 		// Once for split.controller and once for split.creator.
@@ -130,13 +114,13 @@ func handleSplitCreated(variant splitCreatedVariant) applyFunc {
 
 		r.saveSetSplitEvent(splitAddress, "create")
 
-		err = r.setRecipients(splitAddress, split, params.recipients, params.allocations,
+		err = r.setRecipients(ctx, splitAddress, params.recipients, params.allocations,
 			recipientHooks{
 				before: func(accountAddress []byte) error {
 					return r.createAndUpdateAccount(ctx, accountAddress)
 				},
-				added: func(recipient *spxpb.Recipient) {
-					r.saveSplitRecipientAddedEvent(splitAddress, recipient, params.totalAllocation)
+				added: func(entry *recipient) {
+					r.saveSplitRecipientAddedEvent(splitAddress, entry, params.totalAllocation)
 				},
 			})
 		if err != nil {
@@ -149,7 +133,7 @@ func handleSplitCreated(variant splitCreatedVariant) applyFunc {
 			return err
 		}
 
-		return r.saveSplit(ctx, splitAddress, previous, split)
+		return r.saveSplit(ctx, splitAddress, split)
 	}
 }
 
@@ -171,25 +155,22 @@ func handleSplitUpdated(ctx context.Context, r *logRun, args abi.Args) error {
 		return err
 	}
 
-	split, err := cloneSplit(previous)
-	if err != nil {
-		return err
-	}
+	split := clone(previous)
 
 	if err := r.updateAccount(ctx, splitAddress); err != nil {
 		return err
 	}
 
-	err = r.setRecipients(splitAddress, split, params.recipients, params.allocations,
+	err = r.setRecipients(ctx, splitAddress, params.recipients, params.allocations,
 		recipientHooks{
 			before: func(accountAddress []byte) error {
-				return r.createAccount(ctx, accountAddress, spxpb.AccountType_ACCOUNT_TYPE_USER)
+				return r.createAccount(ctx, accountAddress, typeUser)
 			},
-			added: func(recipient *spxpb.Recipient) {
-				r.saveSplitRecipientAddedEvent(splitAddress, recipient, params.totalAllocation)
+			added: func(entry *recipient) {
+				r.saveSplitRecipientAddedEvent(splitAddress, entry, params.totalAllocation)
 			},
-			removed: func(recipient *spxpb.Recipient) {
-				r.saveSplitRecipientRemovedEvent(splitAddress, recipient)
+			removed: func(entry *recipient) {
+				r.saveSplitRecipientRemovedEvent(splitAddress, entry)
 			},
 		})
 	if err != nil {
@@ -199,17 +180,17 @@ func handleSplitUpdated(ctx context.Context, r *logRun, args abi.Args) error {
 	// The original guards this with "split.distributorFee !== distributeFee",
 	// which compares two BigInt objects by reference and is always true: the
 	// event is written on every SplitUpdated, changed fee or not.
-	event := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_DISTRIBUTION_FEE_UPDATED,
+	event := r.newEvent(activity.DistributionFeeUpdated,
 		jointID(prefixDistributeFeeUpdated, r.txHash, r.logIdx), splitAddress)
 	event.event.UpstreamAccount = splitAddress
-	event.event.SetData(encodeData(
+	event.setData(
 		pair{"distributorFee", params.distributionIncentive.String()},
-	))
+	)
 	r.events.save(event)
 
-	split.DistributorFee = account.AmountBytes(params.distributionIncentive)
+	split.DistributorFee = amountBytes(params.distributionIncentive)
 
-	return r.saveSplit(ctx, splitAddress, previous, split)
+	return r.saveSplit(ctx, splitAddress, split)
 }
 
 // handleSplitDistributed is handleSplitDistributed of
@@ -244,12 +225,15 @@ func handleSplitDistributed(ctx context.Context, r *logRun, args abi.Args) error
 		return err
 	}
 
-	recipients := loadRecipients(splitAddress, split)
+	recipients, err := r.loadRecipients(ctx, splitAddress)
+	if err != nil {
+		return err
+	}
 
 	// getTotalAllocation: the sum of the stored allocations.
 	totalAllocation := new(big.Int)
 	for _, recipient := range recipients {
-		totalAllocation.Add(totalAllocation, amountOf(recipient.GetOwnership()))
+		totalAllocation.Add(totalAllocation, amountOf(recipient.ownership))
 	}
 
 	if err := r.saveToken(ctx, token); err != nil {
@@ -279,7 +263,7 @@ func handleSplitDistributed(ctx context.Context, r *logRun, args abi.Args) error
 		amount.Sub(amount, distributorAmount)
 
 		if !isZeroAddress(distributor) {
-			err := r.createAccount(ctx, distributor, spxpb.AccountType_ACCOUNT_TYPE_USER)
+			err := r.createAccount(ctx, distributor, typeUser)
 			if err != nil {
 				return err
 			}
@@ -293,10 +277,10 @@ func handleSplitDistributed(ctx context.Context, r *logRun, args abi.Args) error
 	}
 
 	for _, recipient := range recipients {
-		recipientAmount := new(big.Int).Mul(amount, amountOf(recipient.GetOwnership()))
+		recipientAmount := new(big.Int).Mul(amount, amountOf(recipient.ownership))
 		recipientAmount.Quo(recipientAmount, totalAllocation)
 
-		r.saveReceiveDistributionEvent(splitAddress, recipient.GetAccount(), token, recipientAmount)
+		r.saveReceiveDistributionEvent(splitAddress, recipient.account, token, recipientAmount)
 
 		// Not ported: for a push split the original goes on with
 		//
@@ -306,10 +290,9 @@ func handleSplitDistributed(ctx context.Context, r *logRun, args abi.Args) error
 		// (split-wallet-v2.mapping.ts, lines 340 and 341). recipient.id is
 		// the SplitRecipient entity's id, "{split}-{recipient}-{idx}", not
 		// an account, so these rows hang on an account that does not exist
-		// and nothing in the old explorer could read them. They are not
-		// stored; the importer skips the
-		// same rows of the dump. In the pull flow the earnings follow from
-		// the warehouse's Transfer events.
+		// and no page ever showed them. They are not stored; the importer
+		// skips the same rows of the dump. In the pull flow the earnings
+		// follow from the warehouse's Transfer events.
 	}
 
 	return nil
@@ -332,13 +315,13 @@ func handleOwnershipTransferred(ctx context.Context, r *logRun, args abi.Args) e
 		return err
 	}
 
-	event := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_OWNERSHIP_TRANSFERRED,
+	event := r.newEvent(activity.OwnershipTransferred,
 		jointID(prefixOwnershipTransferred, r.txHash, r.logIdx), splitAddress)
 	event.event.UpstreamAccount = splitAddress
-	event.event.SetData(encodeData(
+	event.setData(
 		pair{"oldOwner", hexAddress(oldOwner)},
 		pair{"newOwner", hexAddress(newOwner)},
-	))
+	)
 
 	if err := r.createAndUpdateAccount(ctx, newOwner); err != nil {
 		return err
@@ -353,14 +336,11 @@ func handleOwnershipTransferred(ctx context.Context, r *logRun, args abi.Args) e
 		return err
 	}
 
-	split, err := cloneSplit(previous)
-	if err != nil {
-		return err
-	}
+	split := clone(previous)
 
 	split.Controller = newOwner
 
-	return r.saveSplit(ctx, splitAddress, previous, split)
+	return r.saveSplit(ctx, splitAddress, split)
 }
 
 // handleSetPaused is handleSetPaused of split-wallet-v2.mapping.ts.
@@ -374,9 +354,9 @@ func handleSetPaused(ctx context.Context, r *logRun, args abi.Args) error {
 		return fmt.Errorf("protocol: SetPaused: %w", err)
 	}
 
-	event := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_DISTRIBUTION_PAUSED,
+	event := r.newEvent(activity.DistributionPaused,
 		jointID(prefixDistributionPaused, r.txHash, r.logIdx), splitAddress)
-	event.event.SetData(encodeData(pair{"paused", strconv.FormatBool(paused)}))
+	event.setData(pair{"paused", strconv.FormatBool(paused)})
 	r.events.save(event)
 
 	previous, err := r.getSplit(ctx, splitAddress)
@@ -384,14 +364,11 @@ func handleSetPaused(ctx context.Context, r *logRun, args abi.Args) error {
 		return err
 	}
 
-	split, err := cloneSplit(previous)
-	if err != nil {
-		return err
-	}
+	split := clone(previous)
 
 	split.Paused = paused
 
-	return r.saveSplit(ctx, splitAddress, previous, split)
+	return r.saveSplit(ctx, splitAddress, split)
 }
 
 // handleExecCalls is handleExecCalls of split-wallet-v2.mapping.ts.
@@ -416,12 +393,12 @@ func handleExecCalls(_ context.Context, r *logRun, args abi.Args) error {
 		return err
 	}
 
-	event := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_WALLET_EXEC_CALL,
+	event := r.newEvent(activity.WalletExecCall,
 		jointID(prefixWalletExecCall, r.txHash, r.logIdx), wallet)
 	event.event.UpstreamAccount = wallet
-	event.event.Calls = make([]*spxpb.Call, 0, len(calls))
+	event.event.Calls = make([]activity.Call, 0, len(calls))
 
-	for i, item := range calls {
+	for _, item := range calls {
 		call, err := sliceValue(item, "call")
 		if err != nil {
 			return err
@@ -446,11 +423,8 @@ func handleExecCalls(_ context.Context, r *logRun, args abi.Args) error {
 			return fmt.Errorf("protocol: ExecCalls: call.data is not bytes (%T)", call[2])
 		}
 
-		event.event.Calls = append(event.event.Calls, &spxpb.Call{
-			Idx:   uint32(i),
-			To:    to,
-			Data:  data,
-			Value: account.AmountBytes(amount),
+		event.event.Calls = append(event.event.Calls, activity.Call{
+			To: to, Data: data, Value: amountBytes(amount),
 		})
 	}
 

@@ -9,12 +9,11 @@ import (
 	"slices"
 	"sort"
 
-	"google.golang.org/protobuf/proto"
-
 	"github.com/pk910/splits-explorer/indexer/abi"
-	"github.com/pk910/splits-explorer/indexer/account"
+	"github.com/pk910/splits-explorer/indexer/activity"
 	"github.com/pk910/splits-explorer/indexer/chain"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/ledger"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
 )
 
 // This file is the port of liquid-split.mapping.ts: liquid splits, whose
@@ -223,20 +222,12 @@ func handleCreateLiquidSplit(ctx context.Context, r *logRun, args abi.Args) erro
 		return err
 	}
 
-	split, err := cloneSplit(previous)
+	err = r.setParent(ctx, payoutSplit, splitspb.ParentKind_PARENT_KIND_LIQUID_SPLIT)
 	if err != nil {
 		return err
 	}
 
-	split.Parent = spxpb.ParentEntityType_PARENT_ENTITY_TYPE_LIQUID_SPLIT
-
-	if err := r.saveSplit(ctx, payoutSplit, previous, split); err != nil {
-		return err
-	}
-
-	_, err = r.handleLiquidSplitCreation(ctx, liquidSplit, terms, liquidSplitOrigin{})
-
-	return err
+	return r.handleLiquidSplitCreation(ctx, liquidSplit, terms, liquidSplitOrigin{})
 }
 
 // ScratchCallCreatedSplits is the scratch key under which the handlers of
@@ -316,10 +307,8 @@ func handleCreateLiquidSplitClone(ctx context.Context, r *logRun, args abi.Args)
 		return err
 	}
 
-	_, err = r.handleLiquidSplitCreation(ctx, liquidSplit, terms,
+	return r.handleLiquidSplitCreation(ctx, liquidSplit, terms,
 		liquidSplitOrigin{factoryGenerated: true})
-
-	return err
 }
 
 // liquidSplitOrigin is isFactoryGenerated and isChaosSplit of
@@ -330,81 +319,289 @@ type liquidSplitOrigin struct {
 }
 
 // handleLiquidSplitCreation is handleLiquidSplitCreation of
-// liquid-split.mapping.ts, with the contract read done by the caller. It
-// returns the liquid split as it is stored.
+// liquid-split.mapping.ts, with the contract read done by the caller.
 func (r *logRun) handleLiquidSplitCreation(
 	ctx context.Context,
 	address []byte,
 	terms *liquidSplitTerms,
 	origin liquidSplitOrigin,
-) (*spxpb.LiquidSplit, error) {
-	const typ = spxpb.AccountType_ACCOUNT_TYPE_LIQUID_SPLIT
+) error {
+	const typ = splitspb.AccountType_ACCOUNT_TYPE_LIQUID_SPLIT
 
 	if err := r.createAccount(ctx, address, typ); err != nil {
-		return nil, err
+		return err
 	}
 
-	previous, err := r.liquidSplitRecord(ctx, address)
+	account, err := r.account(ctx, address)
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	// "new LiquidSplit(id)" and save() write the columns the handler sets;
-	// an entity that exists already (the event came twice) keeps the rest,
-	// and its holders, which are entities of their own.
-	next := &spxpb.LiquidSplit{}
+	// an entity that exists already (the event came twice) keeps its
+	// holders, which are entities of their own.
+	previous := account.LiquidSplit()
+	next := &splitspb.LiquidSplit{
+		FactoryCreated: origin.factoryGenerated,
+		DistributorFee: amountBytes(terms.distributorFee),
+		Split:          append([]byte(nil), terms.payoutSplit...),
+	}
 
-	if previous != nil {
-		if next, err = cloneLiquidSplit(previous); err != nil {
-			return nil, err
+	if err := r.setSettings(ctx, account, next); err != nil {
+		return err
+	}
+
+	if previous == nil || !bytes.Equal(previous.GetSplit(), next.GetSplit()) {
+		if err := r.linkLiquidSplit(ctx, account, previous.GetSplit()); err != nil {
+			return err
 		}
 	}
 
-	next.FactoryGenerated = origin.factoryGenerated
-	next.DistributorFee = account.AmountBytes(terms.distributorFee)
-	next.Split = append([]byte(nil), terms.payoutSplit...)
-
-	if err := r.saveLiquidSplit(ctx, address, previous, next); err != nil {
-		return nil, err
-	}
-
 	// "LiquidSplitTemplate.create(address)". Chaos is a fixed contract: its
-	// events arrive anyway, and it is a contract of the registry only.
+	// events arrive anyway, and it is a contract of the catalog only.
 	kind := chain.KindLiquidSplit
 	if origin.chaos {
 		kind = chain.KindUnknown
 	}
 
 	if err := r.trackContract(ctx, address, kind, typ); err != nil {
-		return nil, err
+		return err
 	}
 
-	r.events.save(r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_CREATE_LIQUID_SPLIT,
+	r.events.save(r.newEvent(activity.CreateLiquidSplit,
 		jointID(prefixCreateLiquidSplit, r.txHash, r.logIdx), address))
 
-	return next, nil
+	return nil
 }
 
-// liquidSplitRecord is LiquidSplit.load.
-func (r *logRun) liquidSplitRecord(
-	ctx context.Context,
-	address []byte,
-) (*spxpb.LiquidSplit, error) {
-	file, err := r.file(ctx, address)
-	if err != nil {
-		return nil, err
+// A liquid split and the split behind it carry something of each other:
+// the split names the liquid split, the liquid split's totals hold as
+// distributed what the split distributed, and its member list says what
+// each address earned from the split. Once the two are linked, every
+// distribution of the split and every amount earned from it is added to
+// both (updateDistributionAmount, addContractEarnings). The functions below
+// make the link, at the log that brings the two together.
+
+// linkLiquidSplit links a liquid split that is new, or names another split
+// than before, with the split behind it. A split it named before no longer
+// names it. A split that does not exist yet is linked when it is created
+// (linkNewSplit): a liquid split of the factory exists before its split.
+func (r *logRun) linkLiquidSplit(ctx context.Context, liquid *ledger.Account, before []byte) error {
+	if len(before) == addressSize {
+		old, err := r.account(ctx, before)
+		if err != nil {
+			return err
+		}
+
+		if split := old.Split(); split != nil && bytes.Equal(split.GetLiquidSplit(), liquid.Address()) {
+			unnamed := clone(split)
+			unnamed.LiquidSplit = nil
+
+			if err := r.setSettings(ctx, old, unnamed); err != nil {
+				return err
+			}
+		}
 	}
 
-	return file.State().LiquidSplit(), nil
+	behind := liquid.LiquidSplit().GetSplit()
+	if len(behind) != addressSize {
+		return nil
+	}
+
+	payout, err := r.account(ctx, behind)
+	if err != nil {
+		return err
+	}
+
+	if payout.Split() == nil {
+		if len(before) != addressSize {
+			return nil
+		}
+
+		// Nothing behind it yet: what it carried of the split it named
+		// before goes.
+		if err := r.copyDistributed(ctx, liquid, payout); err != nil {
+			return err
+		}
+
+		return r.copyEarned(ctx, liquid, payout)
+	}
+
+	return r.link(ctx, liquid, payout)
+}
+
+// linkNewSplit links a split that is new with the liquid split that
+// controls it and names it as the split behind it.
+func (r *logRun) linkNewSplit(ctx context.Context, payout *ledger.Account) error {
+	split := payout.Split()
+	if len(split.GetLiquidSplit()) > 0 || len(split.GetController()) != addressSize ||
+		isZeroAddress(split.GetController()) {
+		return nil
+	}
+
+	controller, err := r.account(ctx, split.GetController())
+	if err != nil {
+		return err
+	}
+
+	if !bytes.Equal(controller.LiquidSplit().GetSplit(), payout.Address()) {
+		return nil
+	}
+
+	return r.link(ctx, controller, payout)
+}
+
+// link gives a liquid split and the split behind it what they carry of
+// each other as it stands now: the split the liquid split's address, the
+// liquid split the split's distributed sums and what the split's list says
+// each address earned, and nothing of another split.
+func (r *logRun) link(ctx context.Context, liquid, payout *ledger.Account) error {
+	named := clone(payout.Split())
+	named.LiquidSplit = liquid.Address()
+
+	if err := r.setSettings(ctx, payout, named); err != nil {
+		return err
+	}
+
+	if err := r.copyDistributed(ctx, liquid, payout); err != nil {
+		return err
+	}
+
+	return r.copyEarned(ctx, liquid, payout)
+}
+
+// copyDistributed makes the distributed sums of a liquid split those of
+// the split behind it.
+func (r *logRun) copyDistributed(ctx context.Context, liquid, payout *ledger.Account) error {
+	fail := func(account *ledger.Account, err error) error {
+		return fmt.Errorf("protocol: totals of %s: %w", hexAddress(account.Address()), err)
+	}
+
+	theirs, err := payout.Totals(ctx)
+	if err != nil {
+		return fail(payout, err)
+	}
+
+	want := make(map[string][]byte, len(theirs))
+	for _, total := range theirs {
+		want[string(payout.TokenAddress(total.GetToken()))] = total.GetDistributed()
+	}
+
+	ours, err := liquid.Totals(ctx)
+	if err != nil {
+		return fail(liquid, err)
+	}
+
+	tokens := make([][]byte, 0, len(ours)+len(theirs))
+
+	for _, total := range ours {
+		token := liquid.TokenAddress(total.GetToken())
+		tokens = append(tokens, token)
+
+		if len(want[string(token)]) == 0 {
+			delete(want, string(token))
+		}
+	}
+
+	// A sum the liquid split has no total for yet; without a distribution
+	// there is nothing to carry.
+	for _, total := range theirs {
+		token := payout.TokenAddress(total.GetToken())
+		if held, _ := liquid.Total(ctx, token); held == nil && len(total.GetDistributed()) > 0 {
+			tokens = append(tokens, token)
+		}
+	}
+
+	for _, token := range tokens {
+		distributed := want[string(token)]
+
+		err := liquid.UpdateTotal(ctx, token, r.log.Block, func(total *splitspb.Total) {
+			total.Distributed = distributed
+		})
+		if err != nil {
+			return fail(liquid, err)
+		}
+	}
+
+	return nil
+}
+
+// earnedKey names what an address earned in a token.
+type earnedKey struct {
+	address, token string
+}
+
+// copyEarned makes what the member list of a liquid split says each address
+// earned that of the list of the split behind it.
+func (r *logRun) copyEarned(ctx context.Context, liquid, payout *ledger.Account) error {
+	fail := func(account *ledger.Account, err error) error {
+		return fmt.Errorf("protocol: members of %s: %w", hexAddress(account.Address()), err)
+	}
+
+	theirs, err := payout.Members(ctx)
+	if err != nil {
+		return fail(payout, err)
+	}
+
+	type entry struct {
+		key         earnedKey
+		accountType splitspb.AccountType
+		amount      *splitspb.TokenAmount
+	}
+
+	want := make(map[earnedKey]struct{}, len(theirs))
+	entries := make([]entry, 0, len(theirs))
+
+	for _, member := range theirs {
+		for _, amount := range member.GetEarned() {
+			key := earnedKey{string(member.GetAddress()), string(payout.TokenAddress(amount.GetToken()))}
+			want[key] = struct{}{}
+
+			entries = append(entries, entry{key: key, accountType: member.GetType(), amount: amount})
+		}
+	}
+
+	ours, err := liquid.Members(ctx)
+	if err != nil {
+		return fail(liquid, err)
+	}
+
+	// What the list holds of a split it named before is no longer earned
+	// from the split behind it.
+	for _, member := range ours {
+		for _, amount := range member.GetEarned() {
+			key := earnedKey{string(member.GetAddress()), string(liquid.TokenAddress(amount.GetToken()))}
+			if _, carried := want[key]; carried || len(amount.GetAmount()) == 0 {
+				continue
+			}
+
+			entries = append(entries, entry{
+				key: key, accountType: member.GetType(), amount: &splitspb.TokenAmount{},
+			})
+		}
+	}
+
+	for _, e := range entries {
+		err := liquid.UpdateEarned(ctx, []byte(e.key.address), []byte(e.key.token), e.accountType,
+			func(stored *splitspb.TokenAmount) {
+				stored.Amount, stored.Negative = e.amount.GetAmount(), e.amount.GetNegative()
+			})
+		if err != nil {
+			return fail(liquid, err)
+		}
+	}
+
+	return nil
 }
 
 // getLiquidSplit is getLiquidSplit of helpers.ts.
-func (r *logRun) getLiquidSplit(ctx context.Context, address []byte) (*spxpb.LiquidSplit, error) {
-	record, err := r.liquidSplitRecord(ctx, address)
+func (r *logRun) getLiquidSplit(ctx context.Context, address []byte) (*splitspb.LiquidSplit, error) {
+	account, err := r.account(ctx, address)
 	if err != nil {
 		return nil, err
 	}
 
+	record := account.LiquidSplit()
 	if record == nil {
 		return nil, fmt.Errorf("%w: %s", ErrNoLiquidSplit, hexAddress(address))
 	}
@@ -412,90 +609,80 @@ func (r *logRun) getLiquidSplit(ctx context.Context, address []byte) (*spxpb.Liq
 	return record, nil
 }
 
-func cloneLiquidSplit(liquidSplit *spxpb.LiquidSplit) (*spxpb.LiquidSplit, error) {
-	clone, ok := proto.Clone(liquidSplit).(*spxpb.LiquidSplit)
-	if !ok {
-		return nil, errors.New("protocol: liquid split clone has the wrong type")
+// holder is a Holder entity: a current member of a liquid split.
+type holder struct {
+	account   []byte
+	ownership *big.Int
+}
+
+// holders are the Holder entities of a liquid split while a handler works
+// on them, ordered by address.
+type holders struct {
+	entries []*holder
+}
+
+// loadHolders is "liquidSplit.holders.load()".
+func (r *logRun) loadHolders(ctx context.Context, address []byte) (*holders, error) {
+	members, err := r.currentMembers(ctx, address)
+	if err != nil {
+		return nil, err
 	}
 
-	return clone, nil
+	list := &holders{entries: make([]*holder, 0, len(members)+2)}
+
+	for _, member := range members {
+		list.entries = append(list.entries, &holder{
+			account: member.GetAddress(), ownership: amountOf(member.GetShare()),
+		})
+	}
+
+	list.sort()
+
+	return list, nil
 }
 
-// liquidSplitRowEqual compares the columns of the LiquidSplit entity itself;
-// holders are entities of their own.
-func liquidSplitRowEqual(a, b *spxpb.LiquidSplit) bool {
-	return a.GetParent() == b.GetParent() &&
-		bytes.Equal(a.GetDistributorFee(), b.GetDistributorFee()) &&
-		bytes.Equal(a.GetSplit(), b.GetSplit()) &&
-		a.GetFactoryGenerated() == b.GetFactoryGenerated()
-}
-
-// saveLiquidSplit stores a liquid split with its holders.
-//
-// previous is the liquid split as the handler loaded it, nil for a new one.
-// Holders are compared between the two: a holder that is new or has another
-// ownership takes the log's block as its since_block, and a holder that ends
-// the handler as it began keeps its block, whatever happened in between.
-// That is the row's history in the Postgres dump: graph-node writes a new
-// version of a Holder entity only if the entity differs from the stored one,
-// and the importer puts the lower bound of the open row's block_range into
-// since_block. The HOLDER relations take their since_block from the
-// holders; they are derived when the batch ends (copies.Finish).
-func (r *logRun) saveLiquidSplit(
-	ctx context.Context,
-	address []byte,
-	previous, next *spxpb.LiquidSplit,
-) error {
-	// The importer stores holders ordered by address.
-	sort.SliceStable(next.Holders, func(i, j int) bool {
-		return bytes.Compare(next.Holders[i].GetAccount(), next.Holders[j].GetAccount()) < 0
+func (h *holders) sort() {
+	sort.SliceStable(h.entries, func(i, j int) bool {
+		return bytes.Compare(h.entries[i].account, h.entries[j].account) < 0
 	})
+}
 
-	if previous == nil || !liquidSplitRowEqual(previous, next) {
-		next.ChangedBlock = r.log.Block
-	}
-
-	// A holder that was removed and added again in between is a new entry
-	// in next; if it ends as it began it is the stored one all the same.
-	for i, holder := range next.GetHolders() {
-		before := findHolder(previous, holder.GetAccount())
-
-		switch {
-		case before == nil || !bytes.Equal(before.GetOwnership(), holder.GetOwnership()):
-			holder.SinceBlock = r.log.Block
-		case !proto.Equal(before, holder):
-			kept, err := cloneRecord(before)
-			if err != nil {
-				return err
-			}
-
-			next.Holders[i] = kept
+// find returns the holder entry of an account, or nil.
+func (h *holders) find(accountAddress []byte) *holder {
+	for _, entry := range h.entries {
+		if bytes.Equal(entry.account, accountAddress) {
+			return entry
 		}
 	}
 
-	if previous != nil && proto.Equal(previous, next) {
-		return nil
+	return nil
+}
+
+// saveHolders stores the holders as the current members of the liquid
+// split. A holder's share is its ownership; holders have no position. A
+// list equal to the stored one is not written again.
+func (r *logRun) saveHolders(ctx context.Context, address []byte, list *holders) error {
+	list.sort()
+
+	members := make([]*splitspb.Member, 0, len(list.entries))
+
+	for _, entry := range list.entries {
+		memberType, err := r.accountType(ctx, entry.account)
+		if err != nil {
+			return err
+		}
+
+		members = append(members, &splitspb.Member{
+			Address: entry.account, Type: memberType, Share: amountBytes(entry.ownership),
+		})
 	}
 
-	file, err := r.file(ctx, address)
+	account, err := r.account(ctx, address)
 	if err != nil {
 		return err
 	}
 
-	file.Set(&spxpb.StateRecord{Record: &spxpb.StateRecord_LiquidSplit{LiquidSplit: next}})
-
-	return nil
-}
-
-// findHolder returns a liquid split's holder entry of an account, or nil.
-func findHolder(liquidSplit *spxpb.LiquidSplit, accountAddress []byte) *spxpb.Holder {
-	for _, holder := range liquidSplit.GetHolders() {
-		if bytes.Equal(holder.GetAccount(), accountAddress) {
-			return holder
-		}
-	}
-
-	return nil
+	return r.setMembers(ctx, account, members)
 }
 
 // getHolder is getHolder of liquid-split.mapping.ts: it returns the holder's
@@ -503,15 +690,14 @@ func findHolder(liquidSplit *spxpb.LiquidSplit, accountAddress []byte) *spxpb.Ho
 // creates.
 func (r *logRun) getHolder(
 	ctx context.Context,
-	liquidSplit *spxpb.LiquidSplit,
+	list *holders,
 	accountAddress []byte,
 ) (*big.Int, error) {
-	if holder := findHolder(liquidSplit, accountAddress); holder != nil {
-		return amountOf(holder.GetOwnership()), nil
+	if entry := list.find(accountAddress); entry != nil {
+		return new(big.Int).Set(entry.ownership), nil
 	}
 
-	err := r.createAccount(ctx, accountAddress, spxpb.AccountType_ACCOUNT_TYPE_USER)
-	if err != nil {
+	if err := r.createAccount(ctx, accountAddress, typeUser); err != nil {
 		return nil, err
 	}
 
@@ -520,27 +706,22 @@ func (r *logRun) getHolder(
 
 // setHolderOwnership is holder.ownership = value and holder.save(): the
 // holder is stored with the value, zero included.
-func setHolderOwnership(
-	liquidSplit *spxpb.LiquidSplit,
-	accountAddress []byte,
-	ownership *big.Int,
-) error {
+func setHolderOwnership(list *holders, accountAddress []byte, ownership *big.Int) error {
 	// The ownership is a share of the supply. A negative one would need a
-	// transfer of more than the sender has, and the record has no sign.
+	// transfer of more than the sender has, and a share has no sign.
 	if ownership.Sign() < 0 {
 		return fmt.Errorf("protocol: holder %s gets a negative ownership %s",
 			hexAddress(accountAddress), ownership)
 	}
 
-	if holder := findHolder(liquidSplit, accountAddress); holder != nil {
-		holder.Ownership = account.AmountBytes(ownership)
+	if entry := list.find(accountAddress); entry != nil {
+		entry.ownership = ownership
 
 		return nil
 	}
 
-	liquidSplit.Holders = append(liquidSplit.Holders, &spxpb.Holder{
-		Account:   append([]byte(nil), accountAddress...),
-		Ownership: account.AmountBytes(ownership),
+	list.entries = append(list.entries, &holder{
+		account: append([]byte(nil), accountAddress...), ownership: ownership,
 	})
 
 	return nil
@@ -548,17 +729,13 @@ func setHolderOwnership(
 
 // updateHolderOwnership is updateHolderOwnership of liquid-split.mapping.ts:
 // a holder whose ownership becomes zero is removed.
-func updateHolderOwnership(
-	liquidSplit *spxpb.LiquidSplit,
-	accountAddress []byte,
-	ownership *big.Int,
-) error {
+func updateHolderOwnership(list *holders, accountAddress []byte, ownership *big.Int) error {
 	if ownership.Sign() != 0 {
-		return setHolderOwnership(liquidSplit, accountAddress, ownership)
+		return setHolderOwnership(list, accountAddress, ownership)
 	}
 
-	liquidSplit.Holders = slices.DeleteFunc(liquidSplit.GetHolders(), func(holder *spxpb.Holder) bool {
-		return bytes.Equal(holder.GetAccount(), accountAddress)
+	list.entries = slices.DeleteFunc(list.entries, func(entry *holder) bool {
+		return bytes.Equal(entry.account, accountAddress)
 	})
 
 	return nil
@@ -570,7 +747,7 @@ func updateHolderOwnership(
 // other. The zero address (mint, burn) is not a holder.
 func (r *logRun) moveFactoryOwnership(
 	ctx context.Context,
-	liquidSplit *spxpb.LiquidSplit,
+	list *holders,
 	from, to []byte,
 	amount *big.Int,
 ) error {
@@ -578,24 +755,24 @@ func (r *logRun) moveFactoryOwnership(
 	share.Quo(share, factoryGeneratedTotalSupply)
 
 	if !isZeroAddress(from) {
-		ownership, err := r.getHolder(ctx, liquidSplit, from)
+		ownership, err := r.getHolder(ctx, list, from)
 		if err != nil {
 			return err
 		}
 
-		err = updateHolderOwnership(liquidSplit, from, ownership.Sub(ownership, share))
+		err = updateHolderOwnership(list, from, ownership.Sub(ownership, share))
 		if err != nil {
 			return err
 		}
 	}
 
 	if !isZeroAddress(to) {
-		ownership, err := r.getHolder(ctx, liquidSplit, to)
+		ownership, err := r.getHolder(ctx, list, to)
 		if err != nil {
 			return err
 		}
 
-		err = updateHolderOwnership(liquidSplit, to, ownership.Add(ownership, share))
+		err = updateHolderOwnership(list, to, ownership.Add(ownership, share))
 		if err != nil {
 			return err
 		}
@@ -612,17 +789,17 @@ func (r *logRun) moveFactoryOwnership(
 // This value is NOT a constant: it is the holder's balance over the supply.
 // The subgraph read it at the block of the transfer, the indexer reads it at
 // the latest block. When the indexer follows the chain head the two agree up
-// to the distance to the head (the indexer reads finalized blocks only). When it replays
-// history they differ in between: every transfer stores the holder's share
-// of today, not of then. The end is the same in the usual case, because the
+// to the distance to the head (the indexer reads finalized blocks only).
+// When it replays history they differ in between: every transfer stores the
+// holder's share of today, not of then. The end is the same in the usual case, because the
 // last event that touches a holder stores its final share in both: a share
 // changes only with a transfer of the holder (which is such an event) or with
 // a mint or burn (which updates every holder). What can stay different after
 // a replay:
 //
-//   - since_block of a HOLDER relation: it is the block of the first event
-//     that stored the final share, which with today's values is earlier than
-//     in the dump;
+//   - the block a holder's role begins in, for a holder that held nothing
+//     at one of its transfers and holds something today: with today's
+//     values the role begins at that transfer and not at a later one;
 //   - a holder whose share is zero today but was not at its last event in a
 //     contract that changes balances without the events handled here;
 //   - a contract whose answer does not depend on its transfers at all.
@@ -645,10 +822,10 @@ func (r *logRun) scaledPercentBalanceOf(
 func (r *logRun) refreshHolder(
 	ctx context.Context,
 	address []byte,
-	liquidSplit *spxpb.LiquidSplit,
+	list *holders,
 	accountAddress []byte,
 ) error {
-	if _, err := r.getHolder(ctx, liquidSplit, accountAddress); err != nil {
+	if _, err := r.getHolder(ctx, list, accountAddress); err != nil {
 		return err
 	}
 
@@ -657,7 +834,7 @@ func (r *logRun) refreshHolder(
 		return err
 	}
 
-	return updateHolderOwnership(liquidSplit, accountAddress, ownership)
+	return updateHolderOwnership(list, accountAddress, ownership)
 }
 
 // updateHolderOwnershipNonFactoryLiquidSplit is the function of that name in
@@ -667,7 +844,7 @@ func (r *logRun) refreshHolder(
 func (r *logRun) updateHolderOwnershipNonFactoryLiquidSplit(
 	ctx context.Context,
 	address []byte,
-	liquidSplit *spxpb.LiquidSplit,
+	list *holders,
 	from, to []byte,
 ) error {
 	for _, side := range [][]byte{from, to} {
@@ -675,7 +852,7 @@ func (r *logRun) updateHolderOwnershipNonFactoryLiquidSplit(
 			continue
 		}
 
-		if err := r.refreshHolder(ctx, address, liquidSplit, side); err != nil {
+		if err := r.refreshHolder(ctx, address, list, side); err != nil {
 			return err
 		}
 	}
@@ -686,17 +863,17 @@ func (r *logRun) updateHolderOwnershipNonFactoryLiquidSplit(
 
 	// "liquidSplit.holders.load()". These holders are saved directly: one
 	// whose share is zero stays, with zero.
-	for _, holder := range liquidSplit.GetHolders() {
-		if bytes.Equal(holder.GetAccount(), from) || bytes.Equal(holder.GetAccount(), to) {
+	for _, entry := range append([]*holder(nil), list.entries...) {
+		if bytes.Equal(entry.account, from) || bytes.Equal(entry.account, to) {
 			continue
 		}
 
-		ownership, err := r.scaledPercentBalanceOf(ctx, address, holder.GetAccount())
+		ownership, err := r.scaledPercentBalanceOf(ctx, address, entry.account)
 		if err != nil {
 			return err
 		}
 
-		if err := setHolderOwnership(liquidSplit, holder.GetAccount(), ownership); err != nil {
+		if err := setHolderOwnership(list, entry.account, ownership); err != nil {
 			return err
 		}
 	}
@@ -709,27 +886,27 @@ func (r *logRun) updateHolderOwnershipNonFactoryLiquidSplit(
 func (r *logRun) transfer1155(ctx context.Context, from, to []byte, amount *big.Int) error {
 	address := r.log.Address
 
-	previous, err := r.getLiquidSplit(ctx, address)
+	liquidSplit, err := r.getLiquidSplit(ctx, address)
 	if err != nil {
 		return err
 	}
 
-	liquidSplit, err := cloneLiquidSplit(previous)
+	list, err := r.loadHolders(ctx, address)
 	if err != nil {
 		return err
 	}
 
-	if liquidSplit.GetFactoryGenerated() {
-		err = r.moveFactoryOwnership(ctx, liquidSplit, from, to, amount)
+	if liquidSplit.GetFactoryCreated() {
+		err = r.moveFactoryOwnership(ctx, list, from, to, amount)
 	} else {
-		err = r.updateHolderOwnershipNonFactoryLiquidSplit(ctx, address, liquidSplit, from, to)
+		err = r.updateHolderOwnershipNonFactoryLiquidSplit(ctx, address, list, from, to)
 	}
 
 	if err != nil {
 		return err
 	}
 
-	if err := r.saveLiquidSplit(ctx, address, previous, liquidSplit); err != nil {
+	if err := r.saveHolders(ctx, address, list); err != nil {
 		return err
 	}
 
@@ -811,23 +988,23 @@ func handleTransfer721(ctx context.Context, r *logRun, args abi.Args) error {
 	address := r.log.Address
 
 	// The original dereferences LiquidSplit.load(id) only for a mint or
-	// burn; the event comes from a followed contract, so the record exists.
-	previous, err := r.getLiquidSplit(ctx, address)
+	// burn; the event comes from a followed contract, so the liquid split
+	// exists.
+	if _, err := r.getLiquidSplit(ctx, address); err != nil {
+		return err
+	}
+
+	list, err := r.loadHolders(ctx, address)
 	if err != nil {
 		return err
 	}
 
-	liquidSplit, err := cloneLiquidSplit(previous)
+	err = r.updateHolderOwnershipNonFactoryLiquidSplit(ctx, address, list, from, to)
 	if err != nil {
 		return err
 	}
 
-	err = r.updateHolderOwnershipNonFactoryLiquidSplit(ctx, address, liquidSplit, from, to)
-	if err != nil {
-		return err
-	}
-
-	if err := r.saveLiquidSplit(ctx, address, previous, liquidSplit); err != nil {
+	if err := r.saveHolders(ctx, address, list); err != nil {
 		return err
 	}
 
@@ -888,25 +1065,24 @@ func handleTransferChaos721(ctx context.Context, r *logRun, args abi.Args) error
 
 	address := r.log.Address
 
-	previous, err := r.liquidSplitRecord(ctx, address)
+	created, err := r.isLiquidSplit(ctx, address)
 	if err != nil {
 		return err
 	}
 
-	if previous == nil {
+	if !created {
 		terms, err := r.readLiquidSplitTerms(ctx, address)
 		if err != nil {
 			return err
 		}
 
-		previous, err = r.handleLiquidSplitCreation(ctx, address, terms,
-			liquidSplitOrigin{chaos: true})
+		err = r.handleLiquidSplitCreation(ctx, address, terms, liquidSplitOrigin{chaos: true})
 		if err != nil {
 			return err
 		}
 	}
 
-	liquidSplit, err := cloneLiquidSplit(previous)
+	list, err := r.loadHolders(ctx, address)
 	if err != nil {
 		return err
 	}
@@ -916,7 +1092,7 @@ func handleTransferChaos721(ctx context.Context, r *logRun, args abi.Args) error
 			continue
 		}
 
-		if _, err := r.getHolder(ctx, liquidSplit, side); err != nil {
+		if _, err := r.getHolder(ctx, list, side); err != nil {
 			return err
 		}
 
@@ -928,12 +1104,12 @@ func handleTransferChaos721(ctx context.Context, r *logRun, args abi.Args) error
 		ownership := balance.Mul(balance, chaosMultiplier)
 		ownership.Quo(ownership, chaosTotalSupply)
 
-		if err := updateHolderOwnership(liquidSplit, side, ownership); err != nil {
+		if err := updateHolderOwnership(list, side, ownership); err != nil {
 			return err
 		}
 	}
 
-	if err := r.saveLiquidSplit(ctx, address, previous, liquidSplit); err != nil {
+	if err := r.saveHolders(ctx, address, list); err != nil {
 		return err
 	}
 
@@ -948,37 +1124,27 @@ func handleTransferChaos721(ctx context.Context, r *logRun, args abi.Args) error
 func (r *logRun) saveTransferEvents(liquidSplit, from, to []byte, amount *big.Int) {
 	id := jointID(prefixNFTTransfer, r.txHash, r.logIdx)
 
-	event := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_NFT_TRANSFER, id, liquidSplit)
-	event.event.SetData(encodeData(
+	event := r.newEvent(activity.NFTTransfer, id, liquidSplit)
+	event.setData(
 		pair{"transferType", transferType(from)},
 		pair{"amount", amount.String()},
-	))
+	)
 	r.events.save(event)
 
 	if !isZeroAddress(to) {
-		added := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_NFT_ADDED,
+		added := r.newEvent(activity.NFTAdded,
 			jointID(prefixAdded, id), to)
 		added.event.UpstreamAccount = liquidSplit
 		added.upstreamID = id
-
-		// The other party is the sender; a mint has none.
-		if !isZeroAddress(from) {
-			added.event.Counterparty = append([]byte(nil), from...)
-		}
 
 		r.events.save(added)
 	}
 
 	if !isZeroAddress(from) {
-		removed := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_NFT_REMOVED,
+		removed := r.newEvent(activity.NFTRemoved,
 			jointID(prefixRemoved, id), from)
 		removed.event.UpstreamAccount = liquidSplit
 		removed.upstreamID = id
-
-		// The other party is the receiver; a burn has none.
-		if !isZeroAddress(to) {
-			removed.event.Counterparty = append([]byte(nil), to...)
-		}
 
 		r.events.save(removed)
 	}

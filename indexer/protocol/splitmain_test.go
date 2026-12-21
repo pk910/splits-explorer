@@ -6,13 +6,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/activity"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
 )
 
 const (
-	roleRecipient = spxpb.Role_ROLE_RECIPIENT
-	roleControl   = spxpb.Role_ROLE_CONTROLLER
-	rolePending   = spxpb.Role_ROLE_PENDING_CONTROLLER
+	roleRecipient = splitspb.Role_ROLE_RECIPIENT
+	roleControl   = splitspb.Role_ROLE_CONTROLLER
+	rolePending   = splitspb.Role_ROLE_PENDING_CONTROLLER
 )
 
 // Test addresses of the v1 scenario.
@@ -49,81 +50,88 @@ func TestCreateSplit(t *testing.T) {
 	split := hexAddress(v1Split)
 	sse := "sse-" + txHex(1) + "-5"
 
-	state := env.snapshot(v1Split).State
-	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_SPLIT, state.Type())
-	assert.Equal(t, uint64(100), state.Account().GetCreatedBlock())
+	account := env.account(v1Split)
+	assert.Equal(t, splitspb.AccountType_ACCOUNT_TYPE_SPLIT, account.Type())
+	assert.Equal(t, uint64(100), account.Info().GetCreatedBlock())
+	assert.Equal(t, splitspb.ParentKind_PARENT_KIND_UNSPECIFIED, account.Info().GetParent())
 
-	got := state.Split()
+	got := account.Split()
 	require.NotNil(t, got)
 	assert.Equal(t, v1Controller, got.GetController())
 	assert.Equal(t, zeroAddress, got.GetPendingController())
 	assert.Equal(t, zeroAddress, got.GetCreator())
 	assert.Equal(t, "10000", amountOf(got.GetDistributorFee()).String())
-	assert.Equal(t, spxpb.DistributeDirection_DISTRIBUTE_DIRECTION_PULL, got.GetDirection())
+	assert.Equal(t, splitspb.Direction_DIRECTION_PULL, got.GetDirection())
 	assert.False(t, got.GetPaused())
-	assert.Nil(t, got.Salt)
-	assert.Empty(t, got.GetTotalAllocation(), "the dump has no total allocation")
-	assert.Equal(t, spxpb.ParentEntityType_PARENT_ENTITY_TYPE_UNSPECIFIED, got.GetParent())
+	assert.False(t, got.GetRecipientsUnknown())
+	assert.Empty(t, got.GetLiquidSplit())
+	assert.Equal(t, "1000000", amountOf(got.GetTotalAllocation()).String(), "the sum of the shares")
 
-	require.Len(t, got.GetRecipients(), 3)
-	assert.Equal(t, v1Bob, got.GetRecipients()[1].GetAccount())
-	assert.Equal(t, uint32(1), got.GetRecipients()[1].GetIdx())
-	assert.Equal(t, "300000", amountOf(got.GetRecipients()[1].GetOwnership()).String())
+	// The recipients are the members, the largest share first.
+	assert.Equal(t, []member{
+		{Address: hexAddress(v1Alice), Type: typeUser, Share: "500000", Index: 0},
+		{Address: hexAddress(v1Bob), Type: typeUser, Share: "300000", Index: 1},
+		{Address: hexAddress(v1Carol), Type: typeUser, Share: "200000", Index: 2},
+	}, env.members(v1Split))
+	assert.Equal(t, uint32(3), account.MemberCount())
 
-	// Reverse lookups.
+	// The roles the split gives.
 	assert.Equal(t, []relation{{roleControl, split, 100, 0, "0"}}, env.relations(v1Controller))
 	assert.Equal(t, []relation{{roleRecipient, split, 100, 0, "500000"}}, env.relations(v1Alice))
 	assert.Equal(t, []relation{{roleRecipient, split, 100, 2, "200000"}}, env.relations(v1Carol))
 
+	stored := env.storedRelations(v1Alice)[0]
+	assert.Equal(t, "1000000", amountOf(stored.GetShareTotal()).String())
+	assert.Equal(t, splitspb.AccountType_ACCOUNT_TYPE_SPLIT, stored.GetContractType())
+
 	// Accounts.
 	for _, user := range [][]byte{v1Controller, v1Alice, v1Bob, v1Carol} {
-		assert.Equal(t, typeUser, env.snapshot(user).State.Type())
+		assert.Equal(t, typeUser, env.typeOf(user))
 	}
 
-	// The set-split event carries its recipient events, ordered by id.
+	// The set-split event and its recipient events.
 	assert.Equal(t, []string{sse}, env.eventIDs(v1Split))
 
 	event := env.event(v1Split, sse)
-	assert.Equal(t, spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_SET_SPLIT, event.GetType())
-	assert.Equal(t, `{"type":"create"}`, dataOf(event))
-	assert.Equal(t, uint64(100), event.GetBlock())
-	assert.Equal(t, uint64(1_700_000_100), event.GetTimestamp())
-	assert.Equal(t, uint64(5), event.GetLogIndex())
-	assert.Empty(t, event.GetUpstreamAccount())
-	assert.False(t, event.GetNoTransaction())
-
-	hash, ok := event.Transaction()
-	require.True(t, ok)
-	assert.Equal(t, txHex(1), hexAddress(hash))
-
-	children := make([]string, 0, 3)
-	for _, child := range event.GetChildren() {
-		children = append(children, child.ID())
-	}
+	assert.Equal(t, activity.SetSplit, event.Type)
+	assert.Equal(t, "type=create", dataOf(event))
+	assert.Equal(t, uint64(100), event.Block)
+	assert.Equal(t, uint64(1_700_000_100), event.Timestamp)
+	assert.Equal(t, uint32(5), event.LogIndex)
+	assert.Empty(t, event.UpstreamAccount)
+	assert.Equal(t, txHex(1), hexAddress(event.TxHash))
 
 	assert.Equal(t, []string{
 		"add-" + sse + "-" + hexAddress(v1Alice) + "-0",
 		"add-" + sse + "-" + hexAddress(v1Bob) + "-1",
 		"add-" + sse + "-" + hexAddress(v1Carol) + "-2",
-	}, children)
-	assert.Equal(t, v1Alice, event.GetChildren()[0].GetAccount())
+	}, env.childIDs(sse))
+	require.Len(t, event.Children, 3)
+	assert.Equal(t, v1Alice, event.Children[0].Account)
+
+	// The split's line counts the members; the detail lists them.
+	line := env.storedLine(event.Event)
+	assert.Equal(t, splitspb.Variant_VARIANT_CREATED, line.GetVariant())
+	assert.Equal(t, uint32(3), line.GetCount())
+	assert.True(t, line.GetDetail())
 
 	added := env.event(v1Bob, "add-"+sse+"-"+hexAddress(v1Bob)+"-1")
-	assert.Equal(t, spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECIPIENT_ADDED, added.GetType())
-	assert.Equal(t, `{"ownership":"300000","totalAllocation":"1000000","idx":"1"}`, dataOf(added))
-	assert.Equal(t, v1Split, added.GetUpstreamAccount())
-	require.NotNil(t, added.GetUpstreamEvent())
-	assert.Equal(t, sse, added.UpstreamID())
-	assert.Equal(t, v1Split, added.GetUpstreamEvent().GetAccount())
-	assert.Equal(t, `{"type":"create"}`, dataOf(added.GetUpstreamEvent()))
-	assert.Empty(t, added.GetUpstreamEvent().GetChildren())
-	assert.Empty(t, added.GetAccount())
+	assert.Equal(t, activity.RecipientAdded, added.Type)
+	assert.Equal(t, "idx=1 ownership=300000 totalAllocation=1000000", dataOf(added))
+	assert.Equal(t, v1Split, added.UpstreamAccount)
+	assert.Equal(t, sse, added.upstreamID)
+	assert.Same(t, event.Event, added.Upstream)
 
-	// A v1 split is not followed, but it is in the contract registry.
+	bobs := env.storedLine(added.Event)
+	assert.Equal(t, v1Split, bobs.GetContract())
+	assert.Equal(t, splitspb.AccountType_ACCOUNT_TYPE_SPLIT, bobs.GetContractType())
+	assert.Equal(t, uint32(1), bobs.GetIndex())
+
+	// A v1 split is not followed, but it is in the catalog.
 	assert.Empty(t, env.tracked)
-	require.Len(t, env.registry, 1)
-	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_SPLIT, env.registry[string(v1Split)].GetType())
-	assert.Equal(t, uint64(100), env.registry[string(v1Split)].GetCreatedBlock())
+	require.Len(t, env.catalog, 1)
+	assert.Equal(t, splitspb.AccountType_ACCOUNT_TYPE_SPLIT, env.catalog[string(v1Split)].GetType())
+	assert.Equal(t, uint64(100), env.catalog[string(v1Split)].GetCreatedBlock())
 }
 
 func TestUpdateSplit(t *testing.T) {
@@ -145,38 +153,56 @@ func TestUpdateSplit(t *testing.T) {
 	split := hexAddress(v1Split)
 	sse := "sse-" + txHex(2) + "-9"
 
-	state := env.snapshot(v1Split).State
-	assert.Equal(t, uint64(200), state.Account().GetLatestBlock())
-	assert.Empty(t, state.Split().GetDistributorFee())
-	require.Len(t, state.Split().GetRecipients(), 3)
-	assert.Equal(t, v1Dave, state.Split().GetRecipients()[2].GetAccount())
+	account := env.account(v1Split)
+	assert.Empty(t, account.Split().GetDistributorFee())
+	assert.Equal(t, []member{
+		{Address: hexAddress(v1Alice), Type: typeUser, Share: "500000", Index: 0},
+		{Address: hexAddress(v1Bob), Type: typeUser, Share: "400000", Index: 1},
+		{Address: hexAddress(v1Dave), Type: typeUser, Share: "100000", Index: 2},
+	}, env.members(v1Split), "Carol earned nothing and is gone")
 
-	// The split's own row changed (fee), so the controller's relation
-	// carries the new block. Unchanged recipients keep theirs.
-	assert.Equal(t, []relation{{roleControl, split, 200, 0, "0"}}, env.relations(v1Controller))
+	// A role keeps the block it began in: the controller's and Alice's
+	// did not change, Bob's has another share, Carol's ended, Dave's began.
+	assert.Equal(t, []relation{{roleControl, split, 100, 0, "0"}}, env.relations(v1Controller))
 	assert.Equal(t, []relation{{roleRecipient, split, 100, 0, "500000"}}, env.relations(v1Alice))
-	assert.Equal(t, []relation{{roleRecipient, split, 200, 1, "400000"}}, env.relations(v1Bob))
+	assert.Equal(t, []relation{{roleRecipient, split, 100, 1, "400000"}}, env.relations(v1Bob))
 	assert.Empty(t, env.relations(v1Carol))
 	assert.Equal(t, []relation{{roleRecipient, split, 200, 2, "100000"}}, env.relations(v1Dave))
+
+	carols := env.storedRelations(v1Carol)
+	require.Len(t, carols, 1, "the role that ended stays in the list")
+	assert.True(t, carols[0].GetEnded())
+	assert.Equal(t, uint64(100), carols[0].GetSinceBlock())
 
 	// Bob's id did not change: no event for him.
 	assert.Len(t, env.eventIDs(v1Alice), 1)
 	assert.Len(t, env.eventIDs(v1Bob), 1)
 
 	removed := env.event(v1Carol, "rem-"+sse+"-"+hexAddress(v1Carol)+"-2")
-	assert.Equal(t, spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECIPIENT_REMOVED, removed.GetType())
-	assert.Equal(t, `{"idx":"2"}`, dataOf(removed))
-	assert.Equal(t, v1Split, removed.GetUpstreamAccount())
-	assert.Equal(t, sse, removed.UpstreamID())
+	assert.Equal(t, activity.RecipientRemoved, removed.Type)
+	assert.Equal(t, "idx=2", dataOf(removed))
+	assert.Equal(t, v1Split, removed.UpstreamAccount)
+	assert.Equal(t, sse, removed.upstreamID)
 
 	added := env.event(v1Dave, "add-"+sse+"-"+hexAddress(v1Dave)+"-2")
-	assert.Equal(t, `{"ownership":"100000","totalAllocation":"1000000","idx":"2"}`, dataOf(added))
+	assert.Equal(t, "idx=2 ownership=100000 totalAllocation=1000000", dataOf(added))
 
 	update := env.event(v1Split, sse)
-	assert.Equal(t, `{"type":"update"}`, dataOf(update))
-	require.Len(t, update.GetChildren(), 2)
-	assert.Equal(t, added.ID(), update.GetChildren()[0].ID())
-	assert.Equal(t, removed.ID(), update.GetChildren()[1].ID())
+	assert.Equal(t, "type=update", dataOf(update))
+	assert.Equal(t, []string{added.id, removed.id}, env.childIDs(sse))
+
+	// The detail of the split's line: who was added, who removed.
+	line := env.storedLine(update.Event)
+	assert.Equal(t, uint32(1), line.GetCount())
+
+	detail, err := account.Detail(t.Context(), line.GetSeq())
+	require.NoError(t, err)
+
+	change := detail.GetSplitChange()
+	require.Len(t, change.GetAdded(), 1)
+	assert.Equal(t, v1Dave, change.GetAdded()[0].GetAddress())
+	require.Len(t, change.GetRemoved(), 1)
+	assert.Equal(t, v1Carol, change.GetRemoved()[0].GetAddress())
 }
 
 func TestUpdateSplitMissing(t *testing.T) {
@@ -222,93 +248,118 @@ func TestDistribute(t *testing.T) {
 	// fee 1 %: 10000 (truncated), rest 990003; shares truncated per recipient.
 	de := "de-" + txHex(3) + "-3"
 
-	assert.Equal(t, "1", env.amount(v1Split, kindBalance, testSplitMain, v1Token))
-	assert.Equal(t, "1000003", env.amount(v1Split, kindWithdrawn, testSplitMain, v1Token))
-	assert.Equal(t, "1000003", env.amount(v1Split, kindDistributed, nil, v1Token))
-	assert.Equal(t, uint64(300), env.snapshot(v1Split).State.Account().GetLatestBlock())
+	// The split: 1 stays inside SplitMain, the rest is withdrawn and
+	// distributed.
+	assert.Equal(t, &total{
+		Earned: "0", Withdrawn: "1000003", SplitMain: "1", Warehouse: "0", Distributed: "1000003",
+		Changed: 300,
+	}, env.total(v1Split, v1Token))
 
-	assert.Equal(t, "10000", env.amount(v1Dave, kindBalance, testSplitMain, v1Token))
-	assert.Equal(t, "", env.amount(v1Dave, kindEarnings, v1Split, v1Token),
-		"the distributor's incentive is no earning")
-	assert.Equal(t, typeUser, env.snapshot(v1Dave).State.Type())
+	// The distributor's incentive is a balance and no earning.
+	assert.Equal(t, "0 0 10000 0 0", env.sums(v1Dave, v1Token))
+	assert.Equal(t, "", env.earnedFrom(v1Split, v1Dave, v1Token))
+	assert.Equal(t, typeUser, env.typeOf(v1Dave))
 
-	assert.Equal(t, "495001", env.amount(v1Alice, kindBalance, testSplitMain, v1Token))
-	assert.Equal(t, "495001", env.amount(v1Alice, kindEarnings, v1Split, v1Token))
-	assert.Equal(t, "297000", env.amount(v1Bob, kindBalance, testSplitMain, v1Token))
-	assert.Equal(t, "198000", env.amount(v1Carol, kindEarnings, v1Split, v1Token))
+	// A recipient's share is a balance and an earning, on its own total
+	// and in the split's member list.
+	assert.Equal(t, "495001 0 495001 0 0", env.sums(v1Alice, v1Token))
+	assert.Equal(t, "297000 0 297000 0 0", env.sums(v1Bob, v1Token))
+	assert.Equal(t, "198000 0 198000 0 0", env.sums(v1Carol, v1Token))
+	assert.Equal(t, "495001", env.earnedFrom(v1Split, v1Alice, v1Token))
+	assert.Equal(t, "198000", env.earnedFrom(v1Split, v1Carol, v1Token))
 
-	// SplitMain becomes a basic contract with a user account.
-	main := env.snapshot(testSplitMain).State
-	require.NotNil(t, main.BasicContract())
-	assert.Equal(t, typeUser, main.Type())
+	// SplitMain gets a user account.
+	assert.Equal(t, typeUser, env.typeOf(testSplitMain))
+	assert.Equal(t, uint64(300), env.account(testSplitMain).Info().GetCreatedBlock())
 
 	event := env.event(v1Split, de)
-	assert.Equal(t, spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_DISTRIBUTION, event.GetType())
-	assert.Equal(t, v1Split, event.GetUpstreamAccount())
-	assert.Equal(t, `{"token":"`+hexAddress(v1Token)+`","amount":"1000003","distributor":"`+
-		hexAddress(v1Dave)+`"}`, dataOf(event))
-
-	children := make([]string, 0, 4)
-	for _, child := range event.GetChildren() {
-		children = append(children, child.ID())
-	}
+	assert.Equal(t, activity.Distribution, event.Type)
+	assert.Equal(t, v1Split, event.UpstreamAccount)
+	assert.Equal(t, "amount=1000003 distributor="+hexAddress(v1Dave)+" token="+hexAddress(v1Token),
+		dataOf(event))
 
 	assert.Equal(t, []string{
 		"d-" + de + "-" + hexAddress(v1Dave),
 		"rec-" + de + "-" + hexAddress(v1Alice),
 		"rec-" + de + "-" + hexAddress(v1Bob),
 		"rec-" + de + "-" + hexAddress(v1Carol),
-	}, children)
+	}, env.childIDs(de))
+
+	// The split's line: amount and the distributor's fee, the recipients
+	// in the detail.
+	line := env.storedLine(event.Event)
+	assert.Equal(t, v1Dave, line.GetParty())
+	assert.Equal(t, typeUser, line.GetPartyType())
+	assert.Equal(t, uint32(3), line.GetCount())
+	require.Len(t, line.GetAmounts(), 2)
+	assert.Equal(t, "1000003", amountOf(line.GetAmounts()[0].GetAmount()).String())
+	assert.Equal(t, "10000", amountOf(line.GetAmounts()[1].GetAmount()).String())
+
+	detail, err := env.account(v1Split).Detail(t.Context(), line.GetSeq())
+	require.NoError(t, err)
+	require.Len(t, detail.GetDistribution().GetPayments(), 3)
+	assert.Equal(t, v1Alice, detail.GetDistribution().GetPayments()[0].GetRecipient())
+	assert.Equal(t, "495001", amountOf(detail.GetDistribution().GetPayments()[0].GetAmount()).String())
 
 	fee := env.event(v1Dave, "d-"+de+"-"+hexAddress(v1Dave))
-	assert.Equal(t, spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_DISTRIBUTE_DISTRIBUTION, fee.GetType())
-	assert.Equal(t, `{"token":"`+hexAddress(v1Token)+`","amount":"10000"}`, dataOf(fee))
-	assert.Equal(t, de, fee.UpstreamID())
+	assert.Equal(t, activity.DistributeDistribution, fee.Type)
+	assert.Equal(t, "amount=10000 token="+hexAddress(v1Token), dataOf(fee))
+	assert.Equal(t, de, fee.upstreamID)
 
 	received := env.event(v1Alice, "rec-"+de+"-"+hexAddress(v1Alice))
-	assert.Equal(t, spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECEIVE_DISTRIBUTION, received.GetType())
-	assert.Equal(t, `{"token":"`+hexAddress(v1Token)+`","amount":"495001"}`, dataOf(received))
-	assert.Equal(t, v1Split, received.GetUpstreamAccount())
-	assert.Equal(t, v1Split, received.GetUpstreamEvent().GetAccount())
+	assert.Equal(t, activity.ReceiveDistribution, received.Type)
+	assert.Equal(t, "amount=495001 token="+hexAddress(v1Token), dataOf(received))
+	assert.Equal(t, v1Split, received.UpstreamAccount)
+	assert.Equal(t, v1Split, env.storedLine(received.Event).GetContract())
 
 	// A second distribution, of ETH, by an unknown sender: the fee is taken
 	// but credited to nobody.
 	env.run(distributeStep(400, 4, nil, "2000000", zeroAddress))
 
-	assert.Equal(t, "1", env.amount(v1Split, kindBalance, testSplitMain, zeroAddress))
-	assert.Equal(t, "2000000", env.amount(v1Split, kindDistributed, nil, zeroAddress))
-	assert.Equal(t, "990000", env.amount(v1Alice, kindEarnings, v1Split, zeroAddress))
+	assert.Equal(t, "0 2000000 1 0 2000000", env.sums(v1Split, zeroAddress))
+	assert.Equal(t, "990000", env.earnedFrom(v1Split, v1Alice, zeroAddress))
 	assert.False(t, env.exists(zeroAddress))
-	assert.Len(t, env.event(v1Split, "de-"+txHex(4)+"-3").GetChildren(), 3)
-	// SplitMain's account is written once, with the BasicContract entity.
-	assert.Equal(t, uint64(300), env.snapshot(testSplitMain).State.Account().GetLatestBlock())
+	assert.Len(t, env.childIDs("de-"+txHex(4)+"-3"), 3)
+	// SplitMain's account is written once.
+	assert.Equal(t, uint64(300), env.account(testSplitMain).Info().GetCreatedBlock())
+	assert.NotContains(t, env.writes[len(env.writes)-1].afterFinish, hexAddress(testSplitMain))
 }
 
 func TestDistributeLiquidSplit(t *testing.T) {
 	env := newTestEnv(t)
 
-	// The controller is a liquid split: the split's events go to it.
+	// The controller is a liquid split that names the split as the one
+	// behind it: the split's events go to it.
 	txn := env.begin()
-	file, err := txn.Account(t.Context(), v1Controller)
+	liquid, err := txn.Account(t.Context(), v1Controller)
 	require.NoError(t, err)
-	file.SetAccount(&spxpb.Account{Type: spxpb.AccountType_ACCOUNT_TYPE_LIQUID_SPLIT, CreatedBlock: 1})
-	file.Set(&spxpb.StateRecord{Record: &spxpb.StateRecord_LiquidSplit{
-		LiquidSplit: &spxpb.LiquidSplit{Split: v1Split},
-	}})
+	liquid.SetInfo(&splitspb.Account{
+		Type: splitspb.AccountType_ACCOUNT_TYPE_LIQUID_SPLIT, CreatedBlock: 1,
+	})
+	liquid.SetContract(&splitspb.LiquidSplit{Split: v1Split})
 	env.commit(txn)
 
 	env.run(createSplitStep())
-	assert.Equal(t, spxpb.ParentEntityType_PARENT_ENTITY_TYPE_LIQUID_SPLIT,
-		env.snapshot(v1Split).State.Split().GetParent())
+	assert.Equal(t, splitspb.ParentKind_PARENT_KIND_LIQUID_SPLIT, env.account(v1Split).Info().GetParent())
+	assert.Equal(t, v1Controller, env.account(v1Split).Split().GetLiquidSplit(),
+		"a split that is new is linked with the liquid split that waits for it")
 
 	env.run(distributeStep(300, 3, v1Token, "1000000", zeroAddress))
 
 	de := "de-" + txHex(3) + "-3"
 	assert.Equal(t, []string{"sse-" + txHex(1) + "-5"}, env.eventIDs(v1Split))
 	assert.Equal(t, []string{de}, env.eventIDs(v1Controller))
-	assert.Equal(t, v1Split, env.event(v1Controller, de).GetUpstreamAccount())
-	assert.Equal(t, v1Controller,
-		env.event(v1Alice, "rec-"+de+"-"+hexAddress(v1Alice)).GetUpstreamEvent().GetAccount())
+	assert.Equal(t, v1Split, env.event(v1Controller, de).UpstreamAccount)
+	assert.Equal(t, v1Split, env.storedLine(env.event(v1Controller, de).Event).GetContract())
+	assert.Equal(t, v1Controller, env.event(v1Alice, "rec-"+de+"-"+hexAddress(v1Alice)).Upstream.Account)
+
+	// The liquid split carries what the split distributed and what each
+	// address earned from the split.
+	assert.Equal(t, "0 1000000 1 0 1000000", env.sums(v1Split, v1Token))
+	assert.Equal(t, "0 0 0 0 1000000", env.sums(v1Controller, v1Token))
+	assert.Equal(t, "495000", env.earnedFrom(v1Split, v1Alice, v1Token))
+	assert.Equal(t, "495000", env.earnedFrom(v1Controller, v1Alice, v1Token))
+	assert.True(t, env.members(v1Controller)[0].Former, "Alice holds nothing of the liquid split")
 
 	// No recipient events on update either; the recipients still change.
 	env.run(step{
@@ -318,10 +369,18 @@ func TestDistributeLiquidSplit(t *testing.T) {
 			"percentAllocations", numbers(1000000), "distributorFee", big10("10000")),
 	})
 
-	assert.Empty(t, env.event(v1Split, "sse-"+txHex(5)+"-1").GetChildren())
+	assert.Empty(t, env.childIDs("sse-"+txHex(5)+"-1"))
 	assert.Empty(t, env.eventIDs(v1Dave))
 	assert.Empty(t, env.relations(v1Alice))
 	assert.Len(t, env.relations(v1Dave), 1)
+
+	// Alice left the split and earned from it: she stays as a former
+	// member.
+	members := env.members(v1Split)
+	require.Len(t, members, 4)
+	assert.Equal(t, hexAddress(v1Dave), members[0].Address)
+	assert.True(t, members[1].Former)
+	assert.Equal(t, uint32(1), env.account(v1Split).MemberCount())
 }
 
 func TestWithdrawal(t *testing.T) {
@@ -337,40 +396,45 @@ func TestWithdrawal(t *testing.T) {
 
 	we := "we-" + txHex(4) + "-8-" + hexAddress(v1Alice)
 
-	assert.Equal(t, "1", env.amount(v1Alice, kindBalance, testSplitMain, v1Token))
-	assert.Equal(t, "494999", env.amount(v1Alice, kindWithdrawn, testSplitMain, v1Token))
+	// SplitMain keeps 1 of the token as the balance.
+	assert.Equal(t, "495000 494999 1 0 0", env.sums(v1Alice, v1Token))
 	// The ETH entry is written even for a zero amount.
-	assert.Equal(t, "1", env.amount(v1Alice, kindBalance, testSplitMain, zeroAddress))
-	assert.Equal(t, "0", env.amount(v1Alice, kindWithdrawn, testSplitMain, zeroAddress))
-	assert.Equal(t, uint64(400), env.snapshot(v1Alice).State.Account().GetLatestBlock())
+	assert.Equal(t, "0 0 1 0 0", env.sums(v1Alice, zeroAddress))
 
 	ids := env.eventIDs(v1Alice)
 	assert.Equal(t, we, ids[len(ids)-1])
-	assert.Len(t, ids, 3, "token withdrawals are not entries of their own")
+	assert.Len(t, ids, 3, "token withdrawals have no line of their own")
 
 	event := env.event(v1Alice, we)
-	assert.Equal(t, spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_WITHDRAWAL, event.GetType())
-	assert.Equal(t, "<none>", dataOf(event))
-	assert.Empty(t, event.GetUpstreamAccount())
-	require.Len(t, event.GetChildren(), 2)
+	assert.Equal(t, activity.Withdrawal, event.Type)
+	assert.Empty(t, event.Data)
+	assert.Empty(t, event.UpstreamAccount)
 
-	eth, token := event.GetChildren()[0], event.GetChildren()[1]
-	assert.Equal(t, "t-"+we+"-"+hexAddress(zeroAddress), eth.ID())
-	assert.Equal(t, `{"token":"`+hexAddress(zeroAddress)+`","amount":"0"}`, dataOf(eth))
-	assert.Equal(t, "t-"+we+"-"+hexAddress(v1Token), token.ID())
-	assert.Equal(t, `{"token":"`+hexAddress(v1Token)+`","amount":"494999"}`, dataOf(token))
-	assert.Equal(t, spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_TOKEN_WITHDRAWAL, token.GetType())
-	assert.Equal(t, v1Alice, token.GetAccount())
-	assert.Empty(t, token.GetUpstreamAccount())
+	children := env.childIDs(we)
+	assert.Equal(t, []string{"t-" + we + "-" + hexAddress(zeroAddress), "t-" + we + "-" + hexAddress(v1Token)},
+		children)
 
-	// A split withdrawing for itself is not a user: its account stays.
+	eth, token := env.event(v1Alice, children[0]), env.event(v1Alice, children[1])
+	assert.Equal(t, "amount=0 token="+hexAddress(zeroAddress), dataOf(eth))
+	assert.Equal(t, "amount=494999 token="+hexAddress(v1Token), dataOf(token))
+	assert.Equal(t, activity.TokenWithdrawal, token.Type)
+	assert.Empty(t, token.UpstreamAccount)
+
+	// The tokens are a part of the withdrawal's line.
+	line := env.storedLine(event.Event)
+	assert.Equal(t, uint32(2), line.GetCount())
+	require.Len(t, line.GetAmounts(), 2)
+	assert.Equal(t, "494999", amountOf(line.GetAmounts()[1].GetAmount()).String())
+	assert.False(t, line.GetDetail())
+
+	// A split withdrawing for itself.
 	env.run(step{
 		log:   testLog(testSplitMain, 600, 6, 1),
 		apply: handleWithdrawal,
 		args: args("account", v1Split, "ethAmount", big10("5"), "tokens", addresses(),
 			"tokenAmounts", numbers()),
 	})
-	assert.Equal(t, uint64(300), env.snapshot(v1Split).State.Account().GetLatestBlock())
+	assert.Equal(t, "0 5 1 0 0", env.sums(v1Split, zeroAddress))
 
 	// An address without an account gets amounts and the event, no account.
 	env.run(step{
@@ -379,8 +443,8 @@ func TestWithdrawal(t *testing.T) {
 		args: args("account", a(0x77), "ethAmount", big10("5"), "tokens", addresses(),
 			"tokenAmounts", numbers()),
 	})
-	assert.Nil(t, env.snapshot(a(0x77)).State.Account())
-	assert.Equal(t, "5", env.amount(a(0x77), kindWithdrawn, testSplitMain, zeroAddress))
+	assert.Nil(t, env.account(a(0x77)).Info())
+	assert.Equal(t, "0 5 1 0 0", env.sums(a(0x77), zeroAddress))
 }
 
 func TestControlTransfer(t *testing.T) {
@@ -396,43 +460,50 @@ func TestControlTransfer(t *testing.T) {
 	env.run(control(200, 2, handleInitiateControlTransfer,
 		"split", v1Split, "newPotentialController", v1Dave))
 
-	assert.Equal(t, v1Dave, env.snapshot(v1Split).State.Split().GetPendingController())
+	assert.Equal(t, v1Dave, env.account(v1Split).Split().GetPendingController())
 	assert.Equal(t, []relation{{rolePending, split, 200, 0, "0"}}, env.relations(v1Dave))
-	assert.Equal(t, []relation{{roleControl, split, 200, 0, "0"}}, env.relations(v1Controller))
-	assert.Equal(t, typeUser, env.snapshot(v1Dave).State.Type())
+	assert.Equal(t, []relation{{roleControl, split, 100, 0, "0"}}, env.relations(v1Controller))
+	assert.Equal(t, typeUser, env.typeOf(v1Dave))
 
 	ct := "ct-" + txHex(2) + "-2"
 	event := env.event(v1Split, ct)
-	assert.Equal(t, `{"type":"initiate"}`, dataOf(event))
-	assert.Empty(t, event.GetUpstreamAccount())
-	require.Len(t, event.GetChildren(), 2)
-	assert.Equal(t, "fu-"+ct+"-"+hexAddress(v1Controller), event.GetChildren()[0].ID())
-	assert.Equal(t, "tu-"+ct+"-"+hexAddress(v1Dave), event.GetChildren()[1].ID())
+	assert.Equal(t, "type=initiate", dataOf(event))
+	assert.Empty(t, event.UpstreamAccount)
+	assert.Equal(t, []string{
+		"fu-" + ct + "-" + hexAddress(v1Controller), "tu-" + ct + "-" + hexAddress(v1Dave),
+	}, env.childIDs(ct))
+
+	line := env.storedLine(event.Event)
+	assert.Equal(t, splitspb.Variant_VARIANT_INITIATE, line.GetVariant())
+	assert.Equal(t, v1Controller, line.GetOldValue())
+	assert.Equal(t, v1Dave, line.GetNewValue())
 
 	from := env.event(v1Controller, "fu-"+ct+"-"+hexAddress(v1Controller))
-	assert.Equal(t, spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_FROM_USER_CONTROL_TRANSFER, from.GetType())
-	assert.Equal(t, "<none>", dataOf(from))
-	assert.Equal(t, v1Split, from.GetUpstreamAccount())
-	assert.Equal(t, ct, from.UpstreamID())
+	assert.Equal(t, activity.FromUserControlTransfer, from.Type)
+	assert.Empty(t, from.Data)
+	assert.Equal(t, v1Split, from.UpstreamAccount)
+	assert.Equal(t, ct, from.upstreamID)
+	assert.Equal(t, v1Dave, env.storedLine(from.Event).GetParty(), "each of the two names the other")
 
 	to := env.event(v1Dave, "tu-"+ct+"-"+hexAddress(v1Dave))
-	assert.Equal(t, spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_TO_USER_CONTROL_TRANSFER, to.GetType())
+	assert.Equal(t, activity.ToUserControlTransfer, to.Type)
+	assert.Equal(t, v1Controller, env.storedLine(to.Event).GetParty())
 
 	// Cancel.
 	env.run(control(300, 3, handleCancelControlTransfer, "split", v1Split))
 
-	assert.Equal(t, zeroAddress, env.snapshot(v1Split).State.Split().GetPendingController())
+	assert.Equal(t, zeroAddress, env.account(v1Split).Split().GetPendingController())
 	assert.Empty(t, env.relations(v1Dave))
-	assert.Equal(t, []relation{{roleControl, split, 300, 0, "0"}}, env.relations(v1Controller))
-	assert.Equal(t, `{"type":"cancel"}`, dataOf(env.event(v1Split, "ct-"+txHex(3)+"-2")))
+	assert.Equal(t, []relation{{roleControl, split, 100, 0, "0"}}, env.relations(v1Controller))
+	assert.Equal(t, "type=cancel", dataOf(env.event(v1Split, "ct-"+txHex(3)+"-2")))
 	assert.NotNil(t, env.event(v1Dave, "tu-ct-"+txHex(3)+"-2-"+hexAddress(v1Dave)))
 
 	// Cancel again: nothing is pending, so the split does not change and
 	// nobody is told but the controller.
 	env.run(control(350, 9, handleCancelControlTransfer, "split", v1Split))
 
-	assert.Equal(t, []relation{{roleControl, split, 300, 0, "0"}}, env.relations(v1Controller))
-	assert.Len(t, env.event(v1Split, "ct-"+txHex(9)+"-2").GetChildren(), 1)
+	assert.Equal(t, []relation{{roleControl, split, 100, 0, "0"}}, env.relations(v1Controller))
+	assert.Len(t, env.childIDs("ct-"+txHex(9)+"-2"), 1)
 	assert.False(t, env.exists(zeroAddress))
 
 	// Initiate and accept.
@@ -441,20 +512,28 @@ func TestControlTransfer(t *testing.T) {
 	env.run(control(500, 5, handleControlTransfer,
 		"split", v1Split, "previousController", v1Controller, "newController", v1Dave))
 
-	got := env.snapshot(v1Split).State.Split()
+	got := env.account(v1Split).Split()
 	assert.Equal(t, v1Dave, got.GetController())
 	assert.Equal(t, zeroAddress, got.GetPendingController())
 	assert.Empty(t, env.relations(v1Controller))
 	assert.Equal(t, []relation{{roleControl, split, 500, 0, "0"}}, env.relations(v1Dave))
-	assert.Equal(t, `{"type":"transfer"}`, dataOf(env.event(v1Split, "ct-"+txHex(5)+"-2")))
+	assert.Equal(t, "type=transfer", dataOf(env.event(v1Split, "ct-"+txHex(5)+"-2")))
 	assert.NotNil(t, env.event(v1Controller, "fu-ct-"+txHex(5)+"-2-"+hexAddress(v1Controller)))
+
+	// Dave was pending twice and controller once: three relations, of
+	// which the controller's is the one that has not ended.
+	daves := env.storedRelations(v1Dave)
+	require.Len(t, daves, 3)
+	assert.True(t, daves[0].GetEnded())
+	assert.True(t, daves[1].GetEnded())
+	assert.False(t, daves[2].GetEnded())
 
 	// Giving control up: the zero address gets no relation and no event.
 	env.run(control(600, 6, handleControlTransfer,
 		"split", v1Split, "previousController", v1Dave, "newController", zeroAddress))
 
-	assert.Equal(t, zeroAddress, env.snapshot(v1Split).State.Split().GetController())
+	assert.Equal(t, zeroAddress, env.account(v1Split).Split().GetController())
 	assert.Empty(t, env.relations(v1Dave))
 	assert.False(t, env.exists(zeroAddress))
-	assert.Len(t, env.event(v1Split, "ct-"+txHex(6)+"-2").GetChildren(), 1)
+	assert.Len(t, env.childIDs("ct-"+txHex(6)+"-2"), 1)
 }

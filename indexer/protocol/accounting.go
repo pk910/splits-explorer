@@ -11,14 +11,22 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/pk910/splits-explorer/indexer/account"
+	"github.com/pk910/splits-explorer/indexer/activity"
 	"github.com/pk910/splits-explorer/indexer/chain"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/ledger"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
 )
 
 // This file is the port of the accounting core of the subgraph's helpers.ts.
 // Function names follow the original so that the two can be read side by
 // side.
+//
+// The subgraph keeps one row per (kind of amount, contract, account, token).
+// The files hold, per address and token, the sums over all contracts
+// (splitspb.Total), and per split what each address earned from it
+// (Member.earned). Every helper here therefore applies a change, never a
+// state: an amount the original sets is set by the difference to what is
+// stored.
 
 // Errors of the handlers. The subgraph throws in these situations, which
 // stops its indexing; a handler returns the error and changes nothing more.
@@ -31,13 +39,28 @@ var (
 	// ErrNoAccount is returned where the subgraph dereferences an Account
 	// entity that does not exist (updateAccount).
 	ErrNoAccount = errors.New("protocol: account must exist")
+	// ErrNegativeDistribution is returned when a contract's distributed sum
+	// would go below zero. The total has no sign for it; the corrections of
+	// the swap accounting are the only negative amounts, and they never
+	// outweigh what they correct.
+	ErrNegativeDistribution = errors.New("protocol: distributed amount below zero")
+)
+
+// addressSize is the length of an address. A field that holds anything else
+// names nobody.
+const addressSize = 20
+
+const (
+	typeUnspecified = splitspb.AccountType_ACCOUNT_TYPE_UNSPECIFIED
+	typeUser        = splitspb.AccountType_ACCOUNT_TYPE_USER
+	typeOracle      = splitspb.AccountType_ACCOUNT_TYPE_ORACLE
 )
 
 var (
 	// percentageScale is PERCENTAGE_SCALE of helpers.ts.
 	percentageScale = big.NewInt(1_000_000)
 	bigOne          = big.NewInt(1)
-	zeroAddress     = make([]byte, 20)
+	zeroAddress     = make([]byte, addressSize)
 )
 
 // isZeroAddress reports whether an address is the zero address. An address
@@ -46,8 +69,44 @@ func isZeroAddress(address []byte) bool {
 	return len(address) == 0 || bytes.Equal(address, zeroAddress)
 }
 
+// isSplitType reports whether an account type is one of the split kinds.
+func isSplitType(accountType splitspb.AccountType) bool {
+	switch accountType {
+	case splitspb.AccountType_ACCOUNT_TYPE_SPLIT,
+		splitspb.AccountType_ACCOUNT_TYPE_SPLIT_V2,
+		splitspb.AccountType_ACCOUNT_TYPE_SPLIT_V2O1,
+		splitspb.AccountType_ACCOUNT_TYPE_SPLIT_V2O2:
+		return true
+	default:
+		return false
+	}
+}
+
+// amountBytes is an amount as the files hold it: big-endian without leading
+// zeros, empty for zero.
+func amountBytes(value *big.Int) []byte {
+	if value == nil || value.Sign() == 0 {
+		return nil
+	}
+
+	return new(big.Int).Abs(value).Bytes()
+}
+
+func amountOf(encoded []byte) *big.Int {
+	return new(big.Int).SetBytes(encoded)
+}
+
+// clone returns a copy of a message that a handler may change; the messages
+// an account hands out are the stored ones.
+func clone[T proto.Message](message T) T {
+	copied, _ := proto.Clone(message).(T)
+
+	return copied
+}
+
 // logRun is the handling of one log: what the subgraph's handler gets as
-// "event", plus the events it saves.
+// "event", plus the events it saves and the contracts whose roles it may
+// have changed.
 type logRun struct {
 	txn Txn
 	log *chain.Log
@@ -56,6 +115,9 @@ type logRun struct {
 	// logIdx is event.logIndex.toString().
 	logIdx string
 	events eventSet
+	// touched are the contracts whose settings, members or account part
+	// the log changed, in the order it first did.
+	touched [][]byte
 }
 
 func newLogRun(txn Txn, log *chain.Log) *logRun {
@@ -67,35 +129,45 @@ func newLogRun(txn Txn, log *chain.Log) *logRun {
 	}
 }
 
-// file returns the batch's file of an address.
-func (r *logRun) file(ctx context.Context, address []byte) (*account.File, error) {
-	file, err := r.txn.Account(ctx, address)
+// account returns the batch's account of an address.
+func (r *logRun) account(ctx context.Context, address []byte) (*ledger.Account, error) {
+	account, err := r.txn.Account(ctx, address)
 	if err != nil {
 		return nil, fmt.Errorf("protocol: account %s: %w", hexAddress(address), err)
 	}
 
-	return file, nil
+	r.txn.Batch().accounts[string(address)] = account
+
+	return account, nil
+}
+
+// finish ends the handling of the log: the changes of roles it made are
+// recorded and its lines are written.
+func (r *logRun) finish(ctx context.Context) error {
+	if err := r.recordRoles(ctx); err != nil {
+		return err
+	}
+
+	return r.events.flush(ctx, r)
 }
 
 // newEvent starts an AccountEvent entity: id, type, account and the fields
 // every handler sets from the log (timestamp, logIndex, transaction).
 func (r *logRun) newEvent(
-	typ spxpb.AccountEventType,
+	typ activity.Type,
 	id string,
 	accountAddress []byte,
 ) *pendingEvent {
-	event := &spxpb.Event{
-		Type:      typ,
-		Block:     r.log.Block,
-		Timestamp: r.log.Timestamp,
-		LogIndex:  r.log.LogIndex,
-	}
-	event.SetID(id)
-
 	return &pendingEvent{
-		id:      id,
-		account: append([]byte(nil), accountAddress...),
-		event:   event,
+		id: id,
+		event: &activity.Event{
+			Type:      typ,
+			Account:   append([]byte(nil), accountAddress...),
+			Block:     r.log.Block,
+			Timestamp: r.log.Timestamp,
+			TxHash:    r.log.TxHash,
+			LogIndex:  uint32(r.log.LogIndex),
+		},
 	}
 }
 
@@ -126,14 +198,37 @@ func (r *logRun) noteTransactionEvent(list, id string) {
 	scratch.Set(list, append(ids, id))
 }
 
-// accountRecord is Account.load.
-func (r *logRun) accountRecord(ctx context.Context, address []byte) (*spxpb.Account, error) {
-	file, err := r.file(ctx, address)
-	if err != nil {
-		return nil, err
+// accountRecord is Account.load: the account part of an address. An oracle
+// is no account of the protocol; its head says what it is all the same, and
+// for the accounting it has no account.
+func accountRecord(account *ledger.Account) *splitspb.Account {
+	if info := account.Info(); info != nil && info.GetType() != typeOracle {
+		return info
 	}
 
-	return file.State().Account(), nil
+	return nil
+}
+
+// accountType returns the account type of an address as the batch has it.
+func (r *logRun) accountType(ctx context.Context, address []byte) (splitspb.AccountType, error) {
+	account, err := r.account(ctx, address)
+	if err != nil {
+		return typeUnspecified, err
+	}
+
+	return account.Type(), nil
+}
+
+// setInfo sets the account part of an address. It may change the type or
+// the parent kind of a contract, which its holders' relations carry.
+func (r *logRun) setInfo(ctx context.Context, account *ledger.Account, info *splitspb.Account) error {
+	if err := r.touch(ctx, account); err != nil {
+		return err
+	}
+
+	account.SetInfo(info)
+
+	return nil
 }
 
 // createAccount is createAccount of helpers.ts. An address first seen as a
@@ -142,66 +237,73 @@ func (r *logRun) accountRecord(ctx context.Context, address []byte) (*spxpb.Acco
 func (r *logRun) createAccount(
 	ctx context.Context,
 	address []byte,
-	typ spxpb.AccountType,
+	typ splitspb.AccountType,
 ) error {
-	file, err := r.file(ctx, address)
+	account, err := r.account(ctx, address)
 	if err != nil {
 		return err
 	}
 
-	current := file.State().Account()
+	current := accountRecord(account)
 	if current == nil {
-		file.SetAccount(&spxpb.Account{
-			Type:           typ,
-			CreatedBlock:   r.log.Block,
-			LatestBlock:    r.log.Block,
-			LatestActivity: r.log.Timestamp,
-		})
+		return r.setInfo(ctx, account, &splitspb.Account{Type: typ, CreatedBlock: r.log.Block})
+	}
 
+	if current.GetType() == typ || typ == typeUser {
 		return nil
 	}
 
-	if current.GetType() == typ || typ == spxpb.AccountType_ACCOUNT_TYPE_USER {
-		return nil
-	}
-
-	if current.GetType() != spxpb.AccountType_ACCOUNT_TYPE_USER {
+	if current.GetType() != typeUser {
 		return fmt.Errorf("%w: %s is %s, not %s", ErrContractToContract,
-			hexAddress(address), current.GetType().SubgraphName(), typ.SubgraphName())
+			hexAddress(address), current.GetType(), typ)
 	}
 
-	file.SetAccount(&spxpb.Account{
-		Type:           typ,
-		CreatedBlock:   current.GetCreatedBlock(),
-		LatestBlock:    r.log.Block,
-		LatestActivity: r.log.Timestamp,
+	return r.setInfo(ctx, account, &splitspb.Account{
+		Type: typ, Parent: current.GetParent(), CreatedBlock: current.GetCreatedBlock(),
 	})
-
-	return nil
 }
 
-// trackContract records a contract account in the chain's contract registry
-// and, if it has a kind, has it followed from now on (the subgraph's
+// setParent names the larger construction a contract is a part of.
+func (r *logRun) setParent(ctx context.Context, address []byte, parent splitspb.ParentKind) error {
+	account, err := r.account(ctx, address)
+	if err != nil {
+		return err
+	}
+
+	current := account.Info()
+	if current == nil {
+		return fmt.Errorf("%w: %s", ErrNoAccount, hexAddress(address))
+	}
+
+	if current.GetParent() == parent {
+		return nil
+	}
+
+	return r.setInfo(ctx, account, &splitspb.Account{
+		Type: current.GetType(), Parent: parent, CreatedBlock: current.GetCreatedBlock(),
+	})
+}
+
+// trackContract records a contract account in the chain's catalog and, if
+// it has a kind, has it followed from now on (the subgraph's
 // "Template.create(address)").
 //
-// The subgraph has no registry. The importer builds one from the accounts
-// table, every account that is not a user with the block its account was
-// created in, and the handlers keep it the same way, so that a store built
-// from the chain has the registry of a store built from the dump. That
-// includes contracts nobody follows, like the splits of v1 (kind unknown).
+// The subgraph has no catalog. It holds every account that is not a user,
+// with the block its account was created in, contracts nobody follows
+// included, like the splits of v1 (kind unknown).
 func (r *logRun) trackContract(
 	ctx context.Context,
 	address []byte,
 	kind chain.Kind,
-	typ spxpb.AccountType,
+	typ splitspb.AccountType,
 ) error {
-	current, err := r.accountRecord(ctx, address)
+	account, err := r.account(ctx, address)
 	if err != nil {
 		return err
 	}
 
 	createdBlock := r.log.Block
-	if current != nil {
+	if current := accountRecord(account); current != nil {
 		createdBlock = current.GetCreatedBlock()
 	}
 
@@ -213,26 +315,18 @@ func (r *logRun) trackContract(
 	return nil
 }
 
-// updateAccount is updateAccount of helpers.ts: latestBlock and
-// latestActivity only move forward.
+// updateAccount is updateAccount of helpers.ts, which moves latestBlock and
+// latestActivity of the account forward and stops if there is no account.
+// The files keep neither of the two; what remains is that the account has
+// to exist.
 func (r *logRun) updateAccount(ctx context.Context, address []byte) error {
-	file, err := r.file(ctx, address)
+	account, err := r.account(ctx, address)
 	if err != nil {
 		return err
 	}
 
-	current := file.State().Account()
-	if current == nil {
+	if accountRecord(account) == nil {
 		return fmt.Errorf("%w: %s", ErrNoAccount, hexAddress(address))
-	}
-
-	if r.log.Block > current.GetLatestBlock() {
-		file.SetAccount(&spxpb.Account{
-			Type:           current.GetType(),
-			CreatedBlock:   current.GetCreatedBlock(),
-			LatestBlock:    r.log.Block,
-			LatestActivity: r.log.Timestamp,
-		})
 	}
 
 	return nil
@@ -240,103 +334,191 @@ func (r *logRun) updateAccount(ctx context.Context, address []byte) error {
 
 // createAndUpdateAccount is createAndUpdateAccount of helpers.ts.
 func (r *logRun) createAndUpdateAccount(ctx context.Context, address []byte) error {
-	current, err := r.accountRecord(ctx, address)
+	account, err := r.account(ctx, address)
 	if err != nil {
 		return err
 	}
 
-	if current == nil {
-		return r.createAccount(ctx, address, spxpb.AccountType_ACCOUNT_TYPE_USER)
+	if accountRecord(account) == nil {
+		return r.createAccount(ctx, address, typeUser)
 	}
-
-	return r.updateAccount(ctx, address)
-}
-
-// addAmount adds a signed delta to one token amount of an account. The
-// arithmetic is signed like the subgraph's: a balance may go below zero (the
-// zero address's balance in the warehouse does, with every deposit).
-func (r *logRun) addAmount(
-	ctx context.Context,
-	kind spxpb.TokenAmountKind,
-	contract, accountAddress, token []byte,
-	delta *big.Int,
-) error {
-	file, err := r.file(ctx, accountAddress)
-	if err != nil {
-		return err
-	}
-
-	file.AddAmount(kind, contract, token, delta)
 
 	return nil
 }
 
-// setContractTokenBalance is setContractTokenBalance of helpers.ts.
+// updateTotal changes the sums of an address in a token. A change that
+// alters nothing writes nothing, as graph-node writes no new version of an
+// entity that did not change; a total that did not exist is created, as the
+// original creates its row, with zero too.
+func (r *logRun) updateTotal(
+	ctx context.Context,
+	address, token []byte,
+	change func(total *splitspb.Total),
+) error {
+	account, err := r.account(ctx, address)
+	if err != nil {
+		return err
+	}
+
+	if err := account.UpdateTotal(ctx, token, r.log.Block, change); err != nil {
+		return fmt.Errorf("protocol: totals of %s: %w", hexAddress(address), err)
+	}
+
+	return nil
+}
+
+// inWarehouse tells which of an address's two balances a contract holds:
+// the one inside the warehouse or the one inside SplitMain. A chain has one
+// of each, so the sum over all contracts is the balance in that contract.
+func (r *logRun) inWarehouse(contract []byte) bool {
+	source, ok := r.txn.Chain().Source(contract)
+
+	return ok && source == chain.SourceSplitsWarehouse
+}
+
+// setContractTokenBalance is setContractTokenBalance of helpers.ts: the
+// balance of an account inside SplitMain becomes amount.
 func (r *logRun) setContractTokenBalance(
 	ctx context.Context,
-	contract, accountAddress, token []byte,
+	accountAddress, token []byte,
 	amount *big.Int,
 ) error {
-	file, err := r.file(ctx, accountAddress)
-	if err != nil {
-		return err
-	}
-
-	file.SetAmount(spxpb.TokenAmountKind_TOKEN_AMOUNT_KIND_BALANCE, contract, token, amount)
-
-	return nil
+	return r.updateTotal(ctx, accountAddress, token, func(total *splitspb.Total) {
+		total.SplitMainBalance, total.SplitMainBalanceNegative = ledger.Unsigned(amount)
+	})
 }
 
 // updateContractTokenBalance is updateContractTokenBalance of helpers.ts
-// with the sign of MathOP folded into delta.
+// with the sign of MathOP folded into delta. The arithmetic is signed like
+// the subgraph's: a balance may go below zero (the zero address's balance
+// in the warehouse does, with every deposit).
 func (r *logRun) updateContractTokenBalance(
 	ctx context.Context,
 	contract, accountAddress, token []byte,
 	delta *big.Int,
 ) error {
-	return r.addAmount(ctx, spxpb.TokenAmountKind_TOKEN_AMOUNT_KIND_BALANCE,
-		contract, accountAddress, token, delta)
+	warehouse := r.inWarehouse(contract)
+
+	return r.updateTotal(ctx, accountAddress, token, func(total *splitspb.Total) {
+		if warehouse {
+			total.WarehouseBalance, total.WarehouseBalanceNegative = ledger.Add(
+				total.GetWarehouseBalance(), total.GetWarehouseBalanceNegative(), delta)
+
+			return
+		}
+
+		total.SplitMainBalance, total.SplitMainBalanceNegative = ledger.Add(
+			total.GetSplitMainBalance(), total.GetSplitMainBalanceNegative(), delta)
+	})
 }
 
-// addContractEarnings is addContractEarnings of helpers.ts.
+// addContractEarnings is addContractEarnings of helpers.ts: an account
+// earned an amount of a token from a contract. The account's total grows,
+// and if the contract is a split, so does what the split's member list says
+// the account earned from it, and the list of the liquid split the split
+// pays out for.
 func (r *logRun) addContractEarnings(
 	ctx context.Context,
 	contract, accountAddress, token []byte,
 	amount *big.Int,
 ) error {
-	return r.addAmount(ctx, spxpb.TokenAmountKind_TOKEN_AMOUNT_KIND_EARNINGS,
-		contract, accountAddress, token, amount)
+	err := r.updateTotal(ctx, accountAddress, token, func(total *splitspb.Total) {
+		total.Earned, total.EarnedNegative = ledger.Add(
+			total.GetEarned(), total.GetEarnedNegative(), amount)
+	})
+	if err != nil {
+		return err
+	}
+
+	if len(contract) != addressSize {
+		return nil
+	}
+
+	payer, err := r.account(ctx, contract)
+	if err != nil {
+		return err
+	}
+
+	if !isSplitType(payer.Type()) {
+		return nil
+	}
+
+	earnerType, err := r.accountType(ctx, accountAddress)
+	if err != nil {
+		return err
+	}
+
+	lists := []*ledger.Account{payer}
+
+	if liquid := payer.Split().GetLiquidSplit(); len(liquid) == addressSize {
+		liquidSplit, err := r.account(ctx, liquid)
+		if err != nil {
+			return err
+		}
+
+		lists = append(lists, liquidSplit)
+	}
+
+	for _, list := range lists {
+		if err := list.AddEarned(ctx, accountAddress, token, earnerType, amount); err != nil {
+			return fmt.Errorf("protocol: members of %s: %w", hexAddress(list.Address()), err)
+		}
+	}
+
+	return nil
 }
 
-// addContractWithdrawals is addContractWithdrawals of helpers.ts.
+// addContractWithdrawals is addContractWithdrawals of helpers.ts. The
+// total is the sum over all contracts, so the contract is not asked for.
 func (r *logRun) addContractWithdrawals(
 	ctx context.Context,
-	contract, accountAddress, token []byte,
+	accountAddress, token []byte,
 	amount *big.Int,
 ) error {
-	return r.addAmount(ctx, spxpb.TokenAmountKind_TOKEN_AMOUNT_KIND_WITHDRAWN,
-		contract, accountAddress, token, amount)
-}
-
-// addContractDeposits is addContractDeposits of helpers.ts.
-func (r *logRun) addContractDeposits(
-	ctx context.Context,
-	contract, accountAddress, token []byte,
-	amount *big.Int,
-) error {
-	return r.addAmount(ctx, spxpb.TokenAmountKind_TOKEN_AMOUNT_KIND_DEPOSITED,
-		contract, accountAddress, token, amount)
+	return r.updateTotal(ctx, accountAddress, token, func(total *splitspb.Total) {
+		total.Withdrawn, total.WithdrawnNegative = ledger.Add(
+			total.GetWithdrawn(), total.GetWithdrawnNegative(), amount)
+	})
 }
 
 // updateDistributionAmount is updateDistributionAmount of helpers.ts
-// (entity TokenDistribution, which has no contract).
+// (entity TokenDistribution). A liquid split carries what the split behind
+// it distributed, so the amount goes to the liquid split a split names too.
 func (r *logRun) updateDistributionAmount(
 	ctx context.Context,
 	accountAddress, token []byte,
 	amount *big.Int,
 ) error {
-	return r.addAmount(ctx, spxpb.TokenAmountKind_TOKEN_AMOUNT_KIND_DISTRIBUTED,
-		nil, accountAddress, token, amount)
+	account, err := r.account(ctx, accountAddress)
+	if err != nil {
+		return err
+	}
+
+	targets := [][]byte{accountAddress}
+	if liquid := account.Split().GetLiquidSplit(); len(liquid) == addressSize {
+		targets = append(targets, liquid)
+	}
+
+	for _, target := range targets {
+		negative := false
+
+		err := r.updateTotal(ctx, target, token, func(total *splitspb.Total) {
+			sum := new(big.Int).Add(amountOf(total.GetDistributed()), amount)
+			if negative = sum.Sign() < 0; !negative {
+				total.Distributed = amountBytes(sum)
+			}
+		})
+		if err != nil {
+			return err
+		}
+
+		if negative {
+			return fmt.Errorf("%w: %s, token %s", ErrNegativeDistribution,
+				hexAddress(target), hexAddress(token))
+		}
+	}
+
+	return nil
 }
 
 // updateTokenBalanceForSplitRecipients is the function of that name in
@@ -360,33 +542,17 @@ func (r *logRun) updateTokenBalanceForSplitRecipients(
 	case 1:
 		return r.addContractEarnings(ctx, split, accountAddress, token, amount)
 	case -1:
-		return r.addContractWithdrawals(ctx, contract, accountAddress, token, amount)
+		return r.addContractWithdrawals(ctx, accountAddress, token, amount)
 	default:
 		return nil
 	}
 }
 
 // getBasicContract is getBasicContract of helpers.ts: the BasicContract
-// entity of a fixed contract (SplitMain, SplitsWarehouse) and its account.
+// entity of a fixed contract (SplitMain, SplitsWarehouse), of which only
+// its account remains.
 func (r *logRun) getBasicContract(ctx context.Context, address []byte) error {
-	file, err := r.file(ctx, address)
-	if err != nil {
-		return err
-	}
-
-	if file.State().BasicContract() != nil {
-		return nil
-	}
-
-	if err := r.createAndUpdateAccount(ctx, address); err != nil {
-		return err
-	}
-
-	file.Set(&spxpb.StateRecord{Record: &spxpb.StateRecord_BasicContract{
-		BasicContract: &spxpb.BasicContract{},
-	}})
-
-	return nil
+	return r.createAndUpdateAccount(ctx, address)
 }
 
 // saveToken is saveToken of helpers.ts. The subgraph read symbol() and
@@ -404,18 +570,69 @@ func (r *logRun) saveToken(ctx context.Context, token []byte) error {
 	return nil
 }
 
-// splitRecord is Split.load.
-func (r *logRun) splitRecord(ctx context.Context, split []byte) (*spxpb.Split, error) {
-	file, err := r.file(ctx, split)
+// setSettings replaces the settings of a contract.
+func (r *logRun) setSettings(ctx context.Context, account *ledger.Account, settings proto.Message) error {
+	if err := r.touch(ctx, account); err != nil {
+		return err
+	}
+
+	account.SetContract(settings)
+
+	return nil
+}
+
+// setMembers replaces the current members of a split or liquid split.
+func (r *logRun) setMembers(
+	ctx context.Context,
+	account *ledger.Account,
+	members []*splitspb.Member,
+) error {
+	if err := r.touch(ctx, account); err != nil {
+		return err
+	}
+
+	if err := account.SetMembers(ctx, members); err != nil {
+		return fmt.Errorf("protocol: members of %s: %w", hexAddress(account.Address()), err)
+	}
+
+	return nil
+}
+
+// currentMembers returns the current members of a contract.
+func (r *logRun) currentMembers(ctx context.Context, address []byte) ([]*splitspb.Member, error) {
+	account, err := r.account(ctx, address)
 	if err != nil {
 		return nil, err
 	}
 
-	return file.State().Split(), nil
+	all, err := account.Members(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("protocol: members of %s: %w", hexAddress(address), err)
+	}
+
+	current := make([]*splitspb.Member, 0, len(all))
+
+	for _, member := range all {
+		if !member.GetFormer() {
+			current = append(current, member)
+		}
+	}
+
+	return current, nil
+}
+
+// splitRecord is Split.load.
+func (r *logRun) splitRecord(ctx context.Context, split []byte) (*splitspb.Split, error) {
+	account, err := r.account(ctx, split)
+	if err != nil {
+		return nil, err
+	}
+
+	return account.Split(), nil
 }
 
 // getSplit is getSplit of helpers.ts.
-func (r *logRun) getSplit(ctx context.Context, split []byte) (*spxpb.Split, error) {
+func (r *logRun) getSplit(ctx context.Context, split []byte) (*splitspb.Split, error) {
 	record, err := r.splitRecord(ctx, split)
 	if err != nil {
 		return nil, err
@@ -430,12 +647,12 @@ func (r *logRun) getSplit(ctx context.Context, split []byte) (*spxpb.Split, erro
 
 // isLiquidSplit is "LiquidSplit.load(address) != null".
 func (r *logRun) isLiquidSplit(ctx context.Context, address []byte) (bool, error) {
-	file, err := r.file(ctx, address)
+	account, err := r.account(ctx, address)
 	if err != nil {
 		return false, err
 	}
 
-	return file.State().LiquidSplit() != nil, nil
+	return account.LiquidSplit() != nil, nil
 }
 
 // getAccountIDForSplitEvents is getAccountIdForSplitEvents of helpers.ts: a
@@ -464,97 +681,93 @@ func (r *logRun) getAccountIDForSplitEvents(
 	return splitAddress, nil
 }
 
+// recipient is a SplitRecipient entity: a current member of a split.
+type recipient struct {
+	account   []byte
+	idx       uint32
+	ownership []byte
+}
+
 // recipientID is the id of a SplitRecipient entity.
-func recipientID(split []byte, recipient *spxpb.Recipient) string {
-	return jointID(hexAddress(split), hexAddress(recipient.GetAccount()),
-		strconv.FormatUint(uint64(recipient.GetIdx()), 10))
+func recipientID(split []byte, entry *recipient) string {
+	return jointID(hexAddress(split), hexAddress(entry.account),
+		strconv.FormatUint(uint64(entry.idx), 10))
 }
 
 // loadRecipients is split.recipients.load(): the split's recipients in the
 // order graph-node returns a derived collection, ascending by entity id.
-func loadRecipients(splitAddress []byte, split *spxpb.Split) []*spxpb.Recipient {
-	out := append([]*spxpb.Recipient(nil), split.GetRecipients()...)
+func (r *logRun) loadRecipients(ctx context.Context, splitAddress []byte) ([]*recipient, error) {
+	members, err := r.currentMembers(ctx, splitAddress)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]*recipient, 0, len(members))
+
+	for _, member := range members {
+		out = append(out, &recipient{
+			account: member.GetAddress(), idx: member.GetIndex(), ownership: member.GetShare(),
+		})
+	}
 
 	sort.SliceStable(out, func(i, j int) bool {
 		return recipientID(splitAddress, out[i]) < recipientID(splitAddress, out[j])
 	})
 
-	return out
+	return out, nil
 }
 
-func amountOf(encoded []byte) *big.Int {
-	return new(big.Int).SetBytes(encoded)
-}
-
-func cloneSplit(split *spxpb.Split) (*spxpb.Split, error) {
-	clone, ok := proto.Clone(split).(*spxpb.Split)
-	if !ok {
-		return nil, errors.New("protocol: split clone has the wrong type")
-	}
-
-	return clone, nil
-}
-
-// splitRowEqual compares the columns of the Split entity itself; recipients
-// are entities of their own.
-func splitRowEqual(a, b *spxpb.Split) bool {
-	return a.GetParent() == b.GetParent() &&
-		bytes.Equal(a.GetController(), b.GetController()) &&
-		bytes.Equal(a.GetPendingController(), b.GetPendingController()) &&
-		bytes.Equal(a.GetDistributorFee(), b.GetDistributorFee()) &&
-		a.GetPaused() == b.GetPaused() &&
-		a.GetDirection() == b.GetDirection() &&
-		bytes.Equal(a.GetCreator(), b.GetCreator()) &&
-		(a.Salt == nil) == (b.Salt == nil) &&
-		bytes.Equal(a.GetSalt(), b.GetSalt()) &&
-		bytes.Equal(a.GetTotalAllocation(), b.GetTotalAllocation()) &&
-		a.GetRecipientsUnknown() == b.GetRecipientsUnknown()
-}
-
-// saveSplit is split.save(): it stores the split record.
+// saveSplit is split.save(): it stores the settings of a split. Settings
+// equal to the stored ones are not written again, as graph-node writes no
+// new version of an entity that did not change.
 //
-// previous is the split as it was loaded, nil for a new split. Like
-// graph-node, which writes no new version of an entity that did not change,
-// saveSplit does nothing if neither the split's own columns nor its
-// recipients changed. changed_block is the block of the last change of the
-// split's own columns: that is the lower bound of the row's block_range in
-// the Postgres dump, which the importer stores there. The CONTROLLER and
-// PENDING_CONTROLLER relations take their since_block from it.
-//
-// Relations and the copies inside the record are not written here: they
-// follow from the record and are derived when the batch ends
-// (copies.Finish).
-func (r *logRun) saveSplit(
-	ctx context.Context,
-	address []byte,
-	previous, next *spxpb.Split,
-) error {
-	rowChanged := previous == nil || !splitRowEqual(previous, next)
-
-	if rowChanged {
-		next.ChangedBlock = r.log.Block
-	} else {
-		next.ChangedBlock = previous.GetChangedBlock()
-	}
-
-	// Which liquid split a split belongs to is not the split's to change; a
-	// record built anew keeps it.
-	if previous != nil {
-		next.LiquidSplit = previous.GetLiquidSplit()
-	}
-
-	if !rowChanged && proto.Equal(previous, next) {
-		return nil
-	}
-
-	file, err := r.file(ctx, address)
+// The total allocation is the sum of the shares of the members as they are
+// now, so the members are set before the settings are saved. Which liquid
+// split a split pays out for is not the split's to change; settings built
+// anew keep it.
+func (r *logRun) saveSplit(ctx context.Context, address []byte, next *splitspb.Split) error {
+	account, err := r.account(ctx, address)
 	if err != nil {
 		return err
 	}
 
-	file.SetSplit(next)
+	previous := account.Split()
+	if previous != nil {
+		next.LiquidSplit = previous.GetLiquidSplit()
+	}
 
-	return nil
+	members, err := r.currentMembers(ctx, address)
+	if err != nil {
+		return err
+	}
+
+	total := new(big.Int)
+	for _, member := range members {
+		total.Add(total, amountOf(member.GetShare()))
+	}
+
+	next.TotalAllocation = amountBytes(total)
+
+	if err := r.setSettings(ctx, account, next); err != nil {
+		return err
+	}
+
+	if previous != nil {
+		return nil
+	}
+
+	return r.linkNewSplit(ctx, account)
+}
+
+// markPayoutSplit gives a split whose controller is a liquid split the
+// parent kind of one.
+func (r *logRun) markPayoutSplit(ctx context.Context, splitAddress, controller []byte) error {
+	liquid, err := r.isLiquidSplit(ctx, controller)
+	if err != nil || !liquid {
+		return err
+	}
+
+	return r.setParent(ctx, splitAddress, splitspb.ParentKind_PARENT_KIND_LIQUID_SPLIT)
 }
 
 // setRecipients replaces the recipients of a split with accounts and
@@ -567,14 +780,12 @@ func (r *logRun) saveSplit(
 //   - an old recipient whose id is not among the new ones is removed and
 //     reported through removed, in the order of loadRecipients.
 //
-// A recipient that is saved again with the same allocation is left alone, so
-// it keeps the block it was last changed in as its since_block (graph-node
-// writes no new version of an unchanged entity; the importer takes
-// since_block from the row's block_range). The RECIPIENT relations take
-// their since_block from the entries.
+// The recipients become the split's current members. What an address earned
+// from the split stays with it; one that leaves and earned stays in the
+// list as a former member.
 func (r *logRun) setRecipients(
+	ctx context.Context,
 	address []byte,
-	split *spxpb.Split,
 	accounts [][]byte,
 	allocations []*big.Int,
 	hooks recipientHooks,
@@ -584,14 +795,17 @@ func (r *logRun) setRecipients(
 			hexAddress(address), len(accounts), len(allocations))
 	}
 
-	old := loadRecipients(address, split)
-	oldByID := make(map[string]*spxpb.Recipient, len(old))
-
-	for _, recipient := range old {
-		oldByID[recipientID(address, recipient)] = recipient
+	old, err := r.loadRecipients(ctx, address)
+	if err != nil {
+		return err
 	}
 
-	next := make([]*spxpb.Recipient, 0, len(accounts))
+	oldIDs := make(map[string]struct{}, len(old))
+	for _, entry := range old {
+		oldIDs[recipientID(address, entry)] = struct{}{}
+	}
+
+	next := make([]*splitspb.Member, 0, len(accounts))
 	nextIDs := make(map[string]struct{}, len(accounts))
 
 	for i, accountAddress := range accounts {
@@ -601,41 +815,44 @@ func (r *logRun) setRecipients(
 			}
 		}
 
-		recipient := &spxpb.Recipient{
-			Account:    append([]byte(nil), accountAddress...),
-			Idx:        uint32(i),
-			Ownership:  account.AmountBytes(allocations[i]),
-			SinceBlock: r.log.Block,
+		entry := &recipient{
+			account:   append([]byte(nil), accountAddress...),
+			idx:       uint32(i),
+			ownership: amountBytes(allocations[i]),
 		}
-		id := recipientID(address, recipient)
+		id := recipientID(address, entry)
 
-		// An unchanged entry stays as it is stored.
-		previous, existed := oldByID[id]
-		if existed && bytes.Equal(previous.GetOwnership(), recipient.GetOwnership()) {
-			recipient = previous
+		memberType, err := r.accountType(ctx, accountAddress)
+		if err != nil {
+			return err
 		}
 
-		next = append(next, recipient)
+		next = append(next, &splitspb.Member{
+			Address: entry.account, Type: memberType, Share: entry.ownership, Index: entry.idx,
+		})
 		nextIDs[id] = struct{}{}
 
-		if !existed && hooks.added != nil {
-			hooks.added(recipient)
+		if _, existed := oldIDs[id]; !existed && hooks.added != nil {
+			hooks.added(entry)
 		}
 	}
 
-	for _, recipient := range old {
-		if _, kept := nextIDs[recipientID(address, recipient)]; kept {
+	for _, entry := range old {
+		if _, kept := nextIDs[recipientID(address, entry)]; kept {
 			continue
 		}
 
 		if hooks.removed != nil {
-			hooks.removed(recipient)
+			hooks.removed(entry)
 		}
 	}
 
-	split.Recipients = next
+	account, err := r.account(ctx, address)
+	if err != nil {
+		return err
+	}
 
-	return nil
+	return r.setMembers(ctx, account, next)
 }
 
 // recipientHooks are the parts of the recipient loop that differ between
@@ -644,9 +861,9 @@ type recipientHooks struct {
 	// before runs for every new recipient's address before it is saved.
 	before func(accountAddress []byte) error
 	// added runs for a recipient whose id is new.
-	added func(recipient *spxpb.Recipient)
+	added func(entry *recipient)
 	// removed runs for a recipient that is no longer in the split.
-	removed func(recipient *spxpb.Recipient)
+	removed func(entry *recipient)
 }
 
 // setSplitEventID is the id of the setSplitEvent of the log.
@@ -663,8 +880,8 @@ func (r *logRun) distributionEventID() string {
 func (r *logRun) saveSetSplitEvent(split []byte, typ string) {
 	id := r.setSplitEventID()
 
-	event := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_SET_SPLIT, id, split)
-	event.event.SetData(encodeData(pair{"type", typ}))
+	event := r.newEvent(activity.SetSplit, id, split)
+	event.setData(pair{"type", typ})
 	r.events.save(event)
 
 	r.noteTransactionEvent(ScratchSetSplitEvents, id)
@@ -673,35 +890,33 @@ func (r *logRun) saveSetSplitEvent(split []byte, typ string) {
 // saveSplitRecipientAddedEvent is saveSplitRecipientAddedEvent of helpers.ts.
 func (r *logRun) saveSplitRecipientAddedEvent(
 	split []byte,
-	recipient *spxpb.Recipient,
+	entry *recipient,
 	totalAllocation *big.Int,
 ) {
-	idx := strconv.FormatUint(uint64(recipient.GetIdx()), 10)
-	id := jointID(prefixAdded, r.setSplitEventID(), hexAddress(recipient.GetAccount()), idx)
+	idx := strconv.FormatUint(uint64(entry.idx), 10)
+	id := jointID(prefixAdded, r.setSplitEventID(), hexAddress(entry.account), idx)
 
-	event := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECIPIENT_ADDED,
-		id, recipient.GetAccount())
+	event := r.newEvent(activity.RecipientAdded, id, entry.account)
 	event.event.UpstreamAccount = split
 	event.upstreamID = r.setSplitEventID()
-	event.event.SetData(encodeData(
-		pair{"ownership", amountOf(recipient.GetOwnership()).String()},
+	event.setData(
+		pair{"ownership", amountOf(entry.ownership).String()},
 		pair{"totalAllocation", totalAllocation.String()},
 		pair{"idx", idx},
-	))
+	)
 	r.events.save(event)
 }
 
 // saveSplitRecipientRemovedEvent is saveSplitRecipientRemovedEvent of
 // helpers.ts.
-func (r *logRun) saveSplitRecipientRemovedEvent(split []byte, recipient *spxpb.Recipient) {
-	idx := strconv.FormatUint(uint64(recipient.GetIdx()), 10)
-	id := jointID(prefixRemoved, r.setSplitEventID(), hexAddress(recipient.GetAccount()), idx)
+func (r *logRun) saveSplitRecipientRemovedEvent(split []byte, entry *recipient) {
+	idx := strconv.FormatUint(uint64(entry.idx), 10)
+	id := jointID(prefixRemoved, r.setSplitEventID(), hexAddress(entry.account), idx)
 
-	event := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECIPIENT_REMOVED,
-		id, recipient.GetAccount())
+	event := r.newEvent(activity.RecipientRemoved, id, entry.account)
 	event.event.UpstreamAccount = split
 	event.upstreamID = r.setSplitEventID()
-	event.event.SetData(encodeData(pair{"idx", idx}))
+	event.setData(pair{"idx", idx})
 	r.events.save(event)
 }
 
@@ -740,13 +955,13 @@ func (r *logRun) saveDistributeEventOn(
 ) {
 	id := r.distributionEventID()
 
-	event := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_DISTRIBUTION, id, accountAddress)
+	event := r.newEvent(activity.Distribution, id, accountAddress)
 	event.event.UpstreamAccount = split
-	event.event.SetData(encodeData(
+	event.setData(
 		pair{"token", hexAddress(token)},
 		pair{"amount", amount.String()},
 		pair{"distributor", hexAddress(distributor)},
-	))
+	)
 	r.events.save(event)
 
 	r.noteTransactionEvent(ScratchDistributionEvents, id)
@@ -756,7 +971,7 @@ func (r *logRun) saveDistributeEventOn(
 // saveReceiveDistributionEvent of helpers.ts, which differ in type and id
 // prefix only.
 func (r *logRun) saveDistributionShareEvent(
-	typ spxpb.AccountEventType,
+	typ activity.Type,
 	prefix string,
 	split, accountAddress, token []byte,
 	amount *big.Int,
@@ -766,10 +981,10 @@ func (r *logRun) saveDistributionShareEvent(
 	event := r.newEvent(typ, id, accountAddress)
 	event.event.UpstreamAccount = split
 	event.upstreamID = r.distributionEventID()
-	event.event.SetData(encodeData(
+	event.setData(
 		pair{"token", hexAddress(token)},
 		pair{"amount", amount.String()},
-	))
+	)
 	r.events.save(event)
 }
 
@@ -778,8 +993,7 @@ func (r *logRun) saveDistributeDistributionEvent(
 	split, accountAddress, token []byte,
 	amount *big.Int,
 ) {
-	r.saveDistributionShareEvent(
-		spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_DISTRIBUTE_DISTRIBUTION, prefixDistribute,
+	r.saveDistributionShareEvent(activity.DistributeDistribution, prefixDistribute,
 		split, accountAddress, token, amount)
 }
 
@@ -788,8 +1002,7 @@ func (r *logRun) saveReceiveDistributionEvent(
 	split, accountAddress, token []byte,
 	amount *big.Int,
 ) {
-	r.saveDistributionShareEvent(
-		spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECEIVE_DISTRIBUTION, prefixReceive,
+	r.saveDistributionShareEvent(activity.ReceiveDistribution, prefixReceive,
 		split, accountAddress, token, amount)
 }
 
@@ -810,11 +1023,11 @@ func (r *logRun) distributeSplit(
 		return err
 	}
 
-	if err := r.setContractTokenBalance(ctx, splitMain, splitAddress, token, bigOne); err != nil {
+	if err := r.setContractTokenBalance(ctx, splitAddress, token, bigOne); err != nil {
 		return err
 	}
 
-	if err := r.addContractWithdrawals(ctx, splitMain, splitAddress, token, amount); err != nil {
+	if err := r.addContractWithdrawals(ctx, splitAddress, token, amount); err != nil {
 		return err
 	}
 
@@ -836,8 +1049,7 @@ func (r *logRun) distributeSplit(
 
 		// A zero address means the sender is not known: nobody is credited.
 		if !isZeroAddress(distributor) {
-			err := r.createAccount(ctx, distributor, spxpb.AccountType_ACCOUNT_TYPE_USER)
-			if err != nil {
+			if err := r.createAccount(ctx, distributor, typeUser); err != nil {
 				return err
 			}
 
@@ -851,17 +1063,22 @@ func (r *logRun) distributeSplit(
 		}
 	}
 
-	for _, recipient := range loadRecipients(splitAddress, split) {
-		recipientAmount := new(big.Int).Mul(amount, amountOf(recipient.GetOwnership()))
+	recipients, err := r.loadRecipients(ctx, splitAddress)
+	if err != nil {
+		return err
+	}
+
+	for _, entry := range recipients {
+		recipientAmount := new(big.Int).Mul(amount, amountOf(entry.ownership))
 		recipientAmount.Quo(recipientAmount, percentageScale)
 
 		err := r.updateTokenBalanceForSplitRecipients(ctx, splitMain, splitAddress,
-			recipient.GetAccount(), token, recipientAmount, false)
+			entry.account, token, recipientAmount, false)
 		if err != nil {
 			return err
 		}
 
-		r.saveReceiveDistributionEvent(splitAddress, recipient.GetAccount(), token, recipientAmount)
+		r.saveReceiveDistributionEvent(splitAddress, entry.account, token, recipientAmount)
 	}
 
 	return nil
@@ -872,14 +1089,14 @@ func (r *logRun) distributeSplit(
 func (r *logRun) saveWithdrawalEvent(accountAddress []byte) string {
 	id := jointID(prefixWithdrawal, r.txHash, r.logIdx, hexAddress(accountAddress))
 
-	r.events.save(r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_WITHDRAWAL,
-		id, accountAddress))
+	r.events.save(r.newEvent(activity.Withdrawal, id, accountAddress))
 	r.noteTransactionEvent(ScratchWithdrawEvents, id)
 
 	return id
 }
 
 // handleTokenWithdrawalEvent is handleTokenWithdrawalEvent of helpers.ts.
+// The event has no line of its own: it is a part of its withdrawal's line.
 func (r *logRun) handleTokenWithdrawalEvent(
 	withdrawalEventID string,
 	token []byte,
@@ -888,40 +1105,28 @@ func (r *logRun) handleTokenWithdrawalEvent(
 ) {
 	id := jointID(prefixToken, withdrawalEventID, hexAddress(token))
 
-	event := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_TOKEN_WITHDRAWAL,
-		id, accountAddress)
+	event := r.newEvent(activity.TokenWithdrawal, id, accountAddress)
 	event.upstreamID = withdrawalEventID
-	event.event.SetData(encodeData(
+	event.setData(
 		pair{"token", hexAddress(token)},
 		pair{"amount", amount.String()},
-	))
+	)
 	r.events.save(event)
 }
 
-// handleTokenWithdrawal is handleTokenWithdrawal of helpers.ts.
+// handleTokenWithdrawal is handleTokenWithdrawal of helpers.ts: what an
+// account takes out of SplitMain is withdrawn, and SplitMain keeps 1 of the
+// token as the account's balance.
 func (r *logRun) handleTokenWithdrawal(
 	ctx context.Context,
-	contract, accountAddress, token []byte,
+	accountAddress, token []byte,
 	amount *big.Int,
 ) error {
-	if err := r.addContractWithdrawals(ctx, contract, accountAddress, token, amount); err != nil {
+	if err := r.addContractWithdrawals(ctx, accountAddress, token, amount); err != nil {
 		return err
 	}
 
-	if err := r.setContractTokenBalance(ctx, contract, accountAddress, token, bigOne); err != nil {
-		return err
-	}
-
-	current, err := r.accountRecord(ctx, accountAddress)
-	if err != nil {
-		return err
-	}
-
-	if current != nil && current.GetType() == spxpb.AccountType_ACCOUNT_TYPE_USER {
-		return r.updateAccount(ctx, accountAddress)
-	}
-
-	return nil
+	return r.setContractTokenBalance(ctx, accountAddress, token, bigOne)
 }
 
 // saveControlTransferEvents is saveControlTransferEvents of helpers.ts: the
@@ -930,31 +1135,23 @@ func (r *logRun) handleTokenWithdrawal(
 func (r *logRun) saveControlTransferEvents(split []byte, typ string, fromUser, toUser []byte) {
 	id := jointID(prefixControlTransfer, r.txHash, r.logIdx)
 
-	event := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_CONTROL_TRANSFER, id, split)
-	event.event.SetData(encodeData(pair{"type", typ}))
+	event := r.newEvent(activity.ControlTransfer, id, split)
+	event.setData(pair{"type", typ})
 	r.events.save(event)
 
-	from := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_FROM_USER_CONTROL_TRANSFER,
+	from := r.newEvent(activity.FromUserControlTransfer,
 		jointID(prefixFromUser, id, hexAddress(fromUser)), fromUser)
 	from.event.UpstreamAccount = split
 	from.upstreamID = id
-
-	// Each of the two user events names the other user. Without an event
-	// for the receiving user there is no other party.
-	if !isZeroAddress(toUser) {
-		from.event.Counterparty = append([]byte(nil), toUser...)
-	}
-
 	r.events.save(from)
 
 	if isZeroAddress(toUser) {
 		return
 	}
 
-	to := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_TO_USER_CONTROL_TRANSFER,
+	to := r.newEvent(activity.ToUserControlTransfer,
 		jointID(prefixToUser, id, hexAddress(toUser)), toUser)
 	to.event.UpstreamAccount = split
 	to.upstreamID = id
-	to.event.Counterparty = append([]byte(nil), fromUser...)
 	r.events.save(to)
 }

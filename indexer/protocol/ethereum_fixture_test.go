@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/pk910/splits-explorer/indexer/account"
 	"github.com/pk910/splits-explorer/indexer/chain"
 )
 
@@ -63,12 +62,11 @@ func loadEthereumFixture(t *testing.T, file string) *ethereumFixture {
 }
 
 // runEthereumFixture runs a fixture's logs, one batch per block, and
-// compares the store with the fixture's rows.
-func runEthereumFixture(t *testing.T, fx *ethereumFixture, policy account.EventPolicy) {
+// compares the files with the fixture's rows.
+func runEthereumFixture(t *testing.T, fx *ethereumFixture) {
 	t.Helper()
 
 	env := fixtureEnv(t, &fx.fixture)
-	env.policy = policy
 
 	m := &mainnetEnv{
 		testEnv:      env,
@@ -147,41 +145,29 @@ func runEthereumFixture(t *testing.T, fx *ethereumFixture, policy account.EventP
 
 	checkEvents(t, env, &fx.fixture)
 	checkState(t, env, &fx.fixture)
-	checkLiquidSplits(t, env, &fx.fixture)
 
 	for _, row := range fx.Expect.Accounts {
-		if row.Type == typeUser.SubgraphName() {
-			assert.Nil(t, env.registry[string(unhex(t, row.ID))], "registry entry of %s", row.ID)
+		if row.Type == accountTypeNames[typeUser] {
+			assert.Nil(t, env.catalog[string(unhex(t, row.ID))], "catalog entry of %s", row.ID)
 
 			continue
 		}
 
-		contract := env.registry[string(unhex(t, row.ID))]
-		require.NotNil(t, contract, "registry entry of %s", row.ID)
-		assert.Equal(t, row.Type, contract.GetType().SubgraphName())
+		contract := env.catalog[string(unhex(t, row.ID))]
+		require.NotNil(t, contract, "catalog entry of %s", row.ID)
+		assert.Equal(t, row.Type, accountTypeNames[contract.GetType()])
 		assert.Equal(t, row.CreatedBlock, contract.GetCreatedBlock())
 	}
 }
 
 func TestEthereumFixtures(t *testing.T) {
-	policies := []struct {
-		name   string
-		policy account.EventPolicy
-	}{
-		{"default policy", account.DefaultEventPolicy()},
-		// Everything the dump has, each event an entry of its own.
-		{"store everything", account.EventPolicy{}},
-	}
-
 	for _, file := range ethereumFixtureFiles(t) {
 		name := strings.TrimSuffix(filepath.Base(file), ".json")
 		fx := loadEthereumFixture(t, file)
 
-		for _, variant := range policies {
-			t.Run(name+"/"+variant.name, func(t *testing.T) {
-				runEthereumFixture(t, fx, variant.policy)
-			})
-		}
+		t.Run(name, func(t *testing.T) {
+			runEthereumFixture(t, fx)
+		})
 	}
 }
 

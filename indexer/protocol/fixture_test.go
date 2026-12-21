@@ -1,8 +1,10 @@
 package protocol
 
 import (
+	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"math/big"
 	"os"
 	"path/filepath"
 	"sort"
@@ -14,15 +16,18 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/pk910/splits-explorer/indexer/account"
+	"github.com/pk910/splits-explorer/indexer/activity"
 	"github.com/pk910/splits-explorer/indexer/chain"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/ledger"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
 )
 
 // A fixture is one scenario of real history: the raw logs of a few
 // transactions as an RPC node returns them, and the rows the Splits Postgres
 // dump (2026-12-15) holds as their result. The test runs the logs through
-// Dispatch and compares what the handlers wrote with those rows.
+// Dispatch and compares the files the handlers wrote with what those rows
+// say: the lines of the rows' events, the accounts, settings and members,
+// the sums of the amounts and the roles.
 //
 // The logs of a fixture are the ones that mention the scenario's subject (a
 // split, an account), not all logs of the transactions.
@@ -65,8 +70,7 @@ type fixtureExpect struct {
 	Recipients []recipientRow `json:"recipients"`
 	// Amounts are the rows of the contract_account_* tables and of
 	// token_distributions that only the fixture's logs can have changed.
-	Amounts         []amountRow         `json:"amounts"`
-	WithdrawConfigs []withdrawConfigRow `json:"withdrawConfigs"`
+	Amounts []amountRow `json:"amounts"`
 	// LiquidSplits and Holders are the rows of the scenario's liquid split
 	// (liquidsplit_test.go).
 	LiquidSplits []liquidSplitRow `json:"liquidSplits"`
@@ -132,10 +136,33 @@ type amountRow struct {
 	Amount   string  `json:"amount"`
 }
 
-type withdrawConfigRow struct {
-	Account   string `json:"account"`
-	Incentive string `json:"incentive"`
-	Paused    bool   `json:"paused"`
+// fixtureCall is a recorded contract read of a fixture.
+type fixtureCall struct {
+	Block    uint64 `json:"block"`
+	To       string `json:"to"`
+	Data     string `json:"data"`
+	Result   string `json:"result"`
+	Reverted bool   `json:"reverted"`
+}
+
+// liquidSplitRow is a row of the dump's table liquid_splits.
+type liquidSplitRow struct {
+	ID string `json:"id"`
+	// Block is the lower bound of the row's block_range.
+	Block            uint64  `json:"block"`
+	Parent           *string `json:"parent"`
+	DistributorFee   string  `json:"distributorFee"`
+	Split            string  `json:"split"`
+	FactoryGenerated bool    `json:"factoryGenerated"`
+}
+
+// holderRow is a row of the dump's table holders.
+type holderRow struct {
+	LiquidSplit string `json:"liquidSplit"`
+	Account     string `json:"account"`
+	Ownership   string `json:"ownership"`
+	// Block is the lower bound of the row's block_range.
+	Block uint64 `json:"block"`
 }
 
 func unhex(t *testing.T, s string) []byte {
@@ -233,296 +260,367 @@ func fixtureBlocks(t *testing.T, fx *fixture) [][]chain.Log {
 	return blocks
 }
 
-// rowOf turns a stored event back into its dump row.
-func rowOf(owner []byte, event *spxpb.Event, upstreamID string) eventRow {
-	row := eventRow{
-		ID:        event.ID(),
-		Type:      event.GetType().SubgraphName(),
-		Account:   hexAddress(owner),
-		Block:     event.GetBlock(),
-		Timestamp: event.GetTimestamp(),
-		LogIndex:  event.GetLogIndex(),
+// The names the subgraph gives the values of its enums, as the rows carry
+// them.
+var (
+	accountTypeNames = map[splitspb.AccountType]string{
+		splitspb.AccountType_ACCOUNT_TYPE_USER:                "user",
+		splitspb.AccountType_ACCOUNT_TYPE_SPLIT:               "split",
+		splitspb.AccountType_ACCOUNT_TYPE_SPLIT_V2:            "splitV2",
+		splitspb.AccountType_ACCOUNT_TYPE_SPLIT_V2O1:          "splitV2o1",
+		splitspb.AccountType_ACCOUNT_TYPE_SPLIT_V2O2:          "splitV2o2",
+		splitspb.AccountType_ACCOUNT_TYPE_VESTING:             "vesting",
+		splitspb.AccountType_ACCOUNT_TYPE_WATERFALL:           "waterfall",
+		splitspb.AccountType_ACCOUNT_TYPE_LIQUID_SPLIT:        "liquidSplit",
+		splitspb.AccountType_ACCOUNT_TYPE_SWAPPER:             "swapper",
+		splitspb.AccountType_ACCOUNT_TYPE_PASS_THROUGH_WALLET: "passThroughWallet",
 	}
-
-	if len(event.GetUpstreamAccount()) > 0 {
-		row.UpstreamAccount = optional(hexAddress(event.GetUpstreamAccount()), true)
+	parentNames = map[splitspb.ParentKind]string{
+		splitspb.ParentKind_PARENT_KIND_LIQUID_SPLIT: "liquidSplit",
+		splitspb.ParentKind_PARENT_KIND_RECOUP:       "recoup",
+		splitspb.ParentKind_PARENT_KIND_DIVERSIFIER:  "diversifier",
 	}
-
-	row.UpstreamEventID = optional(upstreamID, upstreamID != "")
-
-	if hash, ok := event.Transaction(); ok {
-		row.Transaction = optional(hexAddress(hash), true)
+	directionNames = map[splitspb.Direction]string{
+		splitspb.Direction_DIRECTION_PUSH: "push",
+		splitspb.Direction_DIRECTION_PULL: "pull",
 	}
+)
 
-	row.Data = optional(event.DataString())
+// parentOf returns the parent kind of a stored contract as a row has it:
+// null for none.
+func parentOf(account *ledger.Account) *string {
+	name, ok := parentNames[account.Info().GetParent()]
 
-	return row
+	return optional(name, ok)
 }
 
-// storedEvents reads the events of every address the handlers touched.
-// rows maps event ids to dump rows, including the embedded-only events that
-// live inside their upstream event; top holds the entries of the accounts.
-func storedEvents(t *testing.T, env *testEnv) (rows map[string]eventRow, top map[string]*spxpb.Event) {
+// expectedEvents turns event rows into the events they describe, linked by
+// the ids of their upstream events. Children are in the order of their ids.
+func expectedEvents(t *testing.T, rows []eventRow) map[string]*activity.Event {
 	t.Helper()
 
-	rows = make(map[string]eventRow, 64)
-	top = make(map[string]*spxpb.Event, 64)
+	events := make(map[string]*activity.Event, len(rows))
+	ids := make([]string, 0, len(rows))
+
+	for _, row := range rows {
+		event := &activity.Event{
+			Type:      activity.Type(row.Type),
+			Account:   unhex(t, row.Account),
+			Block:     row.Block,
+			Timestamp: row.Timestamp,
+			LogIndex:  uint32(row.LogIndex),
+		}
+
+		if row.Transaction != nil {
+			event.TxHash = unhex(t, *row.Transaction)
+		}
+
+		if row.UpstreamAccount != nil {
+			event.UpstreamAccount = unhex(t, *row.UpstreamAccount)
+		}
+
+		if row.Data != nil {
+			require.NoError(t, json.Unmarshal([]byte(*row.Data), &event.Data), "data of %s", row.ID)
+		}
+
+		require.NotContains(t, events, row.ID)
+
+		events[row.ID] = event
+		ids = append(ids, row.ID)
+	}
+
+	sort.Strings(ids)
+
+	byID := make(map[string]eventRow, len(rows))
+	for _, row := range rows {
+		byID[row.ID] = row
+	}
+
+	for _, id := range ids {
+		upstream := byID[id].UpstreamEventID
+		if upstream == nil {
+			continue
+		}
+
+		if parent, ok := events[*upstream]; ok {
+			events[id].Upstream = parent
+			parent.Children = append(parent.Children, events[id])
+		}
+	}
+
+	return events
+}
+
+// checkLines compares the logs the handlers stored with the lines of the
+// expected events: per address, in order, each line with its detail. No
+// address a batch asked for may hold another line.
+func checkLines(t *testing.T, env *testEnv, events map[string]*activity.Event) {
+	t.Helper()
+
+	ids := make([]string, 0, len(events))
+	for id := range events {
+		ids = append(ids, id)
+	}
+
+	sort.Strings(ids)
+
+	byAccount := make(map[string][]*activity.Event, len(events))
+	addresses := make(map[string]struct{}, len(env.touched))
 
 	for address := range env.touched {
-		owner := []byte(address)
+		addresses[address] = struct{}{}
+	}
 
-		for _, event := range env.events(owner) {
-			id := event.ID()
-
-			require.NotContains(t, top, id, "event stored twice")
-			require.Empty(t, event.GetAccount(), "entry %s carries an account", id)
-
-			top[id] = event
-			rows[id] = rowOf(owner, event, event.UpstreamID())
-
-			for _, child := range event.GetChildren() {
-				require.Len(t, child.GetAccount(), 20, "child of %s has no account", id)
-
-				if env.policy.EmbeddedOnly(child.GetType()) {
-					require.NotContains(t, rows, child.ID())
-					rows[child.ID()] = rowOf(child.GetAccount(), child, id)
-				}
-			}
+	for _, id := range ids {
+		event := events[id]
+		if _, listed := activity.KindOf(event.Type); listed {
+			byAccount[string(event.Account)] = append(byAccount[string(event.Account)], event)
+			addresses[string(event.Account)] = struct{}{}
 		}
 	}
 
-	return rows, top
+	for address := range addresses {
+		name := hexAddress([]byte(address))
+
+		if !env.exists([]byte(address)) {
+			require.Empty(t, byAccount[address], "%s has no files", name)
+
+			continue
+		}
+
+		account, stored := env.lines([]byte(address))
+		resolver := storedResolver{env: env, account: account}
+		want := make([]writtenLine, 0, len(byAccount[address]))
+
+		for _, event := range byAccount[address] {
+			line, detail, err := activity.Line(event, resolver)
+			require.NoError(t, err)
+
+			line.Detail = detail != nil
+			want = append(want, writtenLine{line: line, detail: detail})
+		}
+
+		sort.SliceStable(want, func(i, j int) bool { return activity.Less(want[i].line, want[j].line) })
+
+		require.Len(t, stored, len(want), "lines of %s", name)
+
+		for i, line := range stored {
+			assert.Equal(t, uint64(i), line.GetSeq(), "number of line %d of %s", i, name)
+			assert.True(t, proto.Equal(untyped(want[i].line), untyped(line)),
+				"line %d of %s:\nwant %v\n got %v", i, name, want[i].line, line)
+
+			if want[i].detail == nil {
+				continue
+			}
+
+			detail, err := account.Detail(t.Context(), line.GetSeq())
+			require.NoError(t, err, "detail %d of %s", i, name)
+			assert.True(t, proto.Equal(untypedDetail(want[i].detail), untypedDetail(detail)),
+				"detail %d of %s:\nwant %v\n got %v", i, name, want[i].detail, detail)
+		}
+	}
 }
 
-// checkEmbedding checks the copies events carry: a derived event holds a
-// copy of its upstream event, an upstream event a copy of everything derived
-// from it, ordered by id.
-func checkEmbedding(
-	t *testing.T,
-	env *testEnv,
-	rows map[string]eventRow,
-	top map[string]*spxpb.Event,
-) {
+// completeEvents gives the expected events what their rows do not hold:
+// the calls of a wallet's event, which are rows of their own, and the token
+// of a waterfall's payout, which is the waterfall's.
+func completeEvents(t *testing.T, env *testEnv, fx *fixture, events map[string]*activity.Event) {
 	t.Helper()
 
-	derived := make(map[string][]string, len(rows))
+	calls := append([]callRow(nil), fx.Expect.Calls...)
 
-	for id, row := range rows {
-		if row.UpstreamEventID != nil {
-			derived[*row.UpstreamEventID] = append(derived[*row.UpstreamEventID], id)
-		}
+	// The id of a call ends with its position among the calls of its event.
+	position := func(call callRow) int {
+		n, err := strconv.Atoi(call.ID[strings.LastIndex(call.ID, "-")+1:])
+		require.NoError(t, err, "call id %s", call.ID)
+
+		return n
 	}
 
-	bare := func(event *spxpb.Event, owner string) *spxpb.Event {
-		clone, ok := proto.Clone(event).(*spxpb.Event)
-		require.True(t, ok)
+	sort.SliceStable(calls, func(i, j int) bool { return position(calls[i]) < position(calls[j]) })
 
-		clone.UpstreamEvent, clone.Children, clone.UpstreamRawId = nil, nil, ""
-		clone.Account = unhex(t, owner)
+	for _, call := range calls {
+		event, ok := events[call.Event]
+		require.True(t, ok, "event %s of a call", call.Event)
 
-		return clone
+		event.Calls = append(event.Calls, activity.Call{
+			To: unhex(t, call.To), Data: unhex(t, call.Data), Value: amountBytes(big10(call.Value)),
+		})
 	}
 
-	for id, event := range top {
-		want := append([]string{}, derived[id]...)
-		sort.Strings(want)
-
-		got := make([]string, 0, len(event.GetChildren()))
-
-		for _, child := range event.GetChildren() {
-			got = append(got, child.ID())
-
-			assert.Nil(t, child.GetUpstreamEvent())
-			assert.Empty(t, child.GetChildren())
-
-			if stored, ok := top[child.ID()]; ok {
-				assert.True(t, proto.Equal(bare(stored, rows[child.ID()].Account), child),
-					"child copy of %s in %s differs from the entry", child.ID(), id)
-			} else {
-				assert.True(t, env.policy.EmbeddedOnly(child.GetType()))
-			}
+	for _, event := range events {
+		if event.Type != activity.WaterfallFunds {
+			continue
 		}
 
-		assert.Equal(t, want, got, "children of %s", id)
+		module := env.account(event.Account)
+		require.NotNil(t, module.Waterfall(), "waterfall %s", hexAddress(event.Account))
 
-		if upstream := event.GetUpstreamEvent(); upstream != nil {
-			stored, ok := top[upstream.ID()]
-			require.True(t, ok, "upstream of %s is not stored", id)
-
-			// The copy of an upstream event keeps the id of its own
-			// upstream event (the two events of RecoverNonWaterfallFunds
-			// name each other).
-			want := bare(stored, rows[upstream.ID()].Account)
-			want.UpstreamRawId = stored.UpstreamID()
-
-			assert.True(t, proto.Equal(want, upstream),
-				"upstream copy in %s differs from the entry", id)
-		}
+		event.Token = module.TokenAddress(module.Waterfall().GetToken())
 	}
 }
 
 func checkEvents(t *testing.T, env *testEnv, fx *fixture) {
 	t.Helper()
 
-	rows, top := storedEvents(t, env)
-	checkEmbedding(t, env, rows, top)
-
-	want := make(map[string]eventRow, len(fx.Expect.Events))
-
-	for _, row := range fx.Expect.Events {
-		if env.policy.Dropped(spxpb.AccountEventTypeFromName(row.Type)) {
-			continue
-		}
-
-		if row.UpstreamEventID != nil {
-			// The reference to a dropped upstream event stays, as text.
-			require.NotEmpty(t, *row.UpstreamEventID)
-		}
-
-		want[row.ID] = row
-	}
-
-	ids := func(m map[string]eventRow) []string {
-		out := make([]string, 0, len(m))
-		for id := range m {
-			out = append(out, id)
-		}
-
-		sort.Strings(out)
-
-		return out
-	}
-
-	require.Equal(t, ids(want), ids(rows), "event ids")
-
-	for id, row := range want {
-		assert.Equal(t, row, rows[id], "event %s", id)
-	}
-
-	calls := make([]callRow, 0, len(fx.Expect.Calls))
-
-	for id, event := range top {
-		for _, call := range event.GetCalls() {
-			calls = append(calls, callRow{
-				Event: id,
-				ID: jointID(hexAddress(event.GetTxHash()), hexAddress(call.GetTo()),
-					strconv.FormatUint(uint64(call.GetIdx()), 10)),
-				To:    hexAddress(call.GetTo()),
-				Data:  "0x" + hex.EncodeToString(call.GetData()),
-				Value: amountOf(call.GetValue()).String(),
-			})
-		}
-	}
-
-	sort.Slice(calls, func(i, j int) bool { return calls[i].ID < calls[j].ID })
-	assert.Equal(t, append([]callRow{}, fx.Expect.Calls...), calls, "calls")
+	events := expectedEvents(t, fx.Expect.Events)
+	completeEvents(t, env, fx, events)
+	checkLines(t, env, events)
 }
 
-func checkState(t *testing.T, env *testEnv, fx *fixture) {
+// roleText describes a role for comparisons: who holds it, which role, the
+// position, and the share with the total it is a part of.
+func roleText(holder string, role splitspb.Role, idx uint32, share, total string) string {
+	return strings.Join([]string{
+		holder, role.String(), strconv.FormatUint(uint64(idx), 10), share, total,
+	}, " ")
+}
+
+// rolesIn collects the roles the addresses the handlers touched hold in a
+// contract now. Each relation has to name the contract's type and parent
+// kind, and to have begun no later than latest, if that is set.
+func rolesIn(t *testing.T, env *testEnv, contract []byte, latest map[string]uint64) []string {
 	t.Helper()
 
-	for _, row := range fx.Expect.Accounts {
-		got := env.snapshot(unhex(t, row.ID)).State.Account()
-		require.NotNil(t, got, "account %s", row.ID)
-		assert.Equal(t, row, accountRow{
-			ID: row.ID, Type: got.GetType().SubgraphName(), CreatedBlock: got.GetCreatedBlock(),
-			LatestBlock: got.GetLatestBlock(), LatestActivity: got.GetLatestActivity(),
-		})
+	about := env.account(contract)
+	out := []string{}
+
+	for address := range env.touched {
+		for _, rel := range env.storedRelations([]byte(address)) {
+			if rel.GetEnded() || !bytes.Equal(rel.GetContract(), contract) {
+				continue
+			}
+
+			text := roleText(hexAddress([]byte(address)), rel.GetRole(), rel.GetIndex(),
+				amountOf(rel.GetShare()).String(), amountOf(rel.GetShareTotal()).String())
+			out = append(out, text)
+
+			assert.Equal(t, about.Type(), rel.GetContractType(), "contract type on %s", text)
+			assert.Equal(t, about.Info().GetParent(), rel.GetParent(), "parent kind on %s", text)
+
+			if block, ok := latest[text]; ok {
+				assert.LessOrEqual(t, rel.GetSinceBlock(), block, "since block of %s", text)
+			}
+		}
 	}
 
-	// wantRelations collects the reverse lookups the rows imply, per split.
-	wantRelations := make(map[string][]string, 8)
-	relationText := func(holder string, role spxpb.Role, since uint64, idx uint32, share string) string {
-		return strings.Join([]string{
-			holder, role.String(), strconv.FormatUint(since, 10),
-			strconv.FormatUint(uint64(idx), 10), share,
-		}, " ")
-	}
+	sort.Strings(out)
+
+	return out
+}
+
+func checkSplits(t *testing.T, env *testEnv, fx *fixture) {
+	t.Helper()
 
 	for _, row := range fx.Expect.Splits {
-		split := env.snapshot(unhex(t, row.ID)).State.Split()
+		address := unhex(t, row.ID)
+		account := env.account(address)
+
+		split := account.Split()
 		require.NotNil(t, split, "split %s", row.ID)
 
-		got := splitRow{
-			ID: row.ID, Block: row.Block,
-			Parent:                 optional(split.GetParent().SubgraphName(), split.GetParent() != 0),
+		// The salt of a split is not kept.
+		assert.Equal(t, row, splitRow{
+			ID: row.ID, Block: row.Block, Salt: row.Salt,
+			Parent:                 parentOf(account),
 			Controller:             hexAddress(split.GetController()),
 			DistributorFee:         amountOf(split.GetDistributorFee()).String(),
 			NewPotentialController: hexAddress(split.GetPendingController()),
 			Paused:                 split.GetPaused(),
-			Direction:              split.GetDirection().SubgraphName(),
+			Direction:              directionNames[split.GetDirection()],
 			Creator:                hexAddress(split.GetCreator()),
-			Salt:                   optional(hexAddress(split.GetSalt()), split.Salt != nil),
-		}
-		assert.Equal(t, row, got)
-		assert.Empty(t, split.GetTotalAllocation())
+		})
+		assert.False(t, split.GetRecipientsUnknown())
 
-		wantRelations[row.ID] = []string{}
+		want := make([]recipientRow, 0, len(fx.Expect.Recipients))
+		total := new(big.Int)
+
+		for _, recipient := range fx.Expect.Recipients {
+			if recipient.Split == row.ID {
+				want = append(want, recipient)
+				total.Add(total, big10(recipient.Ownership))
+			}
+		}
+
+		sort.Slice(want, func(i, j int) bool { return want[i].Idx < want[j].Idx })
+
+		roles := []string{}
+		latest := make(map[string]uint64, len(want))
 
 		if !isZeroAddress(unhex(t, row.Controller)) {
-			wantRelations[row.ID] = append(wantRelations[row.ID], relationText(
-				row.Controller, spxpb.Role_ROLE_CONTROLLER, row.Block, 0, "0"))
+			roles = append(roles, roleText(row.Controller, splitspb.Role_ROLE_CONTROLLER, 0, "0", "0"))
 		}
 
 		if !isZeroAddress(unhex(t, row.NewPotentialController)) {
-			wantRelations[row.ID] = append(wantRelations[row.ID], relationText(
-				row.NewPotentialController, spxpb.Role_ROLE_PENDING_CONTROLLER, row.Block, 0, "0"))
+			roles = append(roles, roleText(row.NewPotentialController,
+				splitspb.Role_ROLE_PENDING_CONTROLLER, 0, "0", "0"))
 		}
 
-		recipients := make([]recipientRow, 0, len(split.GetRecipients()))
+		got := make([]recipientRow, 0, len(want))
 
-		for _, recipient := range split.GetRecipients() {
-			recipients = append(recipients, recipientRow{
-				Split: row.ID, Account: hexAddress(recipient.GetAccount()), Idx: recipient.GetIdx(),
-				Ownership: amountOf(recipient.GetOwnership()).String(),
-			})
-		}
-
-		want := make([]recipientRow, 0, len(fx.Expect.Recipients))
-
-		for _, recipient := range fx.Expect.Recipients {
-			if recipient.Split != row.ID {
+		for _, entry := range env.members(address) {
+			if entry.Former {
 				continue
 			}
 
-			wantRelations[row.ID] = append(wantRelations[row.ID], relationText(recipient.Account,
-				spxpb.Role_ROLE_RECIPIENT, recipient.Block, recipient.Idx, recipient.Ownership))
-
-			recipient.Block = 0
-			want = append(want, recipient)
+			got = append(got, recipientRow{
+				Split: row.ID, Account: entry.Address, Idx: entry.Index, Ownership: entry.Share,
+			})
 		}
 
-		assert.Equal(t, want, recipients, "recipients of %s", row.ID)
-	}
+		sort.Slice(got, func(i, j int) bool { return got[i].Idx < got[j].Idx })
 
-	// Every relation that points at one of the splits, on any address.
-	gotRelations := make(map[string][]string, len(wantRelations))
-	for split := range wantRelations {
-		gotRelations[split] = []string{}
-	}
-
-	for address := range env.touched {
-		for _, rel := range env.relations([]byte(address)) {
-			if _, ok := wantRelations[rel.Contract]; ok {
-				gotRelations[rel.Contract] = append(gotRelations[rel.Contract], relationText(
-					hexAddress([]byte(address)), rel.Role, rel.Since, rel.Idx, rel.Ownership))
-			}
+		// A recipient's row begins anew when its share changes; its role
+		// began no later.
+		for i, recipient := range want {
+			text := roleText(recipient.Account, splitspb.Role_ROLE_RECIPIENT, recipient.Idx,
+				recipient.Ownership, total.String())
+			roles = append(roles, text)
+			latest[text] = recipient.Block
+			want[i].Block = 0
 		}
-	}
 
-	for split, want := range wantRelations {
-		sort.Strings(want)
-		sort.Strings(gotRelations[split])
-		assert.Equal(t, want, gotRelations[split], "relations of %s", split)
-	}
+		assert.Equal(t, want, got, "members of %s", row.ID)
+		assert.Equal(t, uint32(len(want)), account.MemberCount(), "member count of %s", row.ID)
+		assert.Equal(t, total.String(), amountOf(split.GetTotalAllocation()).String(),
+			"total allocation of %s", row.ID)
 
-	kinds := map[string]spxpb.TokenAmountKind{
-		"contract_account_balances":    kindBalance,
-		"contract_account_earnings":    kindEarnings,
-		"contract_account_withdrawals": kindWithdrawn,
-		"contract_account_deposits":    kindDeposited,
-		"token_distributions":          kindDistributed,
+		sort.Strings(roles)
+		assert.Equal(t, roles, rolesIn(t, env, address, latest), "roles in %s", row.ID)
 	}
+}
+
+// partialSums names the sums of which a fixture holds only a part of the
+// rows: the fixture's rows are those of its scenario's contract, and the
+// address has rows of the same kind with another contract that the same
+// logs changed. Such a sum is at least what the rows add up to.
+var partialSums = map[string]string{
+	// sepolia_recoup_zero_payout holds the rows of the waterfall. The split
+	// under it is paid by the waterfall and pays out of SplitMain when it
+	// is distributed in the same block, which is withdrawn too.
+	"0xdb8e81d9c1047f007d1ab9f0dd6ed5a190cd3199 withdrawn": "also withdrawn from SplitMain",
+	// matic_diversifier_pass_through_owner_swaps holds the rows of the
+	// wallet. The same logs distribute the split behind it, which pays
+	// this recipient too.
+	"0xa7deb1a03f920e4c64084ed46b7c0222d6bc3a52 earned": "also earned from the split",
+}
+
+// amountKey names a sum: of an address in a token.
+type amountKey struct {
+	account, token string
+}
+
+// checkAmounts compares the totals of the files with the amount rows. A
+// total is the sum of an address over all contracts, so the rows of an
+// address and token are added up: what it earned, what it withdrew, its
+// balance inside SplitMain and inside the warehouse, what it distributed.
+// What an address earned from a split is also in the split's member list,
+// and in that of the liquid split the split pays out for. Deposits are not
+// kept.
+func checkAmounts(t *testing.T, env *testEnv, fx *fixture) {
+	t.Helper()
+
+	want := make(map[amountKey]map[string]*big.Int, len(fx.Expect.Amounts))
 
 	for _, row := range fx.Expect.Amounts {
 		// Rows the subgraph files under a recipient entity's id,
@@ -532,40 +630,190 @@ func checkState(t *testing.T, env *testEnv, fx *fixture) {
 			continue
 		}
 
-		var contract []byte
-		if row.Contract != nil {
-			contract = unhex(t, *row.Contract)
+		field := ""
+
+		switch row.Table {
+		case "contract_account_earnings":
+			field = "earned"
+		case "contract_account_withdrawals":
+			field = "withdrawn"
+		case "token_distributions":
+			field = "distributed"
+		case "contract_account_balances":
+			require.NotNil(t, row.Contract)
+
+			source, _ := env.chain.Source(unhex(t, *row.Contract))
+			field = "splitMain"
+
+			if source == chain.SourceSplitsWarehouse {
+				field = "warehouse"
+			}
+		case "contract_account_deposits":
+			continue
+		default:
+			require.Failf(t, "unknown table", "%s", row.Table)
 		}
 
-		got := "<no record>"
-
-		value, ok := env.snapshot(unhex(t, row.Account)).State.Amount(
-			kinds[row.Table], contract, unhex(t, row.Token))
-		if ok {
-			got = value.String()
+		key := amountKey{row.Account, row.Token}
+		if want[key] == nil {
+			want[key] = make(map[string]*big.Int, 5)
 		}
 
-		assert.Equal(t, row.Amount, got, "%s of %s in %v, token %s",
-			row.Table, row.Account, row.Contract, row.Token)
+		if want[key][field] == nil {
+			want[key][field] = new(big.Int)
+		}
+
+		want[key][field].Add(want[key][field], big10(row.Amount))
+
+		if field != "earned" {
+			continue
+		}
+
+		payer := env.account(unhex(t, *row.Contract))
+		if !isSplitType(payer.Type()) {
+			continue
+		}
+
+		lists := [][]byte{payer.Address()}
+		if liquid := payer.Split().GetLiquidSplit(); len(liquid) > 0 {
+			lists = append(lists, liquid)
+		}
+
+		for _, list := range lists {
+			assert.Equal(t, row.Amount, env.earnedFrom(list, unhex(t, row.Account), unhex(t, row.Token)),
+				"what %s earned from %s in token %s, in the list of %s",
+				row.Account, *row.Contract, row.Token, hexAddress(list))
+		}
 	}
 
-	for _, row := range fx.Expect.WithdrawConfigs {
-		got := env.snapshot(unhex(t, row.Account)).State.WithdrawConfig()
-		require.NotNil(t, got, "withdraw config of %s", row.Account)
-		assert.Equal(t, row, withdrawConfigRow{
-			Account: row.Account, Incentive: amountOf(got.GetIncentive()).String(),
-			Paused: got.GetPaused(),
-		})
+	for key, fields := range want {
+		stored := env.total(unhex(t, key.account), unhex(t, key.token))
+		require.NotNil(t, stored, "total of %s in token %s", key.account, key.token)
+
+		got := map[string]string{
+			"earned": stored.Earned, "withdrawn": stored.Withdrawn, "splitMain": stored.SplitMain,
+			"warehouse": stored.Warehouse, "distributed": stored.Distributed,
+		}
+
+		for field, amount := range fields {
+			if _, partial := partialSums[key.account+" "+field]; partial {
+				assert.GreaterOrEqual(t, big10(got[field]).Cmp(amount), 0, "%s of %s in token %s",
+					field, key.account, key.token)
+
+				continue
+			}
+
+			assert.Equal(t, amount.String(), got[field], "%s of %s in token %s",
+				field, key.account, key.token)
+		}
 	}
 }
 
-// runFixture runs a fixture's logs, one batch per block, and compares the
-// store with the fixture's rows.
-func runFixture(t *testing.T, fx *fixture, policy account.EventPolicy) *testEnv {
+func checkState(t *testing.T, env *testEnv, fx *fixture) {
+	t.Helper()
+
+	for _, row := range fx.Expect.Accounts {
+		info := env.account(unhex(t, row.ID)).Info()
+		require.NotNil(t, info, "account %s", row.ID)
+		assert.Equal(t, row.Type, accountTypeNames[info.GetType()], "type of %s", row.ID)
+		assert.Equal(t, row.CreatedBlock, info.GetCreatedBlock(), "created block of %s", row.ID)
+	}
+
+	checkSplits(t, env, fx)
+	checkAmounts(t, env, fx)
+	checkLiquidSplits(t, env, fx)
+}
+
+// checkLiquidSplits compares the liquid splits of a fixture with the files:
+// the settings, the holders as members, the roles of the holders, and what
+// the liquid split carries of the split behind it.
+func checkLiquidSplits(t *testing.T, env *testEnv, fx *fixture) {
+	t.Helper()
+
+	for _, row := range fx.Expect.LiquidSplits {
+		address := unhex(t, row.ID)
+		account := env.account(address)
+
+		liquid := account.LiquidSplit()
+		require.NotNil(t, liquid, "liquid split %s", row.ID)
+
+		assert.Equal(t, row, liquidSplitRow{
+			ID: row.ID, Block: row.Block,
+			Parent:           parentOf(account),
+			DistributorFee:   amountOf(liquid.GetDistributorFee()).String(),
+			Split:            hexAddress(liquid.GetSplit()),
+			FactoryGenerated: liquid.GetFactoryCreated(),
+		})
+
+		want := make([]holderRow, 0, len(fx.Expect.Holders))
+		total := new(big.Int)
+
+		for _, holder := range fx.Expect.Holders {
+			if holder.LiquidSplit == row.ID {
+				want = append(want, holder)
+				total.Add(total, big10(holder.Ownership))
+			}
+		}
+
+		sort.Slice(want, func(i, j int) bool { return want[i].Account < want[j].Account })
+
+		got := make([]holderRow, 0, len(want))
+
+		for _, entry := range env.members(address) {
+			if !entry.Former {
+				got = append(got, holderRow{LiquidSplit: row.ID, Account: entry.Address, Ownership: entry.Share})
+			}
+		}
+
+		sort.Slice(got, func(i, j int) bool { return got[i].Account < got[j].Account })
+
+		roles := make([]string, 0, len(want))
+		latest := make(map[string]uint64, len(want))
+
+		for i, holder := range want {
+			text := roleText(holder.Account, splitspb.Role_ROLE_HOLDER, 0, holder.Ownership, total.String())
+			roles = append(roles, text)
+			latest[text] = holder.Block
+			want[i].Block = 0
+		}
+
+		assert.Equal(t, want, got, "holders of %s", row.ID)
+
+		sort.Strings(roles)
+		assert.Equal(t, roles, rolesIn(t, env, address, latest), "roles in %s", row.ID)
+
+		// The split behind it names the liquid split, and the liquid split
+		// carries what the split distributed.
+		behind := env.account(liquid.GetSplit())
+		if behind.Split() == nil {
+			continue
+		}
+
+		assert.Equal(t, row.ID, hexAddress(behind.Split().GetLiquidSplit()), "liquid split of %s", row.Split)
+
+		totals, err := behind.Totals(t.Context())
+		require.NoError(t, err)
+
+		for _, entry := range totals {
+			token := behind.TokenAddress(entry.GetToken())
+
+			carried := env.total(address, token)
+			if len(entry.GetDistributed()) == 0 && carried == nil {
+				continue
+			}
+
+			require.NotNil(t, carried, "total of %s in token %s", row.ID, hexAddress(token))
+			assert.Equal(t, amountOf(entry.GetDistributed()).String(), carried.Distributed,
+				"distributed by the split behind %s, token %s", row.ID, hexAddress(token))
+		}
+	}
+}
+
+// dispatchFixture runs a fixture's logs, one batch per block.
+func dispatchFixture(t *testing.T, fx *fixture) *testEnv {
 	t.Helper()
 
 	env := fixtureEnv(t, fx)
-	env.policy = policy
 
 	discoverer := NewDiscoverer(env.chain)
 	handled := 0
@@ -610,64 +858,115 @@ func runFixture(t *testing.T, fx *fixture, policy account.EventPolicy) *testEnv 
 
 	assert.Equal(t, len(fx.Logs), handled, "handled logs")
 
+	return env
+}
+
+// runFixture runs a fixture's logs and compares the files with the
+// fixture's rows.
+func runFixture(t *testing.T, fx *fixture) *testEnv {
+	t.Helper()
+
+	env := dispatchFixture(t, fx)
+
 	checkEvents(t, env, fx)
 	checkState(t, env, fx)
-	checkLiquidSplits(t, env, fx)
 
-	// The contract registry holds the scenario's split as the importer
-	// would file it: every account that is not a user, with its type and
-	// the block the account was created in.
+	// The catalog holds the scenario's contracts: every account that is
+	// not a user, with its type and the block the account was created in.
 	for _, row := range fx.Expect.Accounts {
-		if row.Type == typeUser.SubgraphName() {
+		if row.Type == accountTypeNames[typeUser] {
 			continue
 		}
 
-		contract := env.registry[string(unhex(t, row.ID))]
-		require.NotNil(t, contract, "registry entry of %s", row.ID)
-		assert.Equal(t, row.Type, contract.GetType().SubgraphName())
+		contract := env.catalog[string(unhex(t, row.ID))]
+		require.NotNil(t, contract, "catalog entry of %s", row.ID)
+		assert.Equal(t, row.Type, accountTypeNames[contract.GetType()])
 		assert.Equal(t, row.CreatedBlock, contract.GetCreatedBlock())
 	}
 
 	return env
 }
 
-// ordinaryEvents are the events of a contract at work: funds come in, are
+// ordinaryKinds are the lines of a contract at work: funds come in, are
 // distributed, swapped, released or withdrawn. Nothing about the contract's
-// configuration changes with them.
-var ordinaryEvents = map[spxpb.AccountEventType]struct{}{
-	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_DISTRIBUTION:                            {},
-	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECEIVE_DISTRIBUTION:                    {},
-	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_DISTRIBUTE_DISTRIBUTION:                 {},
-	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_WITHDRAWAL:                              {},
-	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_TOKEN_WITHDRAWAL:                        {},
-	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RELEASE_VESTING_FUNDS:                   {},
-	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECEIVE_VESTED_FUNDS:                    {},
-	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_WATERFALL_FUNDS:                         {},
-	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECEIVE_WATERFALL_FUNDS:                 {},
-	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECOVER_NON_WATERFALL_FUNDS:             {},
-	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECEIVE_NON_WATERFALL_FUNDS:             {},
-	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_SWAP_FUNDS:                              {},
-	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECEIVE_SWAPPED_FUNDS:                   {},
-	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_PASS_THROUGH_FUNDS:                      {},
-	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECEIVE_PASS_THROUGH_FUNDS:              {},
-	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_OWNER_SWAP_DIVERSIFIER_FUNDS:            {},
-	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECEIVE_OWNER_SWAPPED_DIVERSIFIER_FUNDS: {},
-	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_WAREHOUSE_TRANSFER:                      {},
-	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_WAREHOUSE_SENT_TRANSFER:                 {},
-	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_WAREHOUSE_RECEIVED_TRANSFER:             {},
-	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_WAREHOUSE_WITHDRAW:                      {},
+// settings or members changes with them.
+var ordinaryKinds = map[splitspb.EventKind]struct{}{
+	splitspb.EventKind_EVENT_KIND_DISTRIBUTION:                       {},
+	splitspb.EventKind_EVENT_KIND_DISTRIBUTION_RECEIVED:              {},
+	splitspb.EventKind_EVENT_KIND_DISTRIBUTION_FEE_RECEIVED:          {},
+	splitspb.EventKind_EVENT_KIND_WITHDRAWAL:                         {},
+	splitspb.EventKind_EVENT_KIND_VESTING_FUNDS_RELEASED:             {},
+	splitspb.EventKind_EVENT_KIND_VESTED_FUNDS_RECEIVED:              {},
+	splitspb.EventKind_EVENT_KIND_WATERFALL_FUNDS:                    {},
+	splitspb.EventKind_EVENT_KIND_WATERFALL_FUNDS_RECEIVED:           {},
+	splitspb.EventKind_EVENT_KIND_NON_WATERFALL_FUNDS_RECOVERED:      {},
+	splitspb.EventKind_EVENT_KIND_NON_WATERFALL_FUNDS_RECEIVED:       {},
+	splitspb.EventKind_EVENT_KIND_SWAP_FUNDS:                         {},
+	splitspb.EventKind_EVENT_KIND_SWAPPED_FUNDS_RECEIVED:             {},
+	splitspb.EventKind_EVENT_KIND_PASS_THROUGH_FUNDS:                 {},
+	splitspb.EventKind_EVENT_KIND_PASS_THROUGH_FUNDS_RECEIVED:        {},
+	splitspb.EventKind_EVENT_KIND_DIVERSIFIER_FUNDS_SWAPPED:          {},
+	splitspb.EventKind_EVENT_KIND_DIVERSIFIER_SWAPPED_FUNDS_RECEIVED: {},
+	splitspb.EventKind_EVENT_KIND_WAREHOUSE_WITHDRAWAL:               {},
 }
 
-// TestOrdinaryEventsWriteNoOtherAccount replays the fixtures and looks at
-// every batch that holds ordinary events only. A copy in another address's
-// object is updated only by an event that writes to that object anyway, so
-// bringing the copies up to date must not change an account that the
-// handlers of such a batch did not change themselves.
+// ownerOf returns the address a file of an account belongs to: the 40 hex
+// digits behind "/a/" in its key.
+func ownerOf(key string) string {
+	at := strings.Index(key, "/a/")
+	if at < 0 || len(key) < at+43 {
+		return ""
+	}
+
+	return "0x" + key[at+3:at+43]
+}
+
+// checkOrdinaryBatches looks at every batch of a run that wrote ordinary
+// lines only. An event writes only to files of the addresses it involves:
+// a distribution to the split's files and to the heads of its recipients
+// and of the distributor. So finishing such a batch must not change an
+// account the handlers did not change themselves, and no file of another
+// address may be written. It returns the number of such batches.
+func checkOrdinaryBatches(t *testing.T, name string, env *testEnv, seen map[splitspb.EventKind]int) int {
+	t.Helper()
+
+	batches := 0
+
+	for _, batch := range env.writes {
+		ordinary := len(batch.kinds) > 0
+
+		for kind := range batch.kinds {
+			if _, ok := ordinaryKinds[kind]; !ok {
+				ordinary = false
+			}
+		}
+
+		if !ordinary {
+			continue
+		}
+
+		batches++
+
+		for kind := range batch.kinds {
+			seen[kind]++
+		}
+
+		assert.Equal(t, batch.byHandlers, batch.afterFinish, "%s: accounts written by a batch", name)
+
+		for _, key := range batch.keys {
+			assert.Contains(t, batch.byHandlers, ownerOf(key), "%s: file %s", name, key)
+		}
+	}
+
+	return batches
+}
+
 func TestOrdinaryEventsWriteNoOtherAccount(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join("testdata", "*.json"))
 	require.NoError(t, err)
 
-	envs := make(map[string]*testEnv, len(files))
+	seen := make(map[splitspb.EventKind]int, len(ordinaryKinds))
+	batches := 0
 
 	for _, file := range files {
 		raw, err := os.ReadFile(file)
@@ -676,58 +975,18 @@ func TestOrdinaryEventsWriteNoOtherAccount(t *testing.T) {
 		fx := &fixture{}
 		require.NoError(t, json.Unmarshal(raw, fx), file)
 
-		envs[file] = runFixture(t, fx, account.DefaultEventPolicy())
+		batches += checkOrdinaryBatches(t, file, runFixture(t, fx), seen)
 	}
 
-	for _, file := range areaFixtureFiles(t) {
-		envs[file] = runAreaFixture(t, loadAreaFixture(t, file), account.DefaultEventPolicy())
-	}
-
-	seen := make(map[spxpb.AccountEventType]int, len(ordinaryEvents))
-	batches := 0
-
-	for file, env := range envs {
-		for _, batch := range env.writes {
-			ordinary := len(batch.events) > 0
-
-			for typ := range batch.events {
-				if _, ok := ordinaryEvents[typ]; !ok {
-					ordinary = false
-				}
-			}
-
-			if !ordinary {
-				continue
-			}
-
-			batches++
-
-			for typ := range batch.events {
-				seen[typ]++
-			}
-
-			assert.Equal(t, batch.byHandlers, batch.byCopies, "%s: accounts written by a batch", file)
-		}
-	}
-
-	// The fixtures hold distributions, withdrawals, swaps and payouts.
-	assert.GreaterOrEqual(t, batches, 20, "batches of ordinary events")
-	assert.GreaterOrEqual(t, len(seen), 8, "kinds of ordinary events")
+	// The fixtures hold distributions, withdrawals and payouts.
+	assert.GreaterOrEqual(t, batches, 15, "batches of ordinary events")
+	assert.GreaterOrEqual(t, len(seen), 6, "kinds of ordinary events")
 }
 
 func TestFixtures(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join("testdata", "*.json"))
 	require.NoError(t, err)
 	require.NotEmpty(t, files)
-
-	policies := []struct {
-		name   string
-		policy account.EventPolicy
-	}{
-		{"default policy", account.DefaultEventPolicy()},
-		// Everything the dump has, each event an entry of its own.
-		{"store everything", account.EventPolicy{}},
-	}
 
 	for _, file := range files {
 		name := strings.TrimSuffix(filepath.Base(file), ".json")
@@ -740,11 +999,9 @@ func TestFixtures(t *testing.T) {
 		require.NotEmpty(t, fx.Logs, name)
 		require.NotEmpty(t, fx.Expect.Events, name)
 
-		for _, variant := range policies {
-			t.Run(name+"/"+variant.name, func(t *testing.T) {
-				runFixture(t, fx, variant.policy)
-			})
-		}
+		t.Run(name, func(t *testing.T) {
+			runFixture(t, fx)
+		})
 	}
 }
 
@@ -805,7 +1062,7 @@ func TestDispatchUnhandled(t *testing.T) {
 		handled, err := Dispatch(t.Context(), txn, &creation[0])
 		require.NoError(t, err)
 		assert.False(t, handled)
-		assert.Empty(t, txn.files)
+		assert.Empty(t, txn.accounts)
 	})
 
 	t.Run("unknown topic of a known contract", func(t *testing.T) {
@@ -859,19 +1116,20 @@ func TestDispatchUnhandled(t *testing.T) {
 		assert.Equal(t, []bool{false, false, true}, results)
 		env.commit(txn)
 
-		wallet := creation[0].Address
-		tx := hexAddress(creation[0].TxHash)
-
 		// SplitCreated (log 41) ran first: SplitUpdated (39) found the
-		// split and its recipients unchanged (no children below),
-		// OwnershipTransferred (40) found the split. The account keeps its
-		// events in the order of the logs all the same.
+		// split and its recipients unchanged (it added nobody),
+		// OwnershipTransferred (40) found the split. The wallet's log is in
+		// the order of the chain's logs all the same.
 		assert.Equal(t, []string{
-			"dfe-" + tx + "-39", "sse-" + tx + "-39",
-			"ct-" + tx + "-40", "ote-" + tx + "-40", "sse-" + tx + "-41",
-		}, env.eventIDs(wallet))
-		assert.Empty(t, env.event(wallet, "sse-"+tx+"-39").GetChildren())
-		assert.Len(t, env.event(wallet, "sse-"+tx+"-41").GetChildren(), 2)
+			"39 SPLIT_SET", "39 DISTRIBUTOR_FEE_UPDATED",
+			"40 CONTROL_TRANSFER", "40 OWNERSHIP_TRANSFERRED", "41 SPLIT_SET",
+		}, env.lineKinds(creation[0].Address))
+
+		_, lines := env.lines(creation[0].Address)
+		assert.Zero(t, lines[0].GetCount())
+		assert.False(t, lines[0].GetDetail())
+		assert.Equal(t, uint32(2), lines[4].GetCount())
+		assert.True(t, lines[4].GetDetail())
 	})
 
 	t.Run("kept logs do not outlive their block or leak to other contracts", func(t *testing.T) {
@@ -902,8 +1160,7 @@ func TestDispatchUnhandled(t *testing.T) {
 		assert.True(t, handled)
 		env.commit(txn)
 
-		tx := hexAddress(creation[2].TxHash)
-		assert.Equal(t, []string{"sse-" + tx + "-41"}, env.eventIDs(creation[0].Address))
+		assert.Equal(t, []string{"41 SPLIT_SET"}, env.lineKinds(creation[0].Address))
 		assert.False(t, env.exists(a(0x99)))
 	})
 

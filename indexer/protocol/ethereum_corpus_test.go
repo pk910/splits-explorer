@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"testing"
 
@@ -12,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pk910/splits-explorer/indexer/chain"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
 )
 
 // The corpus: every transaction of Ethereum mainnet in
@@ -91,7 +92,7 @@ func loadCorpus(t *testing.T) *corpusFixture {
 	return corpus
 }
 
-// corpusEnv prepares the store one transaction of the corpus starts from:
+// corpusEnv prepares the files one transaction of the corpus starts from:
 // the splits it updates, without recipients, and the liquid splits that
 // control them, with the holders of that block.
 func corpusEnv(t *testing.T, corpus *corpusFixture, tx *corpusTransaction) *mainnetEnv {
@@ -129,15 +130,14 @@ func corpusEnv(t *testing.T, corpus *corpusFixture, tx *corpusTransaction) *main
 			continue
 		}
 
-		split := &spxpb.Split{
+		split := &splitspb.Split{
 			PendingController: zeroAddress, Creator: zeroAddress,
-			Direction: spxpb.DistributeDirection_DISTRIBUTE_DIRECTION_PULL,
+			Direction: splitspb.Direction_DIRECTION_PULL,
 		}
 
 		switch {
 		case event.LiquidSplit != nil:
 			split.Controller = unhex(t, event.LiquidSplit.Address)
-			split.Parent = spxpb.ParentEntityType_PARENT_ENTITY_TYPE_LIQUID_SPLIT
 		case event.SeedController != nil:
 			split.Controller = unhex(t, *event.SeedController)
 		default:
@@ -145,10 +145,12 @@ func corpusEnv(t *testing.T, corpus *corpusFixture, tx *corpusTransaction) *main
 		}
 
 		address := unhex(t, event.Split)
-		require.NoError(t, run.createAccount(ctx, address, spxpb.AccountType_ACCOUNT_TYPE_SPLIT))
-		require.NoError(t, run.saveSplit(ctx, address, nil, split))
+		require.NoError(t, run.createAccount(ctx, address, splitspb.AccountType_ACCOUNT_TYPE_SPLIT))
+		require.NoError(t, run.saveSplit(ctx, address, split))
+		require.NoError(t, run.markPayoutSplit(ctx, address, split.GetController()))
 	}
 
+	require.NoError(t, run.finish(ctx))
 	m.commit(txn)
 
 	m.transactions[string(unhex(t, tx.Hash))] = &chain.Transaction{
@@ -176,22 +178,26 @@ func corpusEnv(t *testing.T, corpus *corpusFixture, tx *corpusTransaction) *main
 func seedCorpusLiquidSplit(t *testing.T, run *logRun, event *corpusEvent) {
 	t.Helper()
 
+	ctx := context.Background()
 	liquid := unhex(t, event.LiquidSplit.Address)
-	record := &spxpb.LiquidSplit{
-		DistributorFee:   big10(event.LiquidSplit.DistributorFee).Bytes(),
-		Split:            unhex(t, event.Split),
-		FactoryGenerated: true,
-	}
+	list := &holders{}
 
-	for _, holder := range event.LiquidSplit.Holders {
-		record.Holders = append(record.Holders, &spxpb.Holder{
-			Account: unhex(t, holder[0]), Ownership: big10(holder[1]).Bytes(),
+	for _, entry := range event.LiquidSplit.Holders {
+		list.entries = append(list.entries, &holder{
+			account: unhex(t, entry[0]), ownership: big10(entry[1]),
 		})
 	}
 
-	ctx := context.Background()
-	require.NoError(t, run.createAccount(ctx, liquid, spxpb.AccountType_ACCOUNT_TYPE_LIQUID_SPLIT))
-	require.NoError(t, run.saveLiquidSplit(ctx, liquid, nil, record))
+	require.NoError(t, run.createAccount(ctx, liquid, splitspb.AccountType_ACCOUNT_TYPE_LIQUID_SPLIT))
+
+	account, err := run.account(ctx, liquid)
+	require.NoError(t, err)
+	require.NoError(t, run.setSettings(ctx, account, &splitspb.LiquidSplit{
+		DistributorFee: amountBytes(big10(event.LiquidSplit.DistributorFee)),
+		Split:          unhex(t, event.Split),
+		FactoryCreated: true,
+	}))
+	require.NoError(t, run.saveHolders(ctx, liquid, list))
 }
 
 // corpusResult counts the events of the corpus by the rung that found
@@ -206,7 +212,7 @@ type corpusResult struct {
 
 // runCorpus runs every CreateSplit and UpdateSplit event of transactions of
 // the corpus through Dispatch, each transaction on its own store, and
-// compares what is stored with the dump. atBlock chooses what getHash
+// compares the splits' settings and members with the dump. atBlock chooses what getHash
 // answers: the hash of the transaction's block (an indexer that follows the
 // chain) or the one of 2026-12-21 (an indexer that replays history).
 func runCorpus(
@@ -331,29 +337,42 @@ func checkCorpusEvent(
 
 	what := tx.Hash + " log " + strconv.FormatUint(event.LogIndex, 10)
 
-	file, err := txn.Account(context.Background(), unhex(t, event.Split))
+	account, err := txn.Account(context.Background(), unhex(t, event.Split))
 	require.NoError(t, err)
 
-	split := file.State().Split()
+	split := account.Split()
 	require.NotNil(t, split, what)
 
 	if event.Superseded || event.NoRows {
 		return
 	}
 
+	all, err := account.Members(context.Background())
+	require.NoError(t, err)
+
+	members := make([]*splitspb.Member, 0, len(all))
+
+	for _, entry := range all {
+		if !entry.GetFormer() {
+			members = append(members, entry)
+		}
+	}
+
+	sort.Slice(members, func(i, j int) bool { return members[i].GetIndex() < members[j].GetIndex() })
+
 	assert.Equal(t, recovery.rung == rungUnknown, split.GetRecipientsUnknown(), what)
 
 	if recovery.rung == rungUnknown {
-		assert.Empty(t, split.GetRecipients(), what)
+		assert.Empty(t, members, what)
 
 		return
 	}
 
-	got := make([][3]string, 0, len(split.GetRecipients()))
-	for _, recipient := range split.GetRecipients() {
+	got := make([][3]string, 0, len(members))
+	for _, entry := range members {
 		got = append(got, [3]string{
-			strconv.FormatUint(uint64(recipient.GetIdx()), 10),
-			hexAddress(recipient.GetAccount()), amountOf(recipient.GetOwnership()).String(),
+			strconv.FormatUint(uint64(entry.GetIndex()), 10),
+			hexAddress(entry.GetAddress()), amountOf(entry.GetShare()).String(),
 		})
 	}
 

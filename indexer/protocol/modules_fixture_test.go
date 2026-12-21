@@ -12,14 +12,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
 )
 
 // The fixtures of the vesting and waterfall modules carry, next to the rows
 // every fixture has (fixtureExpect), the dump rows of the module itself.
-// TestFixtures runs these files like all others and checks events, accounts,
-// splits and amounts; TestModuleFixtures checks the module rows and the
-// reverse lookups the importer derives from them.
+// TestFixtures runs these files like all others and checks lines, accounts,
+// splits and amounts; TestModuleFixtures checks the settings of the modules
+// and the roles they give against the module rows.
 type moduleFixture struct {
 	Expect struct {
 		Waterfalls     []waterfallRow     `json:"waterfalls"`
@@ -71,54 +71,51 @@ type vestingStreamRow struct {
 	ClaimedAmount string `json:"claimedAmount"`
 }
 
-// moduleRelation is a reverse lookup as text: holder, role, since block and
-// position.
-func moduleRelation(holder string, role spxpb.Role, since uint64, idx uint32) string {
-	return strings.Join([]string{
-		holder, role.String(), strconv.FormatUint(since, 10), strconv.FormatUint(uint64(idx), 10),
-	}, " ")
-}
-
-func checkWaterfalls(t *testing.T, env *testEnv, fx *moduleFixture, want map[string][]string) {
+func checkWaterfalls(t *testing.T, env *testEnv, fx *moduleFixture) {
 	t.Helper()
 
 	for _, row := range fx.Expect.Waterfalls {
-		waterfall := env.snapshot(unhex(t, row.ID)).State.Waterfall()
+		address := unhex(t, row.ID)
+		account := env.account(address)
+
+		waterfall := account.Waterfall()
 		require.NotNil(t, waterfall, "waterfall %s", row.ID)
 
 		assert.Equal(t, row, waterfallRow{
 			ID: row.ID, Block: row.Block,
-			Parent:                optional(waterfall.GetParent().SubgraphName(), waterfall.GetParent() != 0),
-			Token:                 hexAddress(waterfall.GetToken()),
+			Parent:                parentOf(account),
+			Token:                 hexAddress(account.TokenAddress(waterfall.GetToken())),
 			TotalClaimedAmount:    amountOf(waterfall.GetTotalClaimed()).String(),
 			NonWaterfallRecipient: hexAddress(waterfall.GetNonWaterfallRecipient()),
 		})
 
-		want[row.ID] = []string{}
-
-		// The row's block is on the record; the relations of a waterfall
-		// carry none, because a payout moves it.
-		assert.Equal(t, row.Block, waterfall.GetChangedBlock(), "changed block of %s", row.ID)
+		roles := []string{}
 
 		if !isZeroAddress(unhex(t, row.NonWaterfallRecipient)) {
-			want[row.ID] = append(want[row.ID], moduleRelation(row.NonWaterfallRecipient,
-				spxpb.Role_ROLE_NON_WATERFALL_RECIPIENT, 0, 0))
+			roles = append(roles, roleText(row.NonWaterfallRecipient,
+				splitspb.Role_ROLE_NON_WATERFALL_RECIPIENT, 0, "0", "0"))
 		}
 
 		got := make([]trancheRow, 0, len(waterfall.GetTranches()))
 
-		for _, tranche := range waterfall.GetTranches() {
+		for idx, tranche := range waterfall.GetTranches() {
 			got = append(got, trancheRow{
-				ID:            trancheID(unhex(t, row.ID), tranche.GetIdx()),
+				ID:            trancheID(address, uint32(idx)),
 				Account:       row.ID,
-				StartAmount:   amountOf(tranche.GetStartAmount()).String(),
+				StartAmount:   amountOf(tranche.GetStart()).String(),
 				Size:          optional(amountOf(tranche.GetSize()).String(), tranche.Size != nil),
-				ClaimedAmount: amountOf(tranche.GetClaimedAmount()).String(),
+				ClaimedAmount: amountOf(tranche.GetClaimed()).String(),
 				Recipient:     hexAddress(tranche.GetRecipient()),
 			})
+
+			// The type the settings show next to a recipient is the one
+			// its account has.
+			assert.Equal(t, env.typeOf(tranche.GetRecipient()), tranche.GetRecipientType(),
+				"recipient type of tranche %d of %s", idx, row.ID)
 		}
 
 		rows := make([]trancheRow, 0, len(fx.Expect.Tranches))
+		latest := make(map[string]uint64, len(fx.Expect.Tranches))
 
 		for _, tranche := range fx.Expect.Tranches {
 			if tranche.Account != row.ID {
@@ -128,51 +125,62 @@ func checkWaterfalls(t *testing.T, env *testEnv, fx *moduleFixture, want map[str
 			idx, err := strconv.ParseUint(strings.TrimPrefix(tranche.ID, row.ID+"-"), 10, 32)
 			require.NoError(t, err, "tranche id %s", tranche.ID)
 
-			want[row.ID] = append(want[row.ID], moduleRelation(tranche.Recipient,
-				spxpb.Role_ROLE_TRANCHE_RECIPIENT, 0, uint32(idx)))
-
-			stored := trancheAt(waterfall, uint32(idx))
-			require.NotNil(t, stored, "tranche %s", tranche.ID)
-			assert.Equal(t, tranche.Block, stored.GetSinceBlock(), "since block of %s", tranche.ID)
+			// A tranche's row begins anew with every payout it takes; the
+			// role of its recipient began no later.
+			text := roleText(tranche.Recipient, splitspb.Role_ROLE_TRANCHE_RECIPIENT, uint32(idx), "0", "0")
+			roles = append(roles, text)
+			latest[text] = tranche.Block
 
 			tranche.Block = 0
 			rows = append(rows, tranche)
 		}
 
-		// Stored in order of position, like the importer stores them.
+		sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
+
+		// Stored in the order of their positions.
 		assert.Equal(t, rows, got, "tranches of %s", row.ID)
+
+		sort.Strings(roles)
+		assert.Equal(t, roles, rolesIn(t, env, address, latest), "roles in %s", row.ID)
 	}
 }
 
-func checkVestings(t *testing.T, env *testEnv, fx *moduleFixture, want map[string][]string) {
+func checkVestings(t *testing.T, env *testEnv, fx *moduleFixture) {
 	t.Helper()
 
 	for _, row := range fx.Expect.VestingModules {
-		vesting := env.snapshot(unhex(t, row.ID)).State.Vesting()
+		address := unhex(t, row.ID)
+		account := env.account(address)
+
+		vesting := account.Vesting()
 		require.NotNil(t, vesting, "vesting module %s", row.ID)
 
 		assert.Equal(t, row, vestingModuleRow{
 			ID: row.ID, Block: row.Block,
-			Parent:        optional(vesting.GetParent().SubgraphName(), vesting.GetParent() != 0),
+			Parent:        parentOf(account),
 			VestingPeriod: amountOf(vesting.GetPeriod()).String(),
 			Beneficiary:   hexAddress(vesting.GetBeneficiary()),
 		})
+		assert.Equal(t, env.typeOf(vesting.GetBeneficiary()), vesting.GetBeneficiaryType(),
+			"beneficiary type of %s", row.ID)
 
-		want[row.ID] = []string{
-			moduleRelation(row.Beneficiary, spxpb.Role_ROLE_BENEFICIARY, row.Block, 0),
-		}
+		// The module's row never changes after its creation: the role
+		// began in the block the row did.
+		role := roleText(row.Beneficiary, splitspb.Role_ROLE_BENEFICIARY, 0, "0", "0")
+		assert.Equal(t, []string{role}, rolesIn(t, env, address, map[string]uint64{role: row.Block}),
+			"roles in %s", row.ID)
 
 		got := make([]vestingStreamRow, 0, len(vesting.GetStreams()))
 
 		for _, stream := range vesting.GetStreams() {
-			id := strconv.FormatUint(stream.GetStreamId(), 10)
+			id := strconv.FormatUint(stream.GetId(), 10)
 
 			got = append(got, vestingStreamRow{
 				ID: jointID(row.ID, id), Account: row.ID, StreamID: id,
-				Token:         hexAddress(stream.GetToken()),
-				TotalAmount:   amountOf(stream.GetTotalAmount()).String(),
+				Token:         hexAddress(account.TokenAddress(stream.GetToken())),
+				TotalAmount:   amountOf(stream.GetTotal()).String(),
 				StartTime:     strconv.FormatUint(stream.GetStartTime(), 10),
-				ClaimedAmount: amountOf(stream.GetClaimedAmount()).String(),
+				ClaimedAmount: amountOf(stream.GetClaimed()).String(),
 			})
 		}
 
@@ -184,14 +192,15 @@ func checkVestings(t *testing.T, env *testEnv, fx *moduleFixture, want map[strin
 			}
 		}
 
-		// Stored in order of stream id, like the importer stores them.
+		// Stored in the order of the stream ids.
 		assert.Equal(t, rows, got, "streams of %s", row.ID)
 	}
 }
 
 // TestModuleFixtures runs the fixtures that hold rows of waterfall or
-// vesting modules and compares the stored module records, and every relation
-// that points at one of the modules, with those rows.
+// vesting modules and compares the stored settings of the modules, and the
+// roles every address the handlers touched holds in one of them, with those
+// rows.
 func TestModuleFixtures(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join("testdata", "*.json"))
 	require.NoError(t, err)
@@ -215,43 +224,10 @@ func TestModuleFixtures(t *testing.T) {
 		require.NoError(t, json.Unmarshal(raw, fx), file)
 
 		t.Run(strings.TrimSuffix(filepath.Base(file), ".json"), func(t *testing.T) {
-			env := fixtureEnv(t, fx)
+			env := dispatchFixture(t, fx)
 
-			for _, logs := range fixtureBlocks(t, fx) {
-				txn := env.begin()
-
-				for i := range logs {
-					handled, err := Dispatch(t.Context(), txn, &logs[i])
-					require.NoError(t, err)
-					require.True(t, handled, "log %d of block %d", logs[i].LogIndex, logs[i].Block)
-				}
-
-				env.commit(txn)
-			}
-
-			want := make(map[string][]string, 2)
-			checkWaterfalls(t, env, modules, want)
-			checkVestings(t, env, modules, want)
-
-			got := make(map[string][]string, len(want))
-			for module := range want {
-				got[module] = []string{}
-			}
-
-			for address := range env.touched {
-				for _, rel := range env.relations([]byte(address)) {
-					if _, ok := want[rel.Contract]; ok {
-						got[rel.Contract] = append(got[rel.Contract], moduleRelation(
-							hexAddress([]byte(address)), rel.Role, rel.Since, rel.Idx))
-					}
-				}
-			}
-
-			for module, relations := range want {
-				sort.Strings(relations)
-				sort.Strings(got[module])
-				assert.Equal(t, relations, got[module], "relations of %s", module)
-			}
+			checkWaterfalls(t, env, modules)
+			checkVestings(t, env, modules)
 		})
 	}
 

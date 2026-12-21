@@ -5,14 +5,12 @@ import (
 	"context"
 	"fmt"
 	"math/big"
-	"sort"
-
-	"google.golang.org/protobuf/proto"
 
 	"github.com/pk910/splits-explorer/indexer/abi"
-	"github.com/pk910/splits-explorer/indexer/account"
+	"github.com/pk910/splits-explorer/indexer/activity"
 	"github.com/pk910/splits-explorer/indexer/chain"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/ledger"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
 )
 
 // This file is the port of pass-through-wallet.mapping.ts (the
@@ -40,92 +38,35 @@ var diversifierFactoryAddress = []byte{
 	0x3f, 0xe2, 0xa5, 0x68, 0xfe, 0x3e, 0xfa, 0xf7, 0x78, 0x84,
 }
 
-// walletRecord is PassThroughWallet.load.
-func (r *logRun) walletRecord(
-	ctx context.Context,
-	address []byte,
-) (*spxpb.PassThroughWallet, error) {
-	file, err := r.file(ctx, address)
-	if err != nil {
-		return nil, err
-	}
-
-	return file.State().PassThroughWallet(), nil
-}
-
 // getPassThroughWallet is getPassThroughWallet of helpers.ts. It returns the
-// stored wallet and a copy to change.
+// wallet's account, its stored settings and a copy of them to change.
 func (r *logRun) getPassThroughWallet(
 	ctx context.Context,
 	address []byte,
-) (previous, next *spxpb.PassThroughWallet, err error) {
-	if previous, err = r.walletRecord(ctx, address); err != nil {
-		return nil, nil, err
+) (account *ledger.Account, previous, next *splitspb.PassThroughWallet, err error) {
+	if account, err = r.account(ctx, address); err != nil {
+		return nil, nil, nil, err
 	}
 
-	if previous == nil {
-		return nil, nil, fmt.Errorf("%w: %s", ErrNoPassThroughWallet, hexAddress(address))
+	if previous = account.PassThroughWallet(); previous == nil {
+		return nil, nil, nil, fmt.Errorf("%w: %s", ErrNoPassThroughWallet, hexAddress(address))
 	}
 
-	if next, err = cloneRecord(previous); err != nil {
-		return nil, nil, err
-	}
-
-	return previous, next, nil
-}
-
-// walletRowEqual compares the columns of the PassThroughWallet entity
-// itself; its swap balances are entities of their own.
-func walletRowEqual(a, b *spxpb.PassThroughWallet) bool {
-	return a.GetParent() == b.GetParent() &&
-		bytes.Equal(a.GetOwner(), b.GetOwner()) &&
-		a.GetPaused() == b.GetPaused() &&
-		bytes.Equal(a.GetPassThroughAccount(), b.GetPassThroughAccount())
+	return account, previous, clone(previous), nil
 }
 
 // savePassThroughWallet is passThroughWallet.save() together with the saves
-// of the wallet's swap balances and their outputs, which live inside its
-// record, in the importer's order. changed_block moves when the wallet's own
-// columns change; the OWNER and PASS_THROUGH relations take their
-// since_block from it (see saveSwapper).
+// of the wallet's swap balances and their outputs, which are part of its
+// settings, ordered by token. Settings equal to the stored ones are not
+// written again.
 func (r *logRun) savePassThroughWallet(
 	ctx context.Context,
-	address []byte,
-	previous, next *spxpb.PassThroughWallet,
+	account *ledger.Account,
+	next *splitspb.PassThroughWallet,
 ) error {
-	rowChanged := previous == nil || !walletRowEqual(previous, next)
+	sortSwapTotals(account, next.GetSwapTotals())
 
-	sort.SliceStable(next.SwapBalances, func(i, j int) bool {
-		return bytes.Compare(next.SwapBalances[i].GetInputToken(),
-			next.SwapBalances[j].GetInputToken()) < 0
-	})
-
-	for _, balance := range next.GetSwapBalances() {
-		sort.SliceStable(balance.Outputs, func(i, j int) bool {
-			return bytes.Compare(balance.Outputs[i].GetToken(), balance.Outputs[j].GetToken()) < 0
-		})
-	}
-
-	if rowChanged {
-		next.ChangedBlock = r.log.Block
-	} else {
-		next.ChangedBlock = previous.GetChangedBlock()
-	}
-
-	if !rowChanged && proto.Equal(previous, next) {
-		return nil
-	}
-
-	file, err := r.file(ctx, address)
-	if err != nil {
-		return err
-	}
-
-	file.Set(&spxpb.StateRecord{
-		Record: &spxpb.StateRecord_PassThroughWallet{PassThroughWallet: next},
-	})
-
-	return nil
+	return r.setSettings(ctx, account, next)
 }
 
 // handleCreatePassThroughWallet is handleCreatePassThroughWallet of
@@ -159,7 +100,12 @@ func handleCreatePassThroughWallet(ctx context.Context, r *logRun, args abi.Args
 		return err
 	}
 
-	err = r.createAccount(ctx, walletAddress, spxpb.AccountType_ACCOUNT_TYPE_PASS_THROUGH_WALLET)
+	err = r.createAccount(ctx, walletAddress, splitspb.AccountType_ACCOUNT_TYPE_PASS_THROUGH_WALLET)
+	if err != nil {
+		return err
+	}
+
+	account, err := r.account(ctx, walletAddress)
 	if err != nil {
 		return err
 	}
@@ -167,48 +113,42 @@ func handleCreatePassThroughWallet(ctx context.Context, r *logRun, args abi.Args
 	// "new PassThroughWallet(id)": a factory creates an address once. Swap
 	// balances are entities of their own and would outlive a second
 	// creation.
-	previous, err := r.walletRecord(ctx, walletAddress)
-	if err != nil {
-		return err
-	}
-
-	wallet := &spxpb.PassThroughWallet{
+	wallet := &splitspb.PassThroughWallet{
 		Owner:              owner,
 		Paused:             paused,
 		PassThroughAccount: passThrough,
 	}
 
-	if previous != nil {
-		kept, err := cloneRecord(previous)
-		if err != nil {
-			return err
-		}
-
-		wallet.SwapBalances = kept.GetSwapBalances()
+	if previous := account.PassThroughWallet(); previous != nil {
+		wallet.SwapTotals = clone(previous).GetSwapTotals()
 	}
 
 	// A diversifier's wallet is created with the zero address as its
 	// pass-through account, which gets a user account here like any other.
 	for _, user := range [][]byte{owner, passThrough} {
-		if err := r.createAccount(ctx, user, spxpb.AccountType_ACCOUNT_TYPE_USER); err != nil {
+		if err := r.createAccount(ctx, user, typeUser); err != nil {
 			return err
 		}
 	}
 
-	if err := r.savePassThroughWallet(ctx, walletAddress, previous, wallet); err != nil {
+	if wallet.PassThroughAccountType, err = r.accountType(ctx, passThrough); err != nil {
+		return err
+	}
+
+	if err := r.savePassThroughWallet(ctx, account, wallet); err != nil {
 		return err
 	}
 
 	// "PassThroughWalletTemplate.create(address)": follow the wallet.
 	err = r.trackContract(ctx, walletAddress, chain.KindPassThroughWallet,
-		spxpb.AccountType_ACCOUNT_TYPE_PASS_THROUGH_WALLET)
+		splitspb.AccountType_ACCOUNT_TYPE_PASS_THROUGH_WALLET)
 	if err != nil {
 		return err
 	}
 
-	event := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_CREATE_PASS_THROUGH_WALLET,
+	event := r.newEvent(activity.CreatePassThroughWallet,
 		jointID(prefixCreatePassThroughWallet, r.txHash, r.logIdx), walletAddress)
-	event.event.SetData(encodeData(pair{"passThroughAccount", hexAddress(passThrough)}))
+	event.setData(pair{"passThroughAccount", hexAddress(passThrough)})
 	r.events.save(event)
 
 	return nil
@@ -224,56 +164,45 @@ func handleCreateDiversifier(ctx context.Context, r *logRun, args abi.Args) erro
 		return err
 	}
 
-	previous, wallet, err := r.getPassThroughWallet(ctx, walletAddress)
-	if err != nil {
+	if _, _, _, err := r.getPassThroughWallet(ctx, walletAddress); err != nil {
 		return err
 	}
 
-	wallet.Parent = spxpb.ParentEntityType_PARENT_ENTITY_TYPE_DIVERSIFIER
-
-	// The split and the swappers behind the wallet get their parent type in
-	// handleWalletSetPassThrough.
-	return r.savePassThroughWallet(ctx, walletAddress, previous, wallet)
+	// The split and the swappers behind the wallet get their parent kind
+	// in handleWalletSetPassThrough.
+	return r.setParent(ctx, walletAddress, splitspb.ParentKind_PARENT_KIND_DIVERSIFIER)
 }
 
 // markDiversifierSplit is the block of handleSetPassThrough that names the
 // diversifier as the parent of the split the wallet passes funds on to, and
 // of the swappers among the split's recipients.
 func (r *logRun) markDiversifierSplit(ctx context.Context, splitAddress []byte) error {
-	previous, err := r.getSplit(ctx, splitAddress)
+	if _, err := r.getSplit(ctx, splitAddress); err != nil {
+		return err
+	}
+
+	const diversifier = splitspb.ParentKind_PARENT_KIND_DIVERSIFIER
+
+	if err := r.setParent(ctx, splitAddress, diversifier); err != nil {
+		return err
+	}
+
+	recipients, err := r.loadRecipients(ctx, splitAddress)
 	if err != nil {
 		return err
 	}
 
-	split, err := cloneSplit(previous)
-	if err != nil {
-		return err
-	}
-
-	split.Parent = spxpb.ParentEntityType_PARENT_ENTITY_TYPE_DIVERSIFIER
-
-	if err := r.saveSplit(ctx, splitAddress, previous, split); err != nil {
-		return err
-	}
-
-	for _, recipient := range loadRecipients(splitAddress, split) {
-		stored, err := r.swapperRecord(ctx, recipient.GetAccount())
+	for _, entry := range recipients {
+		swapper, err := r.account(ctx, entry.account)
 		if err != nil {
 			return err
 		}
 
-		if stored == nil {
+		if swapper.Swapper() == nil {
 			continue
 		}
 
-		swapper, err := cloneRecord(stored)
-		if err != nil {
-			return err
-		}
-
-		swapper.Parent = spxpb.ParentEntityType_PARENT_ENTITY_TYPE_DIVERSIFIER
-
-		if err := r.saveSwapper(ctx, recipient.GetAccount(), stored, swapper); err != nil {
+		if err := r.setParent(ctx, entry.account, diversifier); err != nil {
 			return err
 		}
 	}
@@ -293,7 +222,7 @@ func handleWalletSetPassThrough(ctx context.Context, r *logRun, args abi.Args) e
 		return err
 	}
 
-	previous, wallet, err := r.getPassThroughWallet(ctx, walletAddress)
+	account, previous, wallet, err := r.getPassThroughWallet(ctx, walletAddress)
 	if err != nil {
 		return err
 	}
@@ -302,7 +231,7 @@ func handleWalletSetPassThrough(ctx context.Context, r *logRun, args abi.Args) e
 		return err
 	}
 
-	err = r.createAccount(ctx, newPassThrough, spxpb.AccountType_ACCOUNT_TYPE_USER)
+	err = r.createAccount(ctx, newPassThrough, typeUser)
 	if err != nil {
 		return err
 	}
@@ -310,7 +239,11 @@ func handleWalletSetPassThrough(ctx context.Context, r *logRun, args abi.Args) e
 	oldPassThrough := previous.GetPassThroughAccount()
 	wallet.PassThroughAccount = newPassThrough
 
-	if err := r.savePassThroughWallet(ctx, walletAddress, previous, wallet); err != nil {
+	if wallet.PassThroughAccountType, err = r.accountType(ctx, newPassThrough); err != nil {
+		return err
+	}
+
+	if err := r.savePassThroughWallet(ctx, account, wallet); err != nil {
 		return err
 	}
 
@@ -322,12 +255,12 @@ func handleWalletSetPassThrough(ctx context.Context, r *logRun, args abi.Args) e
 		}
 	}
 
-	event := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_UPDATE_PASS_THROUGH_ACCOUNT,
+	event := r.newEvent(activity.UpdatePassThroughAccount,
 		jointID(prefixUpdatePassThroughAccount, r.txHash, r.logIdx), walletAddress)
-	event.event.SetData(encodeData(
+	event.setData(
 		pair{"oldPassThroughAccount", hexAddress(oldPassThrough)},
 		pair{"newPassThroughAccount", hexAddress(newPassThrough)},
-	))
+	)
 	r.events.save(event)
 
 	return nil
@@ -345,7 +278,7 @@ func handleWalletSetPaused(ctx context.Context, r *logRun, args abi.Args) error 
 		return err
 	}
 
-	previous, wallet, err := r.getPassThroughWallet(ctx, walletAddress)
+	account, _, wallet, err := r.getPassThroughWallet(ctx, walletAddress)
 	if err != nil {
 		return err
 	}
@@ -356,7 +289,7 @@ func handleWalletSetPaused(ctx context.Context, r *logRun, args abi.Args) error 
 
 	wallet.Paused = paused
 
-	return r.savePassThroughWallet(ctx, walletAddress, previous, wallet)
+	return r.savePassThroughWallet(ctx, account, wallet)
 }
 
 // handleWalletOwnershipTransferred is handleOwnershipTransferred of
@@ -371,7 +304,7 @@ func handleWalletOwnershipTransferred(ctx context.Context, r *logRun, args abi.A
 		return err
 	}
 
-	previous, wallet, err := r.getPassThroughWallet(ctx, walletAddress)
+	account, _, wallet, err := r.getPassThroughWallet(ctx, walletAddress)
 	if err != nil {
 		return err
 	}
@@ -380,13 +313,13 @@ func handleWalletOwnershipTransferred(ctx context.Context, r *logRun, args abi.A
 		return err
 	}
 
-	if err := r.createAccount(ctx, newOwner, spxpb.AccountType_ACCOUNT_TYPE_USER); err != nil {
+	if err := r.createAccount(ctx, newOwner, typeUser); err != nil {
 		return err
 	}
 
 	wallet.Owner = newOwner
 
-	return r.savePassThroughWallet(ctx, walletAddress, previous, wallet)
+	return r.savePassThroughWallet(ctx, account, wallet)
 }
 
 // handleWalletPassThrough is handlePassThrough of
@@ -415,13 +348,9 @@ func handleWalletPassThrough(ctx context.Context, r *logRun, args abi.Args) erro
 			len(amounts))
 	}
 
-	wallet, err := r.walletRecord(ctx, walletAddress)
+	_, wallet, _, err := r.getPassThroughWallet(ctx, walletAddress)
 	if err != nil {
 		return err
-	}
-
-	if wallet == nil {
-		return fmt.Errorf("%w: %s", ErrNoPassThroughWallet, hexAddress(walletAddress))
 	}
 
 	if err := r.updateAccount(ctx, walletAddress); err != nil {
@@ -430,9 +359,9 @@ func handleWalletPassThrough(ctx context.Context, r *logRun, args abi.Args) erro
 
 	fundsID := jointID(prefixPassThroughFunds, r.txHash, r.logIdx)
 
-	funds := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_PASS_THROUGH_FUNDS,
+	funds := r.newEvent(activity.PassThroughFunds,
 		fundsID, walletAddress)
-	funds.event.Balances = make([]*spxpb.TokenValue, 0, len(tokens))
+	funds.event.Balances = make([]activity.TokenValue, 0, len(tokens))
 
 	for i, token := range tokens {
 		if err := r.saveToken(ctx, token); err != nil {
@@ -445,11 +374,11 @@ func handleWalletPassThrough(ctx context.Context, r *logRun, args abi.Args) erro
 
 		// A PassThroughFundsBalance entity per token of the event: a token
 		// named twice keeps its last amount.
-		balance := &spxpb.TokenValue{Token: token, Amount: account.AmountBytes(amounts[i])}
+		balance := activity.TokenValue{Token: token, Amount: amountBytes(amounts[i])}
 		replaced := false
 
-		for at, existing := range funds.event.GetBalances() {
-			if bytes.Equal(existing.GetToken(), token) {
+		for at, existing := range funds.event.Balances {
+			if bytes.Equal(existing.Token, token) {
 				funds.event.Balances[at] = balance
 				replaced = true
 
@@ -462,18 +391,9 @@ func handleWalletPassThrough(ctx context.Context, r *logRun, args abi.Args) erro
 		}
 	}
 
-	// The importer keeps these rows in the order of the dump, which within
-	// a block is whatever order graph-node wrote them in and cannot be
-	// derived from the event; here they are ordered by their id, that is
-	// by token.
-	sort.SliceStable(funds.event.Balances, func(i, j int) bool {
-		return bytes.Compare(funds.event.Balances[i].GetToken(),
-			funds.event.Balances[j].GetToken()) < 0
-	})
-
 	r.events.save(funds)
 
-	received := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECEIVE_PASS_THROUGH_FUNDS,
+	received := r.newEvent(activity.ReceivePassThroughFunds,
 		jointID(prefixReceive, fundsID), wallet.GetPassThroughAccount())
 	received.event.UpstreamAccount = walletAddress
 	received.upstreamID = fundsID
@@ -497,7 +417,7 @@ func handleWalletExecCalls(ctx context.Context, r *logRun, args abi.Args) error 
 		return err
 	}
 
-	previous, wallet, err := r.getPassThroughWallet(ctx, walletAddress)
+	account, _, wallet, err := r.getPassThroughWallet(ctx, walletAddress)
 	if err != nil {
 		return err
 	}
@@ -506,13 +426,13 @@ func handleWalletExecCalls(ctx context.Context, r *logRun, args abi.Args) error 
 		return err
 	}
 
-	swap := &diversifierSwap{run: r, walletAddress: walletAddress, wallet: wallet}
+	swap := &diversifierSwap{run: r, account: account, walletAddress: walletAddress, wallet: wallet}
 
 	if err := swap.handle(ctx, calls); err != nil {
 		return err
 	}
 
-	return r.savePassThroughWallet(ctx, walletAddress, previous, wallet)
+	return r.savePassThroughWallet(ctx, account, wallet)
 }
 
 // ethTransfer is EthTransferData of pass-through-wallet.mapping.ts.
@@ -526,13 +446,18 @@ type ethTransfer struct {
 type diversifierSwap struct {
 	run           *logRun
 	walletAddress []byte
-	// wallet is the copy of the wallet's record that is being changed.
-	wallet *spxpb.PassThroughWallet
+	account       *ledger.Account
+	// wallet is the copy of the wallet's settings that is being changed.
+	wallet *splitspb.PassThroughWallet
 
 	// event is the log's ownerSwapDiversifierFundsEvent, once there is one.
 	event *pendingEvent
-	// balances are the event's SwapDiversifierFundsBalance entities by id.
-	balances map[string]*spxpb.SwapDiversifierBalance
+	// balances are the event's SwapDiversifierFundsBalance entities by id,
+	// order their ids in the order they were first seen, and received the
+	// event of the address each one paid.
+	balances map[string]*activity.Swap
+	order    []string
+	received map[string]*pendingEvent
 }
 
 // handle is handleOwnerSwap of pass-through-wallet.mapping.ts. Like its
@@ -542,7 +467,7 @@ type diversifierSwap struct {
 func (s *diversifierSwap) handle(ctx context.Context, calls []execCall) error {
 	r := s.run
 
-	if s.wallet.GetParent() != spxpb.ParentEntityType_PARENT_ENTITY_TYPE_DIVERSIFIER {
+	if s.account.Info().GetParent() != splitspb.ParentKind_PARENT_KIND_DIVERSIFIER {
 		return nil
 	}
 
@@ -553,18 +478,23 @@ func (s *diversifierSwap) handle(ctx context.Context, calls []execCall) error {
 
 	// The beneficiary behind every recipient of the split: the recipient
 	// itself or, if it is a swapper, the swapper's beneficiary.
-	recipients := loadRecipients(s.wallet.GetPassThroughAccount(), split)
+	recipients, err := r.loadRecipients(ctx, s.wallet.GetPassThroughAccount())
+	if err != nil {
+		return err
+	}
+
 	beneficiaries := make([][]byte, 0, len(recipients))
 	swapperBeneficiaries := make([][]byte, 0, len(recipients))
 
-	for _, recipient := range recipients {
-		swapper, err := r.swapperRecord(ctx, recipient.GetAccount())
+	for _, entry := range recipients {
+		behind, err := r.account(ctx, entry.account)
 		if err != nil {
 			return err
 		}
 
+		swapper := behind.Swapper()
 		if swapper == nil {
-			beneficiaries = append(beneficiaries, recipient.GetAccount())
+			beneficiaries = append(beneficiaries, entry.account)
 
 			continue
 		}
@@ -756,7 +686,7 @@ func (s *diversifierSwap) handle(ctx context.Context, calls []execCall) error {
 }
 
 // update is updateSwapBalance of pass-through-wallet.mapping.ts: it adds a
-// swap to the wallet's swap balance of the input token and its output, to
+// swap to the wallet's swap total of the input token and its output, to
 // the recipient's withdrawals and earnings, and to the log's
 // ownerSwapDiversifierFundsEvent, and saves the recipient's
 // receiveOwnerSwappedDiversifierFundsEvent.
@@ -769,55 +699,22 @@ func (s *diversifierSwap) update(
 ) error {
 	r := s.run
 
-	var balance *spxpb.PassThroughSwapBalance
-
-	for _, candidate := range s.wallet.GetSwapBalances() {
-		if bytes.Equal(candidate.GetInputToken(), inputToken) {
-			balance = candidate
-
-			break
-		}
-	}
-
-	if balance == nil {
-		if err := r.saveToken(ctx, inputToken); err != nil {
+	for _, token := range [][]byte{inputToken, outputToken} {
+		if err := r.saveToken(ctx, token); err != nil {
 			return err
 		}
-
-		balance = &spxpb.PassThroughSwapBalance{InputToken: inputToken}
-		s.wallet.SwapBalances = append(s.wallet.SwapBalances, balance)
 	}
 
-	balance.InputAmount = account.AmountBytes(
-		new(big.Int).Add(amountOf(balance.GetInputAmount()), inputAmount))
+	// The amounts of this accounting only grow: every swap it finds adds
+	// what a log moved.
+	s.wallet.SwapTotals, _ = addSwapTotal(s.account, s.wallet.GetSwapTotals(),
+		inputToken, inputAmount, outputToken, outputAmount)
 
-	var output *spxpb.TokenValue
-
-	for _, candidate := range balance.GetOutputs() {
-		if bytes.Equal(candidate.GetToken(), outputToken) {
-			output = candidate
-
-			break
-		}
-	}
-
-	if output == nil {
-		if err := r.saveToken(ctx, outputToken); err != nil {
-			return err
-		}
-
-		output = &spxpb.TokenValue{Token: outputToken}
-		balance.Outputs = append(balance.Outputs, output)
-	}
-
-	output.Amount = account.AmountBytes(new(big.Int).Add(amountOf(output.GetAmount()), outputAmount))
-
-	err := r.addContractWithdrawals(ctx, s.walletAddress, recipient, outputToken, outputAmount)
-	if err != nil {
+	if err := r.addContractWithdrawals(ctx, recipient, outputToken, outputAmount); err != nil {
 		return err
 	}
 
-	err = r.addContractEarnings(ctx, s.walletAddress, recipient, outputToken, outputAmount)
+	err := r.addContractEarnings(ctx, s.walletAddress, recipient, outputToken, outputAmount)
 	if err != nil {
 		return err
 	}
@@ -825,9 +722,9 @@ func (s *diversifierSwap) update(
 	eventID := jointID(prefixOwnerSwapDiversifier, r.txHash, r.logIdx)
 
 	if s.event == nil {
-		s.event = r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_OWNER_SWAP_DIVERSIFIER_FUNDS,
-			eventID, s.walletAddress)
-		s.balances = make(map[string]*spxpb.SwapDiversifierBalance, 4)
+		s.event = r.newEvent(activity.OwnerSwapDiversifierFunds, eventID, s.walletAddress)
+		s.balances = make(map[string]*activity.Swap, 4)
+		s.received = make(map[string]*pendingEvent, 4)
 		r.events.save(s.event)
 	}
 
@@ -836,62 +733,48 @@ func (s *diversifierSwap) update(
 
 	swapped, known := s.balances[balanceID]
 	if !known {
-		swapped = &spxpb.SwapDiversifierBalance{
-			Account: recipient, InputToken: inputToken, OutputToken: outputToken,
-		}
+		swapped = &activity.Swap{Account: recipient, InputToken: inputToken, OutputToken: outputToken}
 		s.balances[balanceID] = swapped
-		s.event.event.SwapBalances = append(s.event.event.SwapBalances, swapped)
+		s.order = append(s.order, balanceID)
 	}
 
-	swapped.InputAmount = account.AmountBytes(
-		new(big.Int).Add(amountOf(swapped.GetInputAmount()), inputAmount))
-	swapped.OutputAmount = account.AmountBytes(
-		new(big.Int).Add(amountOf(swapped.GetOutputAmount()), outputAmount))
+	swapped.InputAmount = amountBytes(new(big.Int).Add(amountOf(swapped.InputAmount), inputAmount))
+	swapped.OutputAmount = amountBytes(new(big.Int).Add(amountOf(swapped.OutputAmount), outputAmount))
 
 	// One receive event per swapped amount. It names the amount by id in
-	// its data and has neither a transaction nor an upstream event. Where
-	// the old server looked the amount up by that id, the event carries the
-	// amount itself, as in the importer; it is the same message as in the
-	// wallet's event, so it has the final sums when the events are written.
+	// its data and has neither a transaction nor an upstream event; the
+	// amount itself is given to it when the log is done (finish), with
+	// its final sums.
 	receiveID := jointID(prefixReceive, balanceID)
-	if _, saved := r.events.byID[receiveID]; saved {
+	if _, saved := s.received[balanceID]; saved {
 		return nil
 	}
 
-	received := r.newEvent(
-		spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECEIVE_OWNER_SWAPPED_DIVERSIFIER_FUNDS,
-		receiveID, recipient)
-	received.event.NoTransaction = true
+	received := r.newEvent(activity.ReceiveOwnerSwappedDiversifierFunds, receiveID, recipient)
+	received.event.TxHash = nil
 	received.event.UpstreamAccount = s.walletAddress
-	received.event.SetData(encodeData(pair{"swapDiversifierFundsBalance", balanceID}))
-	received.event.SwapBalances = []*spxpb.SwapDiversifierBalance{swapped}
+	received.setData(pair{"swapDiversifierFundsBalance", balanceID})
 	r.events.save(received)
+
+	s.received[balanceID] = received
 
 	return nil
 }
 
-// finish orders the swapped amounts of the log's event. The importer keeps
-// these rows in the order of the dump, which within a block is whatever
-// order graph-node wrote them in and cannot be derived from the logs; here
-// they are ordered by their id: by recipient, input token and output token.
+// finish gives the log's events their swapped amounts: the wallet's event
+// all of them, each receive event its own. The original keeps them as
+// entities the events point at.
 func (s *diversifierSwap) finish() {
 	if s.event == nil {
 		return
 	}
 
-	balances := s.event.event.SwapBalances
+	s.event.event.Swaps = make([]activity.Swap, 0, len(s.order))
 
-	sort.SliceStable(balances, func(i, j int) bool {
-		a, b := balances[i], balances[j]
+	for _, id := range s.order {
+		swapped := *s.balances[id]
 
-		if c := bytes.Compare(a.GetAccount(), b.GetAccount()); c != 0 {
-			return c < 0
-		}
-
-		if c := bytes.Compare(a.GetInputToken(), b.GetInputToken()); c != 0 {
-			return c < 0
-		}
-
-		return bytes.Compare(a.GetOutputToken(), b.GetOutputToken()) < 0
-	})
+		s.event.event.Swaps = append(s.event.event.Swaps, swapped)
+		s.received[id].event.Swaps = []activity.Swap{swapped}
+	}
 }

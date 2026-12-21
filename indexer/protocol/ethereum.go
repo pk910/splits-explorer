@@ -7,9 +7,8 @@ import (
 	"math/big"
 
 	"github.com/pk910/splits-explorer/indexer/abi"
-	"github.com/pk910/splits-explorer/indexer/account"
 	"github.com/pk910/splits-explorer/indexer/chain"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
 )
 
 // This file is the port of ethereum.mapping.ts: Splits v1 (SplitMain) on
@@ -59,8 +58,9 @@ import (
 
 const abiEthereumSplitMain = "ethereum.SplitMain"
 
-// ethereumRoutes returns the dispatch rows of ethereum.mapping.ts. They replace the rows of polygon.mapping.ts on chains
-// with chain.FeatureEthereum.
+// ethereumRoutes returns the dispatch rows of ethereum.mapping.ts. They
+// replace the rows of polygon.mapping.ts on chains with
+// chain.FeatureEthereum.
 func ethereumRoutes() []route {
 	row := func(signature string, apply applyFunc) route {
 		return route{
@@ -186,10 +186,15 @@ func (r *logRun) callRun(logIndex uint64) *logRun {
 // id before, and every event of the log is remembered as saved.
 //
 // An event taken over this way belongs to an upstream event of an earlier
-// log, which is emitted already: it carries the upstream event's id but no
-// copy of it, and the upstream event does not list it among its children.
+// log, whose line is written already: the line of that event does not count
+// it, and its own line stands in the log of its address under the earlier
+// log's index, behind the lines written since.
 func (r *logRun) finishCall(state *ethereumTx, call *logRun) {
 	if call != r {
+		// The contracts the call run changed are the log's to record.
+		r.touched = append(r.touched, call.touched...)
+		call.touched = nil
+
 		for _, event := range call.events.order {
 			if _, known := state.saved[event.id]; !known {
 				r.events.save(event)
@@ -253,9 +258,9 @@ func (r *logRun) createSplitByCall(
 	splitAddress []byte,
 	terms *splitTerms,
 ) error {
-	split := &spxpb.Split{
+	split := &splitspb.Split{
 		PendingController: zeroAddress,
-		Direction:         spxpb.DistributeDirection_DISTRIBUTE_DIRECTION_PULL,
+		Direction:         splitspb.Direction_DIRECTION_PULL,
 		Creator:           zeroAddress,
 	}
 
@@ -266,7 +271,7 @@ func (r *logRun) createSplitByCall(
 
 	if terms != nil {
 		split.Controller = terms.controller
-		split.DistributorFee = account.AmountBytes(terms.distributorFee)
+		split.DistributorFee = amountBytes(terms.distributorFee)
 		accounts, allocations = terms.accounts, terms.allocations
 	} else {
 		// The controller was an input of the call too. SplitMain still
@@ -280,34 +285,29 @@ func (r *logRun) createSplitByCall(
 		split.RecipientsUnknown = true
 	}
 
-	err := r.createAccount(ctx, split.GetController(), spxpb.AccountType_ACCOUNT_TYPE_USER)
+	err := r.createAccount(ctx, split.GetController(), typeUser)
 	if err != nil {
 		return err
 	}
 
-	if err := r.createAccount(ctx, splitAddress, spxpb.AccountType_ACCOUNT_TYPE_SPLIT); err != nil {
+	if err := r.createAccount(ctx, splitAddress, splitspb.AccountType_ACCOUNT_TYPE_SPLIT); err != nil {
 		return err
 	}
 
 	// A v1 split emits nothing itself and is not followed; it is a
-	// contract of the registry all the same.
+	// contract of the catalog all the same.
 	err = r.trackContract(ctx, splitAddress, chain.KindUnknown,
-		spxpb.AccountType_ACCOUNT_TYPE_SPLIT)
+		splitspb.AccountType_ACCOUNT_TYPE_SPLIT)
 	if err != nil {
 		return err
 	}
 
-	previous, err := r.splitRecord(ctx, splitAddress)
-	if err != nil {
-		return err
-	}
-
-	err = r.setRecipients(splitAddress, split, accounts, allocations, recipientHooks{
+	err = r.setRecipients(ctx, splitAddress, accounts, allocations, recipientHooks{
 		before: func(accountAddress []byte) error {
-			return r.createAccount(ctx, accountAddress, spxpb.AccountType_ACCOUNT_TYPE_USER)
+			return r.createAccount(ctx, accountAddress, typeUser)
 		},
-		added: func(recipient *spxpb.Recipient) {
-			r.saveSplitRecipientAddedEvent(splitAddress, recipient, percentageScale)
+		added: func(entry *recipient) {
+			r.saveSplitRecipientAddedEvent(splitAddress, entry, percentageScale)
 		},
 	})
 	if err != nil {
@@ -318,16 +318,11 @@ func (r *logRun) createSplitByCall(
 	// liquid split whose creation shares a transaction with its split's and
 	// that the subgraph stores, the factory's clone, is announced before
 	// the split is created, so it is here already.
-	liquid, err := r.isLiquidSplit(ctx, split.GetController())
-	if err != nil {
+	if err := r.saveSplit(ctx, splitAddress, split); err != nil {
 		return err
 	}
 
-	if liquid {
-		split.Parent = spxpb.ParentEntityType_PARENT_ENTITY_TYPE_LIQUID_SPLIT
-	}
-
-	return r.saveSplit(ctx, splitAddress, previous, split)
+	return r.markPayoutSplit(ctx, splitAddress, split.GetController())
 }
 
 // handleUpdateSplitEthereum is handleUpdateSplit of ethereum.mapping.ts
@@ -385,30 +380,27 @@ func handleUpdateSplitEthereum(ctx context.Context, r *logRun, args abi.Args) er
 func (r *logRun) updateSplitByCall(
 	ctx context.Context,
 	splitAddress []byte,
-	previous *spxpb.Split,
+	previous *splitspb.Split,
 	terms *splitTerms,
 ) error {
 	if err := r.updateAccount(ctx, splitAddress); err != nil {
 		return err
 	}
 
-	split, err := cloneSplit(previous)
-	if err != nil {
-		return err
-	}
+	split := clone(previous)
 
 	if terms == nil {
 		split.RecipientsUnknown = true
 
-		err := r.setRecipients(splitAddress, split, nil, nil, recipientHooks{})
+		err := r.setRecipients(ctx, splitAddress, nil, nil, recipientHooks{})
 		if err != nil {
 			return err
 		}
 
-		return r.saveSplit(ctx, splitAddress, previous, split)
+		return r.saveSplit(ctx, splitAddress, split)
 	}
 
-	split.DistributorFee = account.AmountBytes(terms.distributorFee)
+	split.DistributorFee = amountBytes(terms.distributorFee)
 	split.RecipientsUnknown = false
 
 	// A split downstream of a liquid split gets no recipient events.
@@ -419,25 +411,25 @@ func (r *logRun) updateSplitByCall(
 
 	hooks := recipientHooks{
 		before: func(accountAddress []byte) error {
-			return r.createAccount(ctx, accountAddress, spxpb.AccountType_ACCOUNT_TYPE_USER)
+			return r.createAccount(ctx, accountAddress, typeUser)
 		},
 	}
 
 	if bytes.Equal(eventsAccount, splitAddress) {
-		hooks.added = func(recipient *spxpb.Recipient) {
-			r.saveSplitRecipientAddedEvent(splitAddress, recipient, percentageScale)
+		hooks.added = func(entry *recipient) {
+			r.saveSplitRecipientAddedEvent(splitAddress, entry, percentageScale)
 		}
-		hooks.removed = func(recipient *spxpb.Recipient) {
-			r.saveSplitRecipientRemovedEvent(splitAddress, recipient)
+		hooks.removed = func(entry *recipient) {
+			r.saveSplitRecipientRemovedEvent(splitAddress, entry)
 		}
 	}
 
-	err = r.setRecipients(splitAddress, split, terms.accounts, terms.allocations, hooks)
+	err = r.setRecipients(ctx, splitAddress, terms.accounts, terms.allocations, hooks)
 	if err != nil {
 		return err
 	}
 
-	return r.saveSplit(ctx, splitAddress, previous, split)
+	return r.saveSplit(ctx, splitAddress, split)
 }
 
 // handleDistributeETHEthereum is handleDistributeETH of ethereum.mapping.ts
@@ -611,7 +603,7 @@ func handleWithdrawalEthereum(ctx context.Context, r *logRun, args abi.Args) err
 	// _getWithdrawEvent returns the first withdrawalEvent of the account
 	// in the transaction; its ETH entry always exists.
 	if withdrawETH {
-		err := r.handleTokenWithdrawal(ctx, splitMain, accountAddress, zeroAddress, events[0].eth)
+		err := r.handleTokenWithdrawal(ctx, accountAddress, zeroAddress, events[0].eth)
 		if err != nil {
 			return err
 		}
@@ -626,7 +618,7 @@ func handleWithdrawalEthereum(ctx context.Context, r *logRun, args abi.Args) err
 				continue
 			}
 
-			err := r.handleTokenWithdrawal(ctx, splitMain, accountAddress, token, amount)
+			err := r.handleTokenWithdrawal(ctx, accountAddress, token, amount)
 			if err != nil {
 				return err
 			}
