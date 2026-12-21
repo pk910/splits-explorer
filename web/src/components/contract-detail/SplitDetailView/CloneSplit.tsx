@@ -44,6 +44,41 @@ const CloneSplit = ({
     download(csvConfig)(csv)
   }
 
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger>
+        <Button rounded size="xs" variant="tertiary" suffix={<ChevronDown />}>
+          Clone contract
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        className={`z-40 w-48 max-w-xs overflow-clip rounded-lg border border-gray-200 bg-white text-sm focus:outline-none md:w-56 md:shadow-lg dark:border-gray-700 dark:bg-black`}
+      >
+        {/* Mounted when the menu opens, so the lookup on other chains is
+            made then and not with the page. */}
+        <CloneTargets split={split} viewingAsAddress={viewingAsAddress} />
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          onClick={handleDownloadCSV}
+          className="space-x-2 py-2"
+        >
+          <DownloadIcon className="h-4 w-4" />
+          <div className="text-xs">Download CSV</div>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+// The chains the split can be cloned to. Whether it already exists there is
+// looked up when this is shown, that is, when the visitor opens the menu.
+const CloneTargets = ({
+  split,
+  viewingAsAddress,
+}: {
+  split: ISplit
+  viewingAsAddress?: IAddress
+}) => {
   const allChainIds = useAllChainIds()
 
   const {
@@ -59,76 +94,59 @@ const CloneSplit = ({
   )
 
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger>
-        <Button rounded size="xs" variant="tertiary" suffix={<ChevronDown />}>
-          Clone contract
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        className={`z-40 w-48 max-w-xs overflow-clip rounded-lg border border-gray-200 bg-white text-sm focus:outline-none md:w-56 md:shadow-lg dark:border-gray-700 dark:bg-black`}
-      >
-        {isLoading ? (
-          <div className="flex justify-center p-2">
-            <LoadingSpinner />
+    <>
+      {isLoading ? (
+        <div className="flex justify-center p-2">
+          <LoadingSpinner />
+        </div>
+      ) : isClonable ? (
+        allChainIds
+          .filter((chainId) => chainId !== split.chainId)
+          .map((chainId, index) => {
+            const isAlreadyDeployed = deployedChainIds?.includes(chainId)
+            const dropdownItem = (
+              <DropdownMenuItem
+                className="space-x-2 py-2"
+                disabled={isAlreadyDeployed}
+                tooltip={
+                  isAlreadyDeployed
+                    ? 'Already deployed on this chain'
+                    : undefined
+                }
+              >
+                <div className="shrink-0">
+                  <ChainLogo chainId={chainId} size="md" />
+                </div>
+                <div className="w-full truncate text-xs">
+                  {CHAIN_INFO[chainId].label}
+                </div>
+              </DropdownMenuItem>
+            )
+            if (isAlreadyDeployed) {
+              return dropdownItem
+            }
+            return (
+              <Link
+                key={index}
+                path={`/new/split?${getSplitRouterParams(
+                  split,
+                  viewingAsAddress,
+                )}&chainId=${chainId}`}
+                newTab
+              >
+                {dropdownItem}
+              </Link>
+            )
+          })
+      ) : (
+        <DropdownMenuItem className="cursor-default py-2 hover:bg-white dark:hover:bg-black">
+          <div className="text-xs text-gray-400">
+            This Split cannot be cloned
+            {!isClonableOutsideApp ? ' within the app' : ''} because {reason}.
           </div>
-        ) : isClonable ? (
-          allChainIds
-            .filter((chainId) => chainId !== split.chainId)
-            .map((chainId, index) => {
-              const isAlreadyDeployed = deployedChainIds?.includes(chainId)
-              const dropdownItem = (
-                <DropdownMenuItem
-                  className="space-x-2 py-2"
-                  disabled={isAlreadyDeployed}
-                  tooltip={
-                    isAlreadyDeployed
-                      ? 'Already deployed on this chain'
-                      : undefined
-                  }
-                >
-                  <div className="shrink-0">
-                    <ChainLogo chainId={chainId} size="md" />
-                  </div>
-                  <div className="w-full truncate text-xs">
-                    {CHAIN_INFO[chainId].label}
-                  </div>
-                </DropdownMenuItem>
-              )
-              if (isAlreadyDeployed) {
-                return dropdownItem
-              }
-              return (
-                <Link
-                  key={index}
-                  path={`/new/split?${getSplitRouterParams(
-                    split,
-                    viewingAsAddress,
-                  )}&chainId=${chainId}`}
-                  newTab
-                >
-                  {dropdownItem}
-                </Link>
-              )
-            })
-        ) : (
-          <DropdownMenuItem className="cursor-default py-2 hover:bg-white dark:hover:bg-black">
-            <div className="text-xs text-gray-400">
-              This Split cannot be cloned
-              {!isClonableOutsideApp ? ' within the app' : ''} because {reason}.
-            </div>
-          </DropdownMenuItem>
-        )}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          onClick={handleDownloadCSV}
-          className="space-x-2 py-2"
-        >
-          <DownloadIcon className="h-4 w-4" />
-          <div className="text-xs">Download CSV</div>
         </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+      )}
+    </>
   )
 }
 
