@@ -348,8 +348,8 @@ const (
 	EventKind_EVENT_KIND_UNSPECIFIED EventKind = 0
 	// Splits.
 	//
-	// Split's log. variant: created or updated; count: members after the
-	// event. Detail: SplitChange.
+	// Split's log. variant: created or updated; count: members the event
+	// added (for a creation: the members of the split). Detail: SplitChange.
 	EventKind_EVENT_KIND_SPLIT_SET EventKind = 1
 	// Log of the address added to a split. contract: the split; share,
 	// share_total; index: its position in the split's list.
@@ -386,7 +386,7 @@ const (
 	//
 	// Module's log.
 	EventKind_EVENT_KIND_VESTING_MODULE_CREATED EventKind = 20
-	// Module's log. amounts[0]: token and total of the stream; stream_id.
+	// Module's log. amounts[0]: token and total of the stream.
 	EventKind_EVENT_KIND_VESTING_STREAM_CREATED EventKind = 21
 	// Module's log. amounts[0]: token and amount released; party: the
 	// beneficiary.
@@ -438,10 +438,11 @@ const (
 	EventKind_EVENT_KIND_SWAPPER_ORACLE_UPDATED EventKind = 55
 	// Swapper's log. old_value, new_value: the default offer factor.
 	EventKind_EVENT_KIND_SWAPPER_DEFAULT_FACTOR_UPDATED EventKind = 56
-	// Swapper's log. count: pairs set.
+	// Swapper's log.
 	EventKind_EVENT_KIND_SWAPPER_FACTOR_OVERRIDES_UPDATED EventKind = 57
-	// Swapper's log. amounts[0]: token and amount given by the swapper,
-	// amounts[1]: token and amount it received; party: the beneficiary.
+	// Swapper's log. amounts[0]: token and amount the swapper gave,
+	// amounts[1]: token and amount it took in for the beneficiary; party: the
+	// beneficiary.
 	EventKind_EVENT_KIND_SWAP_FUNDS EventKind = 58
 	// Beneficiary's log. contract: the swapper; amounts as on the swap.
 	EventKind_EVENT_KIND_SWAPPED_FUNDS_RECEIVED EventKind = 59
@@ -471,11 +472,11 @@ const (
 	// Owner's log. amounts[0]: token and amount withdrawn, amounts[1]: the
 	// same token and the reward paid to the withdrawer; party: the withdrawer.
 	EventKind_EVENT_KIND_WAREHOUSE_WITHDRAWAL EventKind = 70
-	// Owner's log. amounts[0]: token and amount approved; party: the spender.
+	// Owner's log. new_value: the amount approved; party: the spender.
 	EventKind_EVENT_KIND_WAREHOUSE_APPROVAL EventKind = 71
 	// Owner's log. new_value: the nonce.
 	EventKind_EVENT_KIND_WAREHOUSE_NONCE_INVALIDATED EventKind = 72
-	// Owner's log. party: the operator; flag: approved.
+	// Owner's log.
 	EventKind_EVENT_KIND_WAREHOUSE_OPERATOR_SET EventKind = 73
 	// Owner's log. new_value: the incentive; flag: paused.
 	EventKind_EVENT_KIND_WAREHOUSE_WITHDRAW_CONFIG_UPDATED EventKind = 74
@@ -841,7 +842,6 @@ type Line struct {
 	OldValue      []byte `protobuf:"bytes,18,opt,name=old_value,json=oldValue,proto3" json:"old_value,omitempty"`
 	NewValue      []byte `protobuf:"bytes,19,opt,name=new_value,json=newValue,proto3" json:"new_value,omitempty"`
 	Flag          bool   `protobuf:"varint,20,opt,name=flag,proto3" json:"flag,omitempty"`
-	StreamId      uint64 `protobuf:"varint,21,opt,name=stream_id,json=streamId,proto3" json:"stream_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1014,13 +1014,6 @@ func (x *Line) GetFlag() bool {
 		return x.Flag
 	}
 	return false
-}
-
-func (x *Line) GetStreamId() uint64 {
-	if x != nil {
-		return x.StreamId
-	}
-	return 0
 }
 
 // Head is the first screen of an address. Each list part holds the first
@@ -4056,7 +4049,7 @@ const file_splits_v1_files_proto_rawDesc = "" +
 	"\vTokenAmount\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\rR\x05token\x12\x16\n" +
 	"\x06amount\x18\x02 \x01(\fR\x06amount\x12\x1a\n" +
-	"\bnegative\x18\x03 \x01(\bR\bnegative\"\x98\x05\n" +
+	"\bnegative\x18\x03 \x01(\bR\bnegative\"\xfb\x04\n" +
 	"\x04Line\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12(\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x14.splits.v1.EventKindR\x04kind\x12\x14\n" +
@@ -4080,8 +4073,7 @@ const file_splits_v1_files_proto_rawDesc = "" +
 	"\x05index\x18\x11 \x01(\rR\x05index\x12\x1b\n" +
 	"\told_value\x18\x12 \x01(\fR\boldValue\x12\x1b\n" +
 	"\tnew_value\x18\x13 \x01(\fR\bnewValue\x12\x12\n" +
-	"\x04flag\x18\x14 \x01(\bR\x04flag\x12\x1b\n" +
-	"\tstream_id\x18\x15 \x01(\x04R\bstreamId\"\xa2\x05\n" +
+	"\x04flag\x18\x14 \x01(\bR\x04flag\"\xa2\x05\n" +
 	"\x04Head\x12,\n" +
 	"\aaccount\x18\x01 \x01(\v2\x12.splits.v1.AccountR\aaccount\x12(\n" +
 	"\x05split\x18\x02 \x01(\v2\x10.splits.v1.SplitH\x00R\x05split\x12;\n" +

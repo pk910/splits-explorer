@@ -82,8 +82,8 @@ enum EventKind {
 
   // Splits.
   //
-  // Split's log. variant: created or updated; count: members after the
-  // event. Detail: SplitChange.
+  // Split's log. variant: created or updated; count: members the event
+  // added (for a creation: the members of the split). Detail: SplitChange.
   EVENT_KIND_SPLIT_SET = 1;
   // Log of the address added to a split. contract: the split; share,
   // share_total; index: its position in the split's list.
@@ -121,7 +121,7 @@ enum EventKind {
   //
   // Module's log.
   EVENT_KIND_VESTING_MODULE_CREATED = 20;
-  // Module's log. amounts[0]: token and total of the stream; stream_id.
+  // Module's log. amounts[0]: token and total of the stream.
   EVENT_KIND_VESTING_STREAM_CREATED = 21;
   // Module's log. amounts[0]: token and amount released; party: the
   // beneficiary.
@@ -176,10 +176,11 @@ enum EventKind {
   EVENT_KIND_SWAPPER_ORACLE_UPDATED = 55;
   // Swapper's log. old_value, new_value: the default offer factor.
   EVENT_KIND_SWAPPER_DEFAULT_FACTOR_UPDATED = 56;
-  // Swapper's log. count: pairs set.
+  // Swapper's log.
   EVENT_KIND_SWAPPER_FACTOR_OVERRIDES_UPDATED = 57;
-  // Swapper's log. amounts[0]: token and amount given by the swapper,
-  // amounts[1]: token and amount it received; party: the beneficiary.
+  // Swapper's log. amounts[0]: token and amount the swapper gave,
+  // amounts[1]: token and amount it took in for the beneficiary; party: the
+  // beneficiary.
   EVENT_KIND_SWAP_FUNDS = 58;
   // Beneficiary's log. contract: the swapper; amounts as on the swap.
   EVENT_KIND_SWAPPED_FUNDS_RECEIVED = 59;
@@ -211,11 +212,11 @@ enum EventKind {
   // Owner's log. amounts[0]: token and amount withdrawn, amounts[1]: the
   // same token and the reward paid to the withdrawer; party: the withdrawer.
   EVENT_KIND_WAREHOUSE_WITHDRAWAL = 70;
-  // Owner's log. amounts[0]: token and amount approved; party: the spender.
+  // Owner's log. new_value: the amount approved; party: the spender.
   EVENT_KIND_WAREHOUSE_APPROVAL = 71;
   // Owner's log. new_value: the nonce.
   EVENT_KIND_WAREHOUSE_NONCE_INVALIDATED = 72;
-  // Owner's log. party: the operator; flag: approved.
+  // Owner's log.
   EVENT_KIND_WAREHOUSE_OPERATOR_SET = 73;
   // Owner's log. new_value: the incentive; flag: paused.
   EVENT_KIND_WAREHOUSE_WITHDRAW_CONFIG_UPDATED = 74;
@@ -292,7 +293,6 @@ message Line {
   bytes old_value = 18;
   bytes new_value = 19;
   bool flag = 20;
-  uint64 stream_id = 21;
 }
 
 // ---------------------------------------------------------------------------
