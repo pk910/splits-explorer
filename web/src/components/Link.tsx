@@ -40,7 +40,10 @@ const SplitsLink = forwardRef<HTMLAnchorElement, ISplitsLink>(
     }
 
     return (
-      <Link href={href} passHref={newTab} legacyBehavior>
+      // No prefetch: Next would request the page data of every link that
+      // scrolls into view, which for a list of accounts is one request per
+      // row before anybody clicks.
+      <Link href={href} passHref={newTab} prefetch={false} legacyBehavior>
         <a
           target={newTab ? '_blank' : undefined}
           ref={ref}
