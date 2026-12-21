@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"github.com/pk910/splits-explorer/account"
 	"github.com/pk910/splits-explorer/chain"
 	"github.com/pk910/splits-explorer/spx"
+	"github.com/pk910/splits-explorer/store"
 )
 
 // frameView describes one frame of a head for inspect --raw.
@@ -110,6 +112,68 @@ func rawFrames(object []byte) ([]frameView, error) {
 	}
 }
 
+// buildAccountView reads one account and puts it into the form inspect
+// prints: folded state, folded relations and the newest events as JSON.
+func buildAccountView(
+	ctx context.Context,
+	st store.Store,
+	info chain.Info,
+	address []byte,
+	events int,
+	raw bool,
+) (*accountView, error) {
+	snap, err := account.Read(ctx, st, info.ID, address)
+	if err != nil {
+		return nil, err
+	}
+
+	view := &accountView{
+		Key:       spx.HeadKey(info.ID, address),
+		HeadBytes: snap.HeadBytes,
+		Header: headerView{
+			Kind: snap.Header.Kind.String(), Version: snap.Header.Version,
+			Flags: snap.Header.Flags, LastBatch: snap.Header.LastBatch,
+		},
+		EventCount:     snap.EventCount(),
+		EventChunks:    snap.EventChunks(),
+		RelationChunks: snap.RelationChunks(),
+	}
+
+	if view.Directory, err = protojson.Marshal(snap.Directory); err != nil {
+		return nil, err
+	}
+
+	if view.State, err = toJSON(snap.State.Records()); err != nil {
+		return nil, err
+	}
+
+	if view.Relations, err = toJSON(snap.Relations); err != nil {
+		return nil, err
+	}
+
+	latest, err := snap.LatestEvents(ctx, events)
+	if err != nil {
+		return nil, err
+	}
+
+	if view.Events, err = toJSON(latest); err != nil {
+		return nil, err
+	}
+
+	if raw {
+		object, _, err := st.Get(ctx, view.Key)
+		if err != nil {
+			return nil, err
+		}
+
+		if view.Frames, err = rawFrames(object); err != nil {
+			return nil, err
+		}
+	}
+
+	return view, nil
+}
+
 func newInspectCommand(log *logrus.Logger) *cobra.Command {
 	var (
 		configPath string
@@ -144,53 +208,9 @@ func newInspectCommand(log *logrus.Logger) *cobra.Command {
 				return err
 			}
 
-			snap, err := account.Read(ctx, st, info.ID, address)
+			view, err := buildAccountView(ctx, st, info, address, events, raw)
 			if err != nil {
 				return err
-			}
-
-			view := accountView{
-				Key:       spx.HeadKey(info.ID, address),
-				HeadBytes: snap.HeadBytes,
-				Header: headerView{
-					Kind: snap.Header.Kind.String(), Version: snap.Header.Version,
-					Flags: snap.Header.Flags, LastBatch: snap.Header.LastBatch,
-				},
-				EventCount:     snap.EventCount(),
-				EventChunks:    snap.EventChunks(),
-				RelationChunks: snap.RelationChunks(),
-			}
-
-			if view.Directory, err = protojson.Marshal(snap.Directory); err != nil {
-				return err
-			}
-
-			if view.State, err = toJSON(snap.State.Records()); err != nil {
-				return err
-			}
-
-			if view.Relations, err = toJSON(snap.Relations); err != nil {
-				return err
-			}
-
-			latest, err := snap.LatestEvents(ctx, events)
-			if err != nil {
-				return err
-			}
-
-			if view.Events, err = toJSON(latest); err != nil {
-				return err
-			}
-
-			if raw {
-				object, _, err := st.Get(ctx, view.Key)
-				if err != nil {
-					return err
-				}
-
-				if view.Frames, err = rawFrames(object); err != nil {
-					return err
-				}
 			}
 
 			encoder := json.NewEncoder(cmd.OutOrStdout())
