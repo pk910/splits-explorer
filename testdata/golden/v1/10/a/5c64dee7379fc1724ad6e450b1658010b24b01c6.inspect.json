@@ -1,0 +1,137 @@
+{
+  "key": "v1/10/a/5c64dee7379fc1724ad6e450b1658010b24b01c6",
+  "headBytes": 390,
+  "header": {
+    "kind": "head",
+    "version": 1,
+    "flags": 0,
+    "lastBatch": 0
+  },
+  "frames": [
+    {
+      "stream": "state",
+      "codec": 0,
+      "storedBytes": 120,
+      "records": 2
+    },
+    {
+      "stream": "rel",
+      "codec": 0,
+      "storedBytes": 40,
+      "records": 1
+    },
+    {
+      "stream": "evt",
+      "codec": 1,
+      "storedBytes": 214,
+      "records": 3
+    }
+  ],
+  "directory": {},
+  "state": [
+    {
+      "account": {
+        "type": "ACCOUNT_TYPE_LIQUID_SPLIT",
+        "createdBlock": "34982877",
+        "latestBlock": "34982877",
+        "latestActivity": "1667728696"
+      }
+    },
+    {
+      "liquidSplit": {
+        "distributorFee": "B9A=",
+        "split": "aYmyCec8ca12/JJcTZgCKeiUGz8=",
+        "factoryGenerated": true,
+        "holders": [
+          {
+            "account": "ElyGkIoLjU93GKgfiGK4/YxzBTs=",
+            "ownership": "Aknw"
+          },
+          {
+            "account": "e1zIHjrWZxKhIM6Er0sQqRJjZdc=",
+            "ownership": "DPhQ"
+          }
+        ]
+      }
+    }
+  ],
+  "relations": [
+    {
+      "role": "ROLE_CONTROLLER",
+      "contract": "aYmyCec8ca12/JJcTZgCKeiUGz8=",
+      "sinceBlock": "34982877"
+    }
+  ],
+  "eventCount": 3,
+  "eventChunks": 0,
+  "relationChunks": 0,
+  "events": [
+    {
+      "type": "ACCOUNT_EVENT_TYPE_NFT_TRANSFER",
+      "block": "34982877",
+      "timestamp": "1667728696",
+      "txHash": "Woz3yBlXjM8pPMo1QArM+gdF3IJJX5gsqR7WyDhHvQQ=",
+      "logIndex": "4",
+      "idPrefix": "tne",
+      "data": [
+        {
+          "key": "transferType",
+          "value": "mint"
+        },
+        {
+          "key": "amount",
+          "value": "850"
+        }
+      ],
+      "children": [
+        {
+          "type": "ACCOUNT_EVENT_TYPE_NFT_ADDED",
+          "block": "34982877",
+          "timestamp": "1667728696",
+          "txHash": "Woz3yBlXjM8pPMo1QArM+gdF3IJJX5gsqR7WyDhHvQQ=",
+          "logIndex": "4",
+          "idPrefix": "add-tne",
+          "upstreamAccount": "XGTe5zefwXJK1uRQsWWAELJLAcY=",
+          "account": "e1zIHjrWZxKhIM6Er0sQqRJjZdc="
+        }
+      ]
+    },
+    {
+      "type": "ACCOUNT_EVENT_TYPE_NFT_TRANSFER",
+      "block": "34982877",
+      "timestamp": "1667728696",
+      "txHash": "Woz3yBlXjM8pPMo1QArM+gdF3IJJX5gsqR7WyDhHvQQ=",
+      "logIndex": "3",
+      "idPrefix": "tne",
+      "data": [
+        {
+          "key": "transferType",
+          "value": "mint"
+        },
+        {
+          "key": "amount",
+          "value": "150"
+        }
+      ],
+      "children": [
+        {
+          "type": "ACCOUNT_EVENT_TYPE_NFT_ADDED",
+          "block": "34982877",
+          "timestamp": "1667728696",
+          "txHash": "Woz3yBlXjM8pPMo1QArM+gdF3IJJX5gsqR7WyDhHvQQ=",
+          "logIndex": "3",
+          "idPrefix": "add-tne",
+          "upstreamAccount": "XGTe5zefwXJK1uRQsWWAELJLAcY=",
+          "account": "ElyGkIoLjU93GKgfiGK4/YxzBTs="
+        }
+      ]
+    },
+    {
+      "type": "ACCOUNT_EVENT_TYPE_CREATE_LIQUID_SPLIT",
+      "block": "34982877",
+      "timestamp": "1667728696",
+      "txHash": "Woz3yBlXjM8pPMo1QArM+gdF3IJJX5gsqR7WyDhHvQQ=",
+      "idPrefix": "clse"
+    }
+  ]
+}

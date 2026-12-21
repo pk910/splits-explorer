@@ -1,0 +1,203 @@
+{
+  "key": "v1/10/a/8b3873f461afa17d769e33ea89fd3a6f0d4eb73f",
+  "headBytes": 642,
+  "header": {
+    "kind": "head",
+    "version": 1,
+    "flags": 0,
+    "lastBatch": 0
+  },
+  "frames": [
+    {
+      "stream": "state",
+      "codec": 1,
+      "storedBytes": 154,
+      "records": 2
+    },
+    {
+      "stream": "evt",
+      "codec": 1,
+      "storedBytes": 472,
+      "records": 5
+    }
+  ],
+  "directory": {},
+  "state": [
+    {
+      "account": {
+        "type": "ACCOUNT_TYPE_SPLIT_V2O2",
+        "createdBlock": "156432786",
+        "latestBlock": "156432786",
+        "latestActivity": "1788464349"
+      }
+    },
+    {
+      "split": {
+        "controller": "AAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "pendingController": "AAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "distributorFee": "JxA=",
+        "direction": "DISTRIBUTE_DIRECTION_PULL",
+        "creator": "AAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "salt": "A1g6NMwlo4dnPzRrteFGL+6c6fMlqbSAxfkaFR9tnak=",
+        "recipients": [
+          {
+            "account": "rM8NtLa1W6aSRnmI0KEYjyZCjCs=",
+            "ownership": "BbjY"
+          },
+          {
+            "account": "Feaf1n3MF+BhzuuT2seR4PWvDq4=",
+            "idx": 1,
+            "ownership": "CYlo"
+          }
+        ]
+      }
+    }
+  ],
+  "relations": [],
+  "eventCount": 5,
+  "eventChunks": 0,
+  "relationChunks": 0,
+  "events": [
+    {
+      "type": "ACCOUNT_EVENT_TYPE_SET_SPLIT",
+      "block": "156432786",
+      "timestamp": "1788464349",
+      "txHash": "yfQC/7Q8hOa6HLEGJ5YPmoDd8Xq1xHAi5erea9u4POs=",
+      "logIndex": "92",
+      "idPrefix": "sse",
+      "data": [
+        {
+          "key": "type",
+          "value": "create"
+        }
+      ],
+      "children": [
+        {
+          "type": "ACCOUNT_EVENT_TYPE_RECIPIENT_ADDED",
+          "block": "156432786",
+          "timestamp": "1788464349",
+          "txHash": "yfQC/7Q8hOa6HLEGJ5YPmoDd8Xq1xHAi5erea9u4POs=",
+          "logIndex": "92",
+          "idPrefix": "add-sse",
+          "idSuffix": "-0x15e69fd67dcc17e061ceeb93dac791e0f5af0eae-1",
+          "upstreamAccount": "izhz9GGvoX12njPqif06bw1Otz8=",
+          "data": [
+            {
+              "key": "ownership",
+              "value": "625000"
+            },
+            {
+              "key": "totalAllocation",
+              "value": "1000000"
+            },
+            {
+              "key": "idx",
+              "value": "1"
+            }
+          ],
+          "account": "Feaf1n3MF+BhzuuT2seR4PWvDq4="
+        },
+        {
+          "type": "ACCOUNT_EVENT_TYPE_RECIPIENT_ADDED",
+          "block": "156432786",
+          "timestamp": "1788464349",
+          "txHash": "yfQC/7Q8hOa6HLEGJ5YPmoDd8Xq1xHAi5erea9u4POs=",
+          "logIndex": "92",
+          "idPrefix": "add-sse",
+          "idSuffix": "-0xaccf0db4b6b55ba692467988d0a1188f26428c2b-0",
+          "upstreamAccount": "izhz9GGvoX12njPqif06bw1Otz8=",
+          "data": [
+            {
+              "key": "ownership",
+              "value": "375000"
+            },
+            {
+              "key": "totalAllocation",
+              "value": "1000000"
+            },
+            {
+              "key": "idx",
+              "value": "0"
+            }
+          ],
+          "account": "rM8NtLa1W6aSRnmI0KEYjyZCjCs="
+        }
+      ]
+    },
+    {
+      "type": "ACCOUNT_EVENT_TYPE_OWNERSHIP_TRANSFERRED",
+      "block": "156432786",
+      "timestamp": "1788464349",
+      "txHash": "yfQC/7Q8hOa6HLEGJ5YPmoDd8Xq1xHAi5erea9u4POs=",
+      "logIndex": "91",
+      "idPrefix": "ote",
+      "upstreamAccount": "izhz9GGvoX12njPqif06bw1Otz8=",
+      "data": [
+        {
+          "key": "oldOwner",
+          "value": "0x0000000000000000000000000000000000000000"
+        },
+        {
+          "key": "newOwner",
+          "value": "0x0000000000000000000000000000000000000000"
+        }
+      ]
+    },
+    {
+      "type": "ACCOUNT_EVENT_TYPE_CONTROL_TRANSFER",
+      "block": "156432786",
+      "timestamp": "1788464349",
+      "txHash": "yfQC/7Q8hOa6HLEGJ5YPmoDd8Xq1xHAi5erea9u4POs=",
+      "logIndex": "91",
+      "idPrefix": "ct",
+      "data": [
+        {
+          "key": "type",
+          "value": "transfer"
+        }
+      ],
+      "children": [
+        {
+          "type": "ACCOUNT_EVENT_TYPE_FROM_USER_CONTROL_TRANSFER",
+          "block": "156432786",
+          "timestamp": "1788464349",
+          "txHash": "yfQC/7Q8hOa6HLEGJ5YPmoDd8Xq1xHAi5erea9u4POs=",
+          "logIndex": "91",
+          "idPrefix": "fu-ct",
+          "idSuffix": "-0x0000000000000000000000000000000000000000",
+          "upstreamAccount": "izhz9GGvoX12njPqif06bw1Otz8=",
+          "account": "AAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        }
+      ]
+    },
+    {
+      "type": "ACCOUNT_EVENT_TYPE_SET_SPLIT",
+      "block": "156432786",
+      "timestamp": "1788464349",
+      "txHash": "yfQC/7Q8hOa6HLEGJ5YPmoDd8Xq1xHAi5erea9u4POs=",
+      "logIndex": "90",
+      "idPrefix": "sse",
+      "data": [
+        {
+          "key": "type",
+          "value": "update"
+        }
+      ]
+    },
+    {
+      "type": "ACCOUNT_EVENT_TYPE_DISTRIBUTION_FEE_UPDATED",
+      "block": "156432786",
+      "timestamp": "1788464349",
+      "txHash": "yfQC/7Q8hOa6HLEGJ5YPmoDd8Xq1xHAi5erea9u4POs=",
+      "logIndex": "90",
+      "idPrefix": "dfe",
+      "upstreamAccount": "izhz9GGvoX12njPqif06bw1Otz8=",
+      "data": [
+        {
+          "key": "distributorFee",
+          "value": "10000"
+        }
+      ]
+    }
+  ]
+}

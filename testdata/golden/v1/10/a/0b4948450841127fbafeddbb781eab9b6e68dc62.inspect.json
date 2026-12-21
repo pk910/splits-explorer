@@ -1,0 +1,126 @@
+{
+  "key": "v1/10/a/0b4948450841127fbafeddbb781eab9b6e68dc62",
+  "headBytes": 473,
+  "header": {
+    "kind": "head",
+    "version": 1,
+    "flags": 0,
+    "lastBatch": 0
+  },
+  "frames": [
+    {
+      "stream": "state",
+      "codec": 1,
+      "storedBytes": 106,
+      "records": 2
+    },
+    {
+      "stream": "evt",
+      "codec": 1,
+      "storedBytes": 351,
+      "records": 1
+    }
+  ],
+  "directory": {},
+  "state": [
+    {
+      "account": {
+        "type": "ACCOUNT_TYPE_SPLIT",
+        "createdBlock": "120012640",
+        "latestBlock": "120012640",
+        "latestActivity": "1715624057"
+      }
+    },
+    {
+      "split": {
+        "controller": "hrx8/KpMYnZNTYavPbdeBALfbRo=",
+        "pendingController": "AAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "direction": "DISTRIBUTE_DIRECTION_PULL",
+        "creator": "AAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "recipients": [
+          {
+            "account": "hrx8/KpMYnZNTYavPbdeBALfbRo=",
+            "ownership": "D0I/"
+          },
+          {
+            "account": "nryOYfh6MB/yWmBtfAYVD4VvJOI=",
+            "idx": 1,
+            "ownership": "AQ=="
+          }
+        ]
+      }
+    }
+  ],
+  "relations": [],
+  "eventCount": 1,
+  "eventChunks": 0,
+  "relationChunks": 0,
+  "events": [
+    {
+      "type": "ACCOUNT_EVENT_TYPE_SET_SPLIT",
+      "block": "120012640",
+      "timestamp": "1715624057",
+      "txHash": "tpr+8W9gSXNnclEmYle70FK8Uh2IEqm6ycLFC7f7uFQ=",
+      "logIndex": "81",
+      "idPrefix": "sse",
+      "data": [
+        {
+          "key": "type",
+          "value": "create"
+        }
+      ],
+      "children": [
+        {
+          "type": "ACCOUNT_EVENT_TYPE_RECIPIENT_ADDED",
+          "block": "120012640",
+          "timestamp": "1715624057",
+          "txHash": "tpr+8W9gSXNnclEmYle70FK8Uh2IEqm6ycLFC7f7uFQ=",
+          "logIndex": "81",
+          "idPrefix": "add-sse",
+          "idSuffix": "-0x86bc7cfcaa4c62764d4d86af3db75e0402df6d1a-0",
+          "upstreamAccount": "C0lIRQhBEn+6/t27eB6rm25o3GI=",
+          "data": [
+            {
+              "key": "ownership",
+              "value": "999999"
+            },
+            {
+              "key": "totalAllocation",
+              "value": "1000000"
+            },
+            {
+              "key": "idx",
+              "value": "0"
+            }
+          ],
+          "account": "hrx8/KpMYnZNTYavPbdeBALfbRo="
+        },
+        {
+          "type": "ACCOUNT_EVENT_TYPE_RECIPIENT_ADDED",
+          "block": "120012640",
+          "timestamp": "1715624057",
+          "txHash": "tpr+8W9gSXNnclEmYle70FK8Uh2IEqm6ycLFC7f7uFQ=",
+          "logIndex": "81",
+          "idPrefix": "add-sse",
+          "idSuffix": "-0x9ebc8e61f87a301ff25a606d7c06150f856f24e2-1",
+          "upstreamAccount": "C0lIRQhBEn+6/t27eB6rm25o3GI=",
+          "data": [
+            {
+              "key": "ownership",
+              "value": "1"
+            },
+            {
+              "key": "totalAllocation",
+              "value": "1000000"
+            },
+            {
+              "key": "idx",
+              "value": "1"
+            }
+          ],
+          "account": "nryOYfh6MB/yWmBtfAYVD4VvJOI="
+        }
+      ]
+    }
+  ]
+}
