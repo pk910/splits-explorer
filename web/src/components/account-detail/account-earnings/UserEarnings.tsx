@@ -8,7 +8,7 @@ import useParseTokens from '~/hooks/useParseTokens'
 import { useUpstreamBalances } from '~/hooks/utils'
 import { IBalance, IUser } from '~/types'
 import { checkForBalance } from '~/utils/account'
-import { displayUsd, displayUsdTotal } from '~/utils/pricing'
+import { addTokenValues, displayUsdTotal } from '~/utils/pricing'
 import { getUserBalances, getUserEarnings } from '~/utils/users'
 export const UserEarnings = ({
   user,
@@ -21,12 +21,15 @@ export const UserEarnings = ({
 
   const earnings = getUserEarnings(user)
 
-  const totalEarnings = parseTokensToCurrency(earnings, user.chainId)
+  const totalEarningsSummary = parseTokensToCurrency.summary(
+    earnings,
+    user.chainId,
+  )
   const totalWithdrawnSummary = parseTokensToCurrency.summary(
     user.withdrawn,
     user.chainId,
   )
-  const { totalValue: totalUpstreamValue, userBalances } = useUpstreamBalances({
+  const { totalSummary: upstreamSummary, userBalances } = useUpstreamBalances({
     users: [user],
   })
 
@@ -41,7 +44,9 @@ export const UserEarnings = ({
   return (
     <SecondarySegment
       title={'Total earned'}
-      count={displayUsd(totalEarnings + totalUpstreamValue)}
+      count={displayUsdTotal(
+        addTokenValues(totalEarningsSummary, upstreamSummary),
+      )}
       body={
         <>
           {checkForBalance(user.splitmainBalances) ||

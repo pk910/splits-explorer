@@ -41,7 +41,7 @@ import {
 import { parseChainId } from '~/utils'
 import { checkForBalance } from '~/utils/account'
 import { displayBigNumber } from '~/utils/display'
-import { displayUsd, displayUsdTotal, unpricedNote } from '~/utils/pricing'
+import { displayUsdTotal, unpricedNote } from '~/utils/pricing'
 import { cn } from '~/utils/tailwind-utils'
 import { shouldDisplayTokenInBalances } from '~/utils/tokens'
 import { getUpstreamAccounts } from '~/utils/users'
@@ -140,7 +140,7 @@ const WithdrawBalancesDialogContent = ({
     addPendingBalance,
   } = useWithdrawBalances(chainId)
 
-  const { balances } = useWatchedBalances()
+  const { balances, summaries } = useWatchedBalances()
 
   const onSubmit = useCallback(async () => {
     withdrawBalances(() => {})
@@ -163,7 +163,13 @@ const WithdrawBalancesDialogContent = ({
                   chainId={parseChainId(chainId) as SupportedChainId}
                 />
               ),
-              meta: displayUsd(balance),
+              meta: displayUsdTotal(
+                summaries[parseChainId(chainId)] ?? {
+                  value: balance,
+                  priced: 0,
+                  unpriced: 0,
+                },
+              ),
               onClick: () => setChainId(parseChainId(chainId)),
             }))}
           />

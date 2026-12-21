@@ -335,6 +335,8 @@ export function useDashboardAccounts(chainId?: SupportedChainId): IAccount[] {
 
 export function useWatchedBalances(): {
   balances: { [chainId: number]: number }
+  // The same per chain, with how many of the tokens have a price.
+  summaries: { [chainId: number]: TokenValue }
 } {
   const { parseTokensToCurrency } = useParseTokens()
 
@@ -373,8 +375,34 @@ export function useWatchedBalances(): {
     {} as { [chainId: number]: number },
   )
 
+  const summaries = compact(accounts).reduce(
+    (acc, account) => {
+      acc[account.chainId] = addTokenValues(
+        acc[account.chainId] ?? { value: 0, priced: 0, unpriced: 0 },
+        parseTokensToCurrency.summary(
+          getAccountBalances(account),
+          account.chainId,
+        ),
+        ...userBalances
+          .filter(
+            (userBalance) =>
+              userBalance.account?.address === account.address &&
+              userBalance.account?.chainId === account.chainId,
+          )
+          .flatMap((userBalance) =>
+            userBalance.accountBalances.map(({ balance }) =>
+              parseTokensToCurrency.summary(balance, account.chainId),
+            ),
+          ),
+      )
+      return acc
+    },
+    {} as { [chainId: number]: TokenValue },
+  )
+
   return {
     balances,
+    summaries,
   }
 }
 
@@ -394,6 +422,8 @@ export function useUpstreamBalances({ users }: { users: IAccountType[] }): {
     value: number
   }[]
   totalValue: number
+  // The total with how many of its tokens have a price.
+  totalSummary: TokenValue
 } {
   const { parseTokensToCurrency } = useParseTokens()
   const memoizedUpstreamAccounts = useMemo(
@@ -455,7 +485,16 @@ export function useUpstreamBalances({ users }: { users: IAccountType[] }): {
   })
 
   const totalValue = upstreamBalances.reduce((acc, { value }) => acc + value, 0)
-  return { userBalances: upstreamBalances, totalValue }
+  const totalSummary = addTokenValues(
+    ...upstreamBalances.flatMap(({ account, accountBalances }) =>
+      account
+        ? accountBalances.map(({ balance }) =>
+            parseTokensToCurrency.summary(balance, account.chainId),
+          )
+        : [],
+    ),
+  )
+  return { userBalances: upstreamBalances, totalValue, totalSummary }
 }
 
 export function useWatchedEarnings(): {
