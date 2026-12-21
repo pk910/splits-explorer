@@ -1,0 +1,309 @@
+package indexer
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/sirupsen/logrus"
+
+	"github.com/pk910/splits-explorer/account"
+	"github.com/pk910/splits-explorer/chain"
+	"github.com/pk910/splits-explorer/journal"
+	"github.com/pk910/splits-explorer/protocol"
+	"github.com/pk910/splits-explorer/registry"
+	"github.com/pk910/splits-explorer/spx"
+	"github.com/pk910/splits-explorer/spxpb"
+	"github.com/pk910/splits-explorer/store"
+)
+
+// TxnParams is what a batch view works on.
+type TxnParams struct {
+	// Store is where account heads are read from. A Txn never writes to it.
+	Store store.Store
+	// Contracts describes the chain.
+	Contracts chain.Contracts
+	// Caller performs the contract reads.
+	Caller chain.Caller
+	// Registry is the chain's registry as loaded from the store. The Txn
+	// adds new contracts and tokens to it; whoever owns it must reload it
+	// when the batch is over and Txn.RegistryChanged reports true, whether
+	// the batch was committed or given up.
+	Registry *registry.Registry
+	// Tracked is the set of followed contracts built from Registry. If nil
+	// it is built here.
+	Tracked chain.Tracked
+	// Limits are the size thresholds of account objects.
+	Limits account.Limits
+	// Policy is the event policy handed to the handlers.
+	Policy account.EventPolicy
+}
+
+// Txn is the batch view: what handlers see of the store while the logs of
+// one batch are processed (indexer-v1.md 6.5). Everything a handler changes
+// stays in memory until Batch turns it into the mutations of a journal batch.
+//
+// A Txn is used by one goroutine and for one batch.
+type Txn struct {
+	log    logrus.FieldLogger
+	params TxnParams
+
+	files map[string]*account.File
+	// added holds the contracts registered with Track in this batch.
+	added   map[string]chain.Kind
+	scratch map[string]*protocol.TxScratch
+
+	registryChanged bool
+	finished        bool
+}
+
+var _ protocol.Txn = (*Txn)(nil)
+
+var errTxnFinished = errors.New("indexer: batch view used after Batch")
+
+// NewTxn starts the view of one batch.
+func NewTxn(log logrus.FieldLogger, params TxnParams) *Txn {
+	if params.Tracked == nil {
+		params.Tracked = NewTracked(params.Registry)
+	}
+
+	return &Txn{
+		log:     log,
+		params:  params,
+		files:   make(map[string]*account.File, 64),
+		added:   make(map[string]chain.Kind, 4),
+		scratch: make(map[string]*protocol.TxScratch, 16),
+	}
+}
+
+func checkAddress(address []byte) error {
+	if len(address) != spx.AddressSize {
+		return fmt.Errorf("indexer: address of %d bytes (0x%x)", len(address), address)
+	}
+
+	return nil
+}
+
+// Chain returns the fixed contracts and feature switches of the chain.
+func (t *Txn) Chain() chain.Contracts { return t.params.Contracts }
+
+// Policy returns the event policy the handlers must follow.
+func (t *Txn) Policy() account.EventPolicy { return t.params.Policy }
+
+// Account returns the batch's file of an address, loading its head on first
+// use.
+func (t *Txn) Account(ctx context.Context, address []byte) (*account.File, error) {
+	if t.finished {
+		return nil, errTxnFinished
+	}
+
+	if file, ok := t.files[string(address)]; ok {
+		return file, nil
+	}
+
+	if err := checkAddress(address); err != nil {
+		return nil, err
+	}
+
+	file, err := account.Load(ctx, t.params.Store, t.params.Limits,
+		t.params.Contracts.ChainID(), address)
+	if err != nil {
+		return nil, err
+	}
+
+	t.files[string(address)] = file
+
+	return file, nil
+}
+
+// Tracked returns the kind of a followed contract: one from the registry or
+// one registered with Track earlier in this batch.
+func (t *Txn) Tracked(address []byte) (chain.Kind, bool) {
+	if kind, ok := t.added[string(address)]; ok {
+		return kind, true
+	}
+
+	return t.params.Tracked.Kind(address)
+}
+
+// Track registers a contract created by the log being handled.
+//
+// The contract registry records an account type per contract. A contract
+// without one (accountType unspecified: the oracles) therefore cannot be
+// written to it: such a contract is followed until the end of this batch
+// and is forgotten afterwards.
+func (t *Txn) Track(contract chain.NewContract, accountType spxpb.AccountType, createdBlock uint64) error {
+	if t.finished {
+		return errTxnFinished
+	}
+
+	if err := checkAddress(contract.Address); err != nil {
+		return err
+	}
+
+	if accountType == spxpb.AccountType_ACCOUNT_TYPE_USER {
+		return fmt.Errorf("indexer: track 0x%x: a user is not a contract", contract.Address)
+	}
+
+	if contract.Kind != chain.KindUnknown {
+		t.added[string(contract.Address)] = contract.Kind
+	}
+
+	if accountType == spxpb.AccountType_ACCOUNT_TYPE_UNSPECIFIED {
+		return nil
+	}
+
+	if known, ok := t.params.Registry.Contract(contract.Address); ok && known.GetType() == accountType {
+		return nil
+	}
+
+	err := t.params.Registry.AddContract(&spxpb.Contract{
+		Address:      slices.Clone(contract.Address),
+		Type:         accountType,
+		CreatedBlock: createdBlock,
+	})
+	if err != nil {
+		return err
+	}
+
+	t.registryChanged = true
+
+	return nil
+}
+
+// Token returns the metadata of a token. On a registry miss it reads
+// symbol() and decimals() and adds the token to the registry.
+//
+// This is saveToken of the subgraph's helpers.ts: a token is created once
+// and never updated; a call that reverts leaves its field unset and the
+// token is stored all the same. The subgraph read at the block of the event,
+// this reads at the latest block. A failing RPC call is an error and stores
+// nothing, so that the batch is retried.
+func (t *Txn) Token(ctx context.Context, address []byte) (*spxpb.Token, error) {
+	if t.finished {
+		return nil, errTxnFinished
+	}
+
+	if token, ok := t.params.Registry.Token(address); ok {
+		return token, nil
+	}
+
+	if err := checkAddress(address); err != nil {
+		return nil, err
+	}
+
+	token := &spxpb.Token{Address: slices.Clone(address)}
+
+	symbol, ok, err := erc20Symbol(ctx, t.params.Caller, address)
+	if err != nil {
+		return nil, fmt.Errorf("indexer: symbol() of token 0x%x: %w", address, err)
+	}
+
+	if ok {
+		token.Symbol = &symbol
+	} else {
+		t.log.WithField("token", "0x"+hex.EncodeToString(address)).Warn("symbol() reverted")
+	}
+
+	decimals, ok, err := erc20Decimals(ctx, t.params.Caller, address)
+	if err != nil {
+		return nil, fmt.Errorf("indexer: decimals() of token 0x%x: %w", address, err)
+	}
+
+	if ok {
+		token.Decimals = &decimals
+	} else {
+		t.log.WithField("token", "0x"+hex.EncodeToString(address)).Warn("decimals() reverted")
+	}
+
+	if err := t.params.Registry.AddToken(token); err != nil {
+		return nil, err
+	}
+
+	t.registryChanged = true
+
+	return token, nil
+}
+
+// Tx returns the scratch space shared by the handlers of one transaction.
+func (t *Txn) Tx(hash []byte) *protocol.TxScratch {
+	scratch, ok := t.scratch[string(hash)]
+	if !ok {
+		scratch = &protocol.TxScratch{}
+		t.scratch[string(hash)] = scratch
+	}
+
+	return scratch
+}
+
+// Call runs eth_call against the latest block.
+func (t *Txn) Call(ctx context.Context, to, data []byte) ([]byte, error) {
+	return t.params.Caller.Call(ctx, to, data)
+}
+
+// RegistryChanged reports whether the batch added contracts or tokens to the
+// registry it was given.
+func (t *Txn) RegistryChanged() bool { return t.registryChanged }
+
+// Batch ends the view and returns its changes as a journal batch: the
+// mutations of every changed account, in the order of their addresses, then
+// those of the registry. The result has no mutations if nothing changed.
+//
+// The view cannot be used afterwards.
+func (t *Txn) Batch(number, fromBlock, toBlock uint64) (*journal.Batch, error) {
+	if t.finished {
+		return nil, errTxnFinished
+	}
+
+	t.finished = true
+
+	batch := &journal.Batch{
+		ChainID:   t.params.Contracts.ChainID(),
+		Number:    number,
+		FromBlock: fromBlock,
+		ToBlock:   toBlock,
+		Mutations: make([]journal.Mutation, 0, len(t.files)+2),
+	}
+
+	// Map order is random; the journal must not be.
+	addresses := make([]string, 0, len(t.files))
+
+	for address, file := range t.files {
+		if file.Dirty() {
+			addresses = append(addresses, address)
+		}
+	}
+
+	slices.Sort(addresses)
+
+	for _, address := range addresses {
+		result, err := t.files[address].Commit(number)
+		if err != nil {
+			return nil, fmt.Errorf("indexer: account 0x%x: %w", address, err)
+		}
+
+		batch.Mutations = append(batch.Mutations, result.Mutations...)
+
+		if result.OverHardCap || result.Tombstones > 0 {
+			t.log.WithFields(logrus.Fields{
+				"account":    "0x" + hex.EncodeToString([]byte(address)),
+				"head_bytes": result.HeadBytes,
+				"over_cap":   result.OverHardCap,
+				"tombstones": result.Tombstones,
+			}).Warn("account head needs attention")
+		}
+	}
+
+	if t.registryChanged {
+		mutations, err := t.params.Registry.Commit(number)
+		if err != nil {
+			return nil, fmt.Errorf("indexer: registry: %w", err)
+		}
+
+		batch.Mutations = append(batch.Mutations, mutations...)
+	}
+
+	return batch, nil
+}

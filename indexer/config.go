@@ -1,0 +1,118 @@
+// Package indexer is the engine of the indexer: one loop per chain that
+// fetches the logs of a block range, runs the handlers over a batch-scoped
+// view of the store and commits the result through the journal
+// (architecture.md 6, indexer-v1.md 6).
+package indexer
+
+import (
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/pk910/splits-explorer/journal"
+)
+
+// Config holds the settings of the per-chain loops.
+type Config struct {
+	// PollInterval is how long a chain sleeps when there is no new finalized
+	// block.
+	PollInterval time.Duration `yaml:"pollInterval"`
+	// MaxBatchBlocks is the largest block range of one batch.
+	MaxBatchBlocks uint64 `yaml:"maxBatchBlocks"`
+	// MaxBatchLogs is the number of logs above which a range is cut at a
+	// block boundary.
+	MaxBatchLogs int `yaml:"maxBatchLogs"`
+	// WriteConcurrency is the number of object writes of a commit that run
+	// at the same time.
+	WriteConcurrency int `yaml:"writeConcurrency"`
+	// StallTimeout is how long a chain may go without progress while it has
+	// work to do. When it is exceeded the service ends with ErrStalled, so
+	// that the process exits non-zero and a supervisor restarts it.
+	StallTimeout time.Duration `yaml:"stallTimeout"`
+	// RetryInterval is the pause after a failed attempt.
+	RetryInterval time.Duration `yaml:"retryInterval"`
+	// UntilBlock stops a chain after the given block, by chain name
+	// (run --until-block <chain>=<n>). Chains without an entry run until the
+	// service is stopped.
+	UntilBlock map[string]uint64 `yaml:"untilBlock"`
+}
+
+// DefaultConfig returns the planned values (indexer-v1.md 8).
+func DefaultConfig() Config {
+	return Config{
+		PollInterval:     60 * time.Second,
+		MaxBatchBlocks:   50000,
+		MaxBatchLogs:     5000,
+		WriteConcurrency: journal.DefaultConcurrency,
+		StallTimeout:     30 * time.Minute,
+		RetryInterval:    5 * time.Second,
+	}
+}
+
+// WithDefaults fills every setting that is zero with its default.
+func (c Config) WithDefaults() Config {
+	def := DefaultConfig()
+
+	if c.PollInterval == 0 {
+		c.PollInterval = def.PollInterval
+	}
+
+	if c.MaxBatchBlocks == 0 {
+		c.MaxBatchBlocks = def.MaxBatchBlocks
+	}
+
+	if c.MaxBatchLogs == 0 {
+		c.MaxBatchLogs = def.MaxBatchLogs
+	}
+
+	if c.WriteConcurrency == 0 {
+		c.WriteConcurrency = def.WriteConcurrency
+	}
+
+	if c.StallTimeout == 0 {
+		c.StallTimeout = def.StallTimeout
+	}
+
+	if c.RetryInterval == 0 {
+		c.RetryInterval = def.RetryInterval
+	}
+
+	return c
+}
+
+// Validate reports settings that cannot work.
+func (c Config) Validate() error {
+	problems := make([]error, 0, 6)
+
+	if c.PollInterval <= 0 {
+		problems = append(problems, fmt.Errorf("pollInterval must be positive, is %s", c.PollInterval))
+	}
+
+	if c.MaxBatchBlocks == 0 {
+		problems = append(problems, errors.New("maxBatchBlocks must be positive"))
+	}
+
+	if c.MaxBatchLogs <= 0 {
+		problems = append(problems, fmt.Errorf("maxBatchLogs must be positive, is %d", c.MaxBatchLogs))
+	}
+
+	if c.WriteConcurrency <= 0 {
+		problems = append(problems,
+			fmt.Errorf("writeConcurrency must be positive, is %d", c.WriteConcurrency))
+	}
+
+	if c.StallTimeout <= 0 {
+		problems = append(problems, fmt.Errorf("stallTimeout must be positive, is %s", c.StallTimeout))
+	}
+
+	if c.RetryInterval <= 0 {
+		problems = append(problems,
+			fmt.Errorf("retryInterval must be positive, is %s", c.RetryInterval))
+	}
+
+	if len(problems) > 0 {
+		return fmt.Errorf("indexer: invalid configuration: %w", errors.Join(problems...))
+	}
+
+	return nil
+}

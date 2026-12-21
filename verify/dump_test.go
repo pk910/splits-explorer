@@ -735,3 +735,27 @@ func TestVerifyNoticesDifferences(t *testing.T) {
 		require.ErrorContains(t, err, "not in the store's manifest")
 	})
 }
+
+// Importing over a chain that was already indexed would leave journals that
+// recovery replays onto the fresh data, so the importer refuses.
+func TestImportRefusesIndexedChain(t *testing.T) {
+	text := buildDump().out.Bytes()
+
+	st, err := store.NewFS(t.TempDir())
+	require.NoError(t, err)
+
+	_, err = st.Put(context.Background(), spx.JournalKey(100, 1), []byte("journal"), store.PutOptions{})
+	require.NoError(t, err)
+
+	cfg := &importer.Config{WorkDir: t.TempDir(), Workers: 2}
+
+	_, err = importer.New(quietLog(), cfg, st).Run(context.Background(), bytes.NewReader(text))
+	require.ErrorIs(t, err, importer.ErrJournalsPresent)
+
+	// The chain before it in id order was imported; nothing of xdai was.
+	_, err = registry.ReadCursor(context.Background(), st, 56)
+	require.NoError(t, err)
+
+	_, err = registry.ReadCursor(context.Background(), st, 100)
+	require.ErrorIs(t, err, store.ErrNotFound)
+}

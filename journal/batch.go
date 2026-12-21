@@ -31,12 +31,12 @@ var ErrNotImplemented = errors.New("journal: not implemented")
 //
 // The engine stream builds the body.
 func (b *Batch) Encode() ([]byte, error) {
-	return nil, ErrNotImplemented
+	return encodeBatch(b)
 }
 
 // Decode reads a batch from its journal object.
 //
 // The engine stream builds the body.
-func Decode(_ []byte) (*Batch, error) {
-	return nil, ErrNotImplemented
+func Decode(object []byte) (*Batch, error) {
+	return decodeBatch(object)
 }

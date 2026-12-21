@@ -18,6 +18,7 @@ import (
 	"github.com/pk910/splits-explorer/chain"
 	"github.com/pk910/splits-explorer/journal"
 	"github.com/pk910/splits-explorer/registry"
+	"github.com/pk910/splits-explorer/spx"
 	"github.com/pk910/splits-explorer/spxpb"
 	"github.com/pk910/splits-explorer/store"
 )
@@ -166,6 +167,28 @@ func (i *importer) selectChains(stats *splitStats) ([]chain.Info, error) {
 	return out, nil
 }
 
+// ErrJournalsPresent is returned when a chain to be imported already has
+// journal objects in the store.
+var ErrJournalsPresent = errors.New("importer: the store already holds journals for this chain")
+
+var errStopListing = errors.New("stop listing")
+
+// checkNoJournals refuses to import a chain over a store in which the chain
+// was already indexed. The import resets the cursor to batch 0; the indexer's
+// recovery would then find the old journal of batch 1 and apply it to the
+// fresh data. Import into an empty prefix, or remove the chain's objects
+// first.
+func (i *importer) checkNoJournals(ctx context.Context, info chain.Info) error {
+	prefix := fmt.Sprintf("%s%d/j/", spx.KeyPrefix, info.ID)
+
+	err := i.st.List(ctx, prefix, func(string) error { return errStopListing })
+	if errors.Is(err, errStopListing) {
+		return fmt.Errorf("%w (%s)", ErrJournalsPresent, prefix)
+	}
+
+	return err
+}
+
 type accountJob struct {
 	address []byte
 	state   *builder
@@ -196,6 +219,10 @@ func (i *importer) importChain(ctx context.Context, info chain.Info, stats *spli
 		uniOracles:     make(map[string]*spxpb.UniV3Oracle, 4),
 		clOracles:      make(map[string]*spxpb.ChainlinkOracle, 4),
 		clPairs:        make(map[string]*spxpb.ChainlinkPairDetail, 16),
+	}
+
+	if err := i.checkNoJournals(ctx, info); err != nil {
+		return nil, err
 	}
 
 	if count := stats.Rows[info.Name][tableTransactions]; count > 0 {
