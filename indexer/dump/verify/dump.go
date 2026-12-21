@@ -389,6 +389,8 @@ func (v *verifier) readStore(ctx context.Context, state *chainState, explain row
 				return err
 			}
 
+			check.Account(snap)
+
 			type row struct {
 				table  string
 				values []string
@@ -407,7 +409,7 @@ func (v *verifier) readStore(ctx context.Context, state *chainState, explain row
 				func(values []string) { copies = append(copies, v.hash(values)) },
 				func(upstreamID, eventID string, side int) {
 					links[v.hash([]string{upstreamID, eventID})] += int32(side)
-				}, check)
+				})
 			if err != nil {
 				return err
 			}
@@ -774,9 +776,15 @@ func isZeroAddr(text string) bool {
 // the contract registry entry of a contract account and the reverse lookups
 // that the dump answered with secondary indexes.
 func (v *verifier) derived(state *chainState, row *pgdump.Row, lower uint64, parent *parentRef) {
-	relation := func(address string, role spxpb.Role, contract string, idx uint64, ownership string) {
+	relationSince := func(
+		address string, role spxpb.Role, contract string, idx uint64, ownership string, since uint64,
+	) {
 		v.expect(state, TableRelations,
-			relationValues(address, role, contract, idx, ownership, lower), parent)
+			relationValues(address, role, contract, idx, ownership, since), parent)
+	}
+
+	relation := func(address string, role spxpb.Role, contract string, idx uint64, ownership string) {
+		relationSince(address, role, contract, idx, ownership, lower)
 	}
 
 	// Zero-address controllers, owners and non-waterfall recipients mean
@@ -811,11 +819,17 @@ func (v *verifier) derived(state *chainState, row *pgdump.Row, lower uint64, par
 		relation(row.Text("account"), spxpb.Role_ROLE_RECIPIENT, row.Text("split"), idx,
 			row.Text("ownership"))
 	case "waterfall_modules":
-		optional(row.Text("non_waterfall_recipient"), spxpb.Role_ROLE_NON_WATERFALL_RECIPIENT, id)
+		// The relations of a waterfall carry no block: a payout moves the
+		// rows of the module and of its tranches, and it changes nothing
+		// about who the recipients are.
+		if recipient := row.Text("non_waterfall_recipient"); !isZeroAddr(recipient) {
+			relationSince(recipient, spxpb.Role_ROLE_NON_WATERFALL_RECIPIENT, id, 0, "0", 0)
+		}
 	case "waterfall_tranches":
 		position := id[strings.LastIndexByte(id, '-')+1:]
 		idx, _ := strconv.ParseUint(position, 10, 64)
-		relation(row.Text("recipient"), spxpb.Role_ROLE_TRANCHE_RECIPIENT, row.Text("account"), idx, "0")
+		relationSince(row.Text("recipient"), spxpb.Role_ROLE_TRANCHE_RECIPIENT, row.Text("account"),
+			idx, "0", 0)
 	case "vesting_modules":
 		relation(row.Text("beneficiary"), spxpb.Role_ROLE_BENEFICIARY, id, 0, "0")
 	case "holders":

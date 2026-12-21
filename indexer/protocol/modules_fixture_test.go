@@ -96,9 +96,13 @@ func checkWaterfalls(t *testing.T, env *testEnv, fx *moduleFixture, want map[str
 
 		want[row.ID] = []string{}
 
+		// The row's block is on the record; the relations of a waterfall
+		// carry none, because a payout moves it.
+		assert.Equal(t, row.Block, waterfall.GetChangedBlock(), "changed block of %s", row.ID)
+
 		if !isZeroAddress(unhex(t, row.NonWaterfallRecipient)) {
 			want[row.ID] = append(want[row.ID], moduleRelation(row.NonWaterfallRecipient,
-				spxpb.Role_ROLE_NON_WATERFALL_RECIPIENT, row.Block, 0))
+				spxpb.Role_ROLE_NON_WATERFALL_RECIPIENT, 0, 0))
 		}
 
 		got := make([]trancheRow, 0, len(waterfall.GetTranches()))
@@ -125,7 +129,11 @@ func checkWaterfalls(t *testing.T, env *testEnv, fx *moduleFixture, want map[str
 			require.NoError(t, err, "tranche id %s", tranche.ID)
 
 			want[row.ID] = append(want[row.ID], moduleRelation(tranche.Recipient,
-				spxpb.Role_ROLE_TRANCHE_RECIPIENT, tranche.Block, uint32(idx)))
+				spxpb.Role_ROLE_TRANCHE_RECIPIENT, 0, uint32(idx)))
+
+			stored := trancheAt(waterfall, uint32(idx))
+			require.NotNil(t, stored, "tranche %s", tranche.ID)
+			assert.Equal(t, tranche.Block, stored.GetSinceBlock(), "since block of %s", tranche.ID)
 
 			tranche.Block = 0
 			rows = append(rows, tranche)

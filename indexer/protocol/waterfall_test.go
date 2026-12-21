@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"sort"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -151,10 +152,17 @@ func TestCreateWaterfallModule(t *testing.T) {
 	}, got)
 
 	// Reverse lookups, and an account for everybody.
-	assert.Equal(t, []relation{{roleNonWaterfall, module, 300, 0, "0"}}, env.relations(wfRescue))
-	assert.Equal(t, []relation{{roleTranche, module, 300, 0, "0"}}, env.relations(wfFirst))
-	assert.Equal(t, []relation{{roleTranche, module, 300, 1, "0"}}, env.relations(wfSecond))
-	assert.Equal(t, []relation{{roleTranche, module, 300, 2, "0"}}, env.relations(wfLast))
+	assert.Equal(t, []relation{{roleNonWaterfall, module, 0, 0, "0"}}, env.relations(wfRescue))
+	assert.Equal(t, uint64(300), env.snapshot(wfModule).State.Waterfall().GetChangedBlock())
+	assert.Equal(t, []relation{{roleTranche, module, 0, 0, "0"}}, env.relations(wfFirst))
+	assert.Equal(t, uint64(300),
+		env.snapshot(wfModule).State.Waterfall().GetTranches()[0].GetSinceBlock())
+	assert.Equal(t, []relation{{roleTranche, module, 0, 1, "0"}}, env.relations(wfSecond))
+	assert.Equal(t, uint64(300),
+		env.snapshot(wfModule).State.Waterfall().GetTranches()[1].GetSinceBlock())
+	assert.Equal(t, []relation{{roleTranche, module, 0, 2, "0"}}, env.relations(wfLast))
+	assert.Equal(t, uint64(300),
+		env.snapshot(wfModule).State.Waterfall().GetTranches()[2].GetSinceBlock())
 
 	for _, user := range [][]byte{wfRescue, wfFirst, wfSecond, wfLast} {
 		assert.Equal(t, typeUser, env.snapshot(user).State.Type())
@@ -200,8 +208,8 @@ func TestCreateWaterfallModuleSharedRecipient(t *testing.T) {
 		env.snapshot(wfModule).State.Waterfall().GetNonWaterfallRecipient())
 
 	assert.Equal(t, []relation{
-		{roleTranche, module, 300, 0, "0"},
-		{roleTranche, module, 300, 2, "0"},
+		{roleTranche, module, 0, 0, "0"},
+		{roleTranche, module, 0, 2, "0"},
 	}, env.relations(wfFirst))
 
 	// The added event's id has no position: one event for both tranches.
@@ -217,7 +225,7 @@ func TestWaterfallFunds(t *testing.T) {
 	module := hexAddress(wfModule)
 
 	// A payout of zero: an event and a distribution row of zero, nothing
-	// else. No row changed, so no relation moves.
+	// else. No row changed.
 	env.run(waterfallFundsStep(310, 2))
 
 	state := env.snapshot(wfModule).State
@@ -227,11 +235,15 @@ func TestWaterfallFunds(t *testing.T) {
 	assert.Equal(t, "0", env.amount(wfModule, kindDistributed, nil, wfToken))
 	assert.Equal(t, `{"amount":"0"}`, dataOf(env.event(wfModule, "wfe-"+txHex(2)+"-7")))
 	assert.Empty(t, env.event(wfModule, "wfe-"+txHex(2)+"-7").GetChildren())
-	assert.Equal(t, []relation{{roleNonWaterfall, module, 300, 0, "0"}}, env.relations(wfRescue))
-	assert.Equal(t, []relation{{roleTranche, module, 300, 0, "0"}}, env.relations(wfFirst))
+	assert.Equal(t, []relation{{roleNonWaterfall, module, 0, 0, "0"}}, env.relations(wfRescue))
+	assert.Equal(t, uint64(300), env.snapshot(wfModule).State.Waterfall().GetChangedBlock())
+	assert.Equal(t, []relation{{roleTranche, module, 0, 0, "0"}}, env.relations(wfFirst))
+	assert.Equal(t, uint64(300),
+		env.snapshot(wfModule).State.Waterfall().GetTranches()[0].GetSinceBlock())
 
 	// 60 stays inside the first tranche. The module's row and the first
-	// tranche's row change; the relations that come from them move on.
+	// tranche's row change, and with them the blocks on the record; the
+	// relations stay as they are.
 	env.run(waterfallFundsStep(320, 3, 60))
 
 	assert.Equal(t, []string{"60", "0", "0"}, claimed(t, env))
@@ -240,10 +252,17 @@ func TestWaterfallFunds(t *testing.T) {
 	assert.Equal(t, "60", env.amount(wfFirst, kindEarnings, wfModule, wfToken))
 	assert.Equal(t, "60", env.amount(wfFirst, kindWithdrawn, wfModule, wfToken))
 	assert.Equal(t, "", env.amount(wfSecond, kindEarnings, wfModule, wfToken))
-	assert.Equal(t, []relation{{roleNonWaterfall, module, 320, 0, "0"}}, env.relations(wfRescue))
-	assert.Equal(t, []relation{{roleTranche, module, 320, 0, "0"}}, env.relations(wfFirst))
-	assert.Equal(t, []relation{{roleTranche, module, 300, 1, "0"}}, env.relations(wfSecond))
-	assert.Equal(t, []relation{{roleTranche, module, 300, 2, "0"}}, env.relations(wfLast))
+	assert.Equal(t, []relation{{roleNonWaterfall, module, 0, 0, "0"}}, env.relations(wfRescue))
+	assert.Equal(t, uint64(320), env.snapshot(wfModule).State.Waterfall().GetChangedBlock())
+	assert.Equal(t, []relation{{roleTranche, module, 0, 0, "0"}}, env.relations(wfFirst))
+	assert.Equal(t, uint64(320),
+		env.snapshot(wfModule).State.Waterfall().GetTranches()[0].GetSinceBlock())
+	assert.Equal(t, []relation{{roleTranche, module, 0, 1, "0"}}, env.relations(wfSecond))
+	assert.Equal(t, uint64(300),
+		env.snapshot(wfModule).State.Waterfall().GetTranches()[1].GetSinceBlock())
+	assert.Equal(t, []relation{{roleTranche, module, 0, 2, "0"}}, env.relations(wfLast))
+	assert.Equal(t, uint64(300),
+		env.snapshot(wfModule).State.Waterfall().GetTranches()[2].GetSinceBlock())
 
 	// Payouts of 100 and 250 in one log: 40 fill the first tranche, 200 the
 	// second, 110 reach the residual.
@@ -277,10 +296,17 @@ func TestWaterfallFunds(t *testing.T) {
 	env.run(waterfallFundsStep(340, 5, 5))
 
 	assert.Equal(t, []string{"100", "200", "115"}, claimed(t, env))
-	assert.Equal(t, []relation{{roleNonWaterfall, module, 340, 0, "0"}}, env.relations(wfRescue))
-	assert.Equal(t, []relation{{roleTranche, module, 330, 0, "0"}}, env.relations(wfFirst))
-	assert.Equal(t, []relation{{roleTranche, module, 330, 1, "0"}}, env.relations(wfSecond))
-	assert.Equal(t, []relation{{roleTranche, module, 340, 2, "0"}}, env.relations(wfLast))
+	assert.Equal(t, []relation{{roleNonWaterfall, module, 0, 0, "0"}}, env.relations(wfRescue))
+	assert.Equal(t, uint64(340), env.snapshot(wfModule).State.Waterfall().GetChangedBlock())
+	assert.Equal(t, []relation{{roleTranche, module, 0, 0, "0"}}, env.relations(wfFirst))
+	assert.Equal(t, uint64(330),
+		env.snapshot(wfModule).State.Waterfall().GetTranches()[0].GetSinceBlock())
+	assert.Equal(t, []relation{{roleTranche, module, 0, 1, "0"}}, env.relations(wfSecond))
+	assert.Equal(t, uint64(330),
+		env.snapshot(wfModule).State.Waterfall().GetTranches()[1].GetSinceBlock())
+	assert.Equal(t, []relation{{roleTranche, module, 0, 2, "0"}}, env.relations(wfLast))
+	assert.Equal(t, uint64(340),
+		env.snapshot(wfModule).State.Waterfall().GetTranches()[2].GetSinceBlock())
 	assert.Len(t, env.event(wfModule, "wfe-"+txHex(5)+"-7").GetChildren(), 1)
 	assert.Len(t, env.eventIDs(wfFirst), 3, "added, and received twice")
 }
@@ -338,7 +364,8 @@ func TestRecoverNonWaterfallFunds(t *testing.T) {
 	assert.Equal(t, "75", env.amount(wfRescue, kindWithdrawn, wfModule, wfOther))
 
 	// The module's row did not change.
-	assert.Equal(t, []relation{{roleNonWaterfall, module, 300, 0, "0"}}, env.relations(wfRescue))
+	assert.Equal(t, []relation{{roleNonWaterfall, module, 0, 0, "0"}}, env.relations(wfRescue))
+	assert.Equal(t, uint64(300), env.snapshot(wfModule).State.Waterfall().GetChangedBlock())
 
 	// The two events name each other as upstream event.
 	recoverID := "rnwfe-" + txHex(2) + "-9"
@@ -507,7 +534,7 @@ func TestCreateRecoup(t *testing.T) {
 	assert.Nil(t, env.snapshot(v1Carol).State.Split())
 	assert.Equal(t, []relation{
 		{roleRecipient, hexAddress(v1Split), 300, 2, "200000"},
-		{roleTranche, module, 300, 1, "0"},
+		{roleTranche, module, 0, 1, "0"},
 	}, env.relations(v1Carol))
 
 	// CreateRecoup saves no event and touches no account.
@@ -520,7 +547,8 @@ func TestCreateRecoup(t *testing.T) {
 	again.log = testLog(wfRecoup, 400, 2, 5)
 	env.run(again)
 
-	assert.Equal(t, []relation{{roleNonWaterfall, module, 300, 0, "0"}}, env.relations(wfRescue))
+	assert.Equal(t, []relation{{roleNonWaterfall, module, 0, 0, "0"}}, env.relations(wfRescue))
+	assert.Equal(t, uint64(300), env.snapshot(wfModule).State.Waterfall().GetChangedBlock())
 	assert.Equal(t, []relation{{roleControl, hexAddress(v1Split), 300, 0, "0"}},
 		env.relations(v1Controller))
 	assert.Equal(t, uint64(300), env.snapshot(wfModule).State.Account().GetLatestBlock())
@@ -548,9 +576,57 @@ func TestCreateRecoupLater(t *testing.T) {
 	assert.Equal(t, spxpb.ParentEntityType_PARENT_ENTITY_TYPE_RECOUP,
 		env.snapshot(v1Split).State.Split().GetParent())
 
-	assert.Equal(t, []relation{{roleNonWaterfall, module, 350, 0, "0"}}, env.relations(wfRescue))
-	assert.Equal(t, []relation{{roleTranche, module, 300, 0, "0"}}, env.relations(v1Split))
-	assert.Equal(t, []relation{{roleTranche, module, 300, 1, "0"}}, env.relations(wfLast))
+	assert.Equal(t, []relation{{roleNonWaterfall, module, 0, 0, "0"}}, env.relations(wfRescue))
+	assert.Equal(t, uint64(350), env.snapshot(wfModule).State.Waterfall().GetChangedBlock())
+	assert.Equal(t, []relation{{roleTranche, module, 0, 0, "0"}}, env.relations(v1Split))
+	assert.Equal(t, uint64(300),
+		env.snapshot(wfModule).State.Waterfall().GetTranches()[0].GetSinceBlock())
+	assert.Equal(t, []relation{{roleTranche, module, 0, 1, "0"}}, env.relations(wfLast))
+	assert.Equal(t, uint64(300),
+		env.snapshot(wfModule).State.Waterfall().GetTranches()[1].GetSinceBlock())
 	assert.Equal(t, []relation{{roleControl, split, 350, 0, "0"}}, env.relations(v1Controller))
 	assert.Equal(t, []relation{{roleRecipient, split, 100, 0, "500000"}}, env.relations(v1Alice))
+}
+
+// TestWaterfallPayoutWritesOnlyTheInvolved checks that a payout, which moves
+// the module's total and the tranches it fills, writes the module and the
+// recipients it pays and nobody else: not the non-waterfall recipient, not
+// the recipients of the tranches the payout does not reach.
+func TestWaterfallPayoutWritesOnlyTheInvolved(t *testing.T) {
+	env := newTestEnv(t)
+	env.run(threeTranches())
+
+	tests := []struct {
+		name    string
+		step    step
+		written []string
+	}{
+		{
+			name:    "inside the first tranche",
+			step:    waterfallFundsStep(320, 3, 60),
+			written: []string{hexAddress(wfFirst), hexAddress(wfModule)},
+		},
+		{
+			name:    "into the second tranche",
+			step:    waterfallFundsStep(330, 4, 40, 100),
+			written: []string{hexAddress(wfFirst), hexAddress(wfSecond), hexAddress(wfModule)},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			rescue, last := env.snapshot(wfRescue), env.snapshot(wfLast)
+
+			env.run(test.step)
+
+			batch := env.writes[len(env.writes)-1]
+
+			sort.Strings(test.written)
+			assert.Equal(t, test.written, batch.byHandlers)
+			assert.Equal(t, batch.byHandlers, batch.byCopies, "accounts written with the copies")
+
+			assert.Equal(t, rescue.Header.LastBatch, env.snapshot(wfRescue).Header.LastBatch)
+			assert.Equal(t, last.Header.LastBatch, env.snapshot(wfLast).Header.LastBatch)
+		})
+	}
 }

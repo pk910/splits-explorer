@@ -150,11 +150,6 @@ func sum[T any](items []T, amount func(T) []byte) []byte {
 // of the contract's own facts. account is the contract's account record and
 // record its contract record.
 //
-// A relation's latest_activity is not set here: it is not a fact of the
-// contract but of the pair, the time of the last event filed under the
-// related address that came from the contract (see Activity). Whoever writes
-// a relation sets it.
-//
 // Controllers, owners, pending controllers and non-waterfall recipients at
 // the zero address mean "none" and give no relation.
 func Relations(address []byte, account *spxpb.Account, record *spxpb.StateRecord) []Target {
@@ -208,11 +203,14 @@ func Relations(address []byte, account *spxpb.Account, record *spxpb.StateRecord
 			return rel
 		}
 
-		optional(waterfall.GetNonWaterfallRecipient(),
-			of(spxpb.Role_ROLE_NON_WATERFALL_RECIPIENT, waterfall.GetChangedBlock()))
+		// A payout moves the module's changed_block (the total claimed) and
+		// the since_block of the tranches it fills, and it is no change of
+		// configuration: these two roles carry no block, so that a payout
+		// rewrites no relation.
+		optional(waterfall.GetNonWaterfallRecipient(), of(spxpb.Role_ROLE_NON_WATERFALL_RECIPIENT, 0))
 
 		for _, tranche := range waterfall.GetTranches() {
-			rel := of(spxpb.Role_ROLE_TRANCHE_RECIPIENT, tranche.GetSinceBlock())
+			rel := of(spxpb.Role_ROLE_TRANCHE_RECIPIENT, 0)
 			rel.Idx = tranche.GetIdx()
 			add(tranche.GetRecipient(), rel)
 		}
@@ -257,48 +255,6 @@ func Relations(address []byte, account *spxpb.Account, record *spxpb.StateRecord
 	}
 
 	return out
-}
-
-// Activity collects, for one address, the time of the last event that
-// involved it through each contract: the highest timestamp of the events
-// filed under the address whose upstream account is that contract. This is
-// the latest_activity of the address's relations to the contract.
-//
-// It follows the rule that a copy in another address's object is only
-// updated by an event that already writes to that object: an event of the
-// contract that is not filed under the address does not count.
-type Activity map[string]uint64
-
-// Note takes in one event filed under the address.
-func (a Activity) Note(event *spxpb.Event) {
-	if len(event.GetUpstreamAccount()) == 0 {
-		return
-	}
-
-	if contract := string(event.GetUpstreamAccount()); event.GetTimestamp() > a[contract] {
-		a[contract] = event.GetTimestamp()
-	}
-}
-
-// Of returns the latest activity of the address through a contract; 0 if no
-// event of the address came from it.
-func (a Activity) Of(contract []byte) uint64 {
-	return a[string(contract)]
-}
-
-// OracleType returns the type of an oracle from the oracle's own record. A
-// record that is not an oracle gives the unspecified type.
-func OracleType(record *spxpb.StateRecord) spxpb.OracleType {
-	switch rec := record.GetRecord().(type) {
-	case *spxpb.StateRecord_Univ3Oracle:
-		return rec.Univ3Oracle.GetBase().GetType()
-	case *spxpb.StateRecord_ChainlinkOracle:
-		return rec.ChainlinkOracle.GetBase().GetType()
-	case *spxpb.StateRecord_UnknownOracle:
-		return rec.UnknownOracle.GetBase().GetType()
-	default:
-		return spxpb.OracleType_ORACLE_TYPE_UNSPECIFIED
-	}
 }
 
 // SortTokenValues orders token amounts by token.

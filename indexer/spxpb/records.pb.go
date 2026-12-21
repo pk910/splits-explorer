@@ -2046,12 +2046,9 @@ type Swapper struct {
 	SwapBalances             []*SwapBalance         `protobuf:"bytes,9,rep,name=swap_balances,json=swapBalances,proto3" json:"swap_balances,omitempty"`
 	OwnerType                AccountType            `protobuf:"varint,10,opt,name=owner_type,json=ownerType,proto3,enum=spx.v1.AccountType" json:"owner_type,omitempty"`
 	BeneficiaryType          AccountType            `protobuf:"varint,11,opt,name=beneficiary_type,json=beneficiaryType,proto3,enum=spx.v1.AccountType" json:"beneficiary_type,omitempty"`
-	// The oracle's type: a copy from the oracle's own record. The pairs an
-	// oracle knows are read from the oracle's object.
-	OracleType    OracleType `protobuf:"varint,12,opt,name=oracle_type,json=oracleType,proto3,enum=spx.v1.OracleType" json:"oracle_type,omitempty"`
-	ChangedBlock  uint64     `protobuf:"varint,14,opt,name=changed_block,json=changedBlock,proto3" json:"changed_block,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ChangedBlock             uint64                 `protobuf:"varint,14,opt,name=changed_block,json=changedBlock,proto3" json:"changed_block,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *Swapper) Reset() {
@@ -2159,13 +2156,6 @@ func (x *Swapper) GetBeneficiaryType() AccountType {
 		return x.BeneficiaryType
 	}
 	return AccountType_ACCOUNT_TYPE_UNSPECIFIED
-}
-
-func (x *Swapper) GetOracleType() OracleType {
-	if x != nil {
-		return x.OracleType
-	}
-	return OracleType_ORACLE_TYPE_UNSPECIFIED
 }
 
 func (x *Swapper) GetChangedBlock() uint64 {
@@ -3138,8 +3128,6 @@ type Relation struct {
 	// For recipients and holders: the total that ownership is a share of (the
 	// sum of the split's allocations or of the liquid split's holdings).
 	TotalOwnership []byte `protobuf:"bytes,9,opt,name=total_ownership,json=totalOwnership,proto3" json:"total_ownership,omitempty"`
-	// Unix time of the contract's latest activity.
-	LatestActivity uint64 `protobuf:"varint,10,opt,name=latest_activity,json=latestActivity,proto3" json:"latest_activity,omitempty"`
 	// Whether the contract is paused (splits, swappers, pass-through wallets).
 	Paused bool `protobuf:"varint,11,opt,name=paused,proto3" json:"paused,omitempty"`
 	// For a split: its distributor fee and whether it pushes or is pulled from.
@@ -3242,13 +3230,6 @@ func (x *Relation) GetTotalOwnership() []byte {
 		return x.TotalOwnership
 	}
 	return nil
-}
-
-func (x *Relation) GetLatestActivity() uint64 {
-	if x != nil {
-		return x.LatestActivity
-	}
-	return 0
 }
 
 func (x *Relation) GetPaused() bool {
@@ -4173,7 +4154,7 @@ const file_spx_v1_records_proto_rawDesc = "" +
 	"inputToken\x12!\n" +
 	"\finput_amount\x18\x02 \x01(\fR\vinputAmount\x12!\n" +
 	"\foutput_token\x18\x03 \x01(\fR\voutputToken\x12#\n" +
-	"\routput_amount\x18\x04 \x01(\fR\foutputAmount\"\xd0\x04\n" +
+	"\routput_amount\x18\x04 \x01(\fR\foutputAmount\"\x9b\x04\n" +
 	"\aSwapper\x120\n" +
 	"\x06parent\x18\x01 \x01(\x0e2\x18.spx.v1.ParentEntityTypeR\x06parent\x12\x14\n" +
 	"\x05owner\x18\x02 \x01(\fR\x05owner\x12\x16\n" +
@@ -4187,9 +4168,7 @@ const file_spx_v1_records_proto_rawDesc = "" +
 	"\n" +
 	"owner_type\x18\n" +
 	" \x01(\x0e2\x13.spx.v1.AccountTypeR\townerType\x12>\n" +
-	"\x10beneficiary_type\x18\v \x01(\x0e2\x13.spx.v1.AccountTypeR\x0fbeneficiaryType\x123\n" +
-	"\voracle_type\x18\f \x01(\x0e2\x12.spx.v1.OracleTypeR\n" +
-	"oracleType\x12#\n" +
+	"\x10beneficiary_type\x18\v \x01(\x0e2\x13.spx.v1.AccountTypeR\x0fbeneficiaryType\x12#\n" +
 	"\rchanged_block\x18\x0e \x01(\x04R\fchangedBlock\":\n" +
 	"\n" +
 	"TokenValue\x12\x14\n" +
@@ -4269,7 +4248,7 @@ const file_spx_v1_records_proto_rawDesc = "" +
 	"\tincentive\x18\x01 \x01(\fR\tincentive\x12\x16\n" +
 	"\x06paused\x18\x02 \x01(\bR\x06paused\"A\n" +
 	"\rBasicContract\x120\n" +
-	"\x06parent\x18\x01 \x01(\x0e2\x18.spx.v1.ParentEntityTypeR\x06parent\"\x83\x04\n" +
+	"\x06parent\x18\x01 \x01(\x0e2\x18.spx.v1.ParentEntityTypeR\x06parent\"\xda\x03\n" +
 	"\bRelation\x12 \n" +
 	"\x04role\x18\x01 \x01(\x0e2\f.spx.v1.RoleR\x04role\x12\x1a\n" +
 	"\bcontract\x18\x02 \x01(\fR\bcontract\x12\x1f\n" +
@@ -4280,9 +4259,7 @@ const file_spx_v1_records_proto_rawDesc = "" +
 	"\townership\x18\x06 \x01(\fR\townership\x128\n" +
 	"\rcontract_type\x18\a \x01(\x0e2\x13.spx.v1.AccountTypeR\fcontractType\x120\n" +
 	"\x06parent\x18\b \x01(\x0e2\x18.spx.v1.ParentEntityTypeR\x06parent\x12'\n" +
-	"\x0ftotal_ownership\x18\t \x01(\fR\x0etotalOwnership\x12'\n" +
-	"\x0flatest_activity\x18\n" +
-	" \x01(\x04R\x0elatestActivity\x12\x16\n" +
+	"\x0ftotal_ownership\x18\t \x01(\fR\x0etotalOwnership\x12\x16\n" +
 	"\x06paused\x18\v \x01(\bR\x06paused\x12'\n" +
 	"\x0fdistributor_fee\x18\f \x01(\fR\x0edistributorFee\x129\n" +
 	"\tdirection\x18\r \x01(\x0e2\x1b.spx.v1.DistributeDirectionR\tdirection\x12\x14\n" +
@@ -4557,41 +4534,40 @@ var file_spx_v1_records_proto_depIdxs = []int32{
 	21, // 38: spx.v1.Swapper.swap_balances:type_name -> spx.v1.SwapBalance
 	0,  // 39: spx.v1.Swapper.owner_type:type_name -> spx.v1.AccountType
 	0,  // 40: spx.v1.Swapper.beneficiary_type:type_name -> spx.v1.AccountType
-	3,  // 41: spx.v1.Swapper.oracle_type:type_name -> spx.v1.OracleType
-	23, // 42: spx.v1.PassThroughSwapBalance.outputs:type_name -> spx.v1.TokenValue
-	1,  // 43: spx.v1.PassThroughWallet.parent:type_name -> spx.v1.ParentEntityType
-	24, // 44: spx.v1.PassThroughWallet.swap_balances:type_name -> spx.v1.PassThroughSwapBalance
-	0,  // 45: spx.v1.PassThroughWallet.owner_type:type_name -> spx.v1.AccountType
-	0,  // 46: spx.v1.PassThroughWallet.pass_through_account_type:type_name -> spx.v1.AccountType
-	3,  // 47: spx.v1.OracleBase.type:type_name -> spx.v1.OracleType
-	26, // 48: spx.v1.UniV3Oracle.base:type_name -> spx.v1.OracleBase
-	27, // 49: spx.v1.UniV3Oracle.pair_details:type_name -> spx.v1.UniV3PairDetail
-	29, // 50: spx.v1.ChainlinkPairDetail.feeds:type_name -> spx.v1.ChainlinkFeed
-	26, // 51: spx.v1.ChainlinkOracle.base:type_name -> spx.v1.OracleBase
-	30, // 52: spx.v1.ChainlinkOracle.pair_details:type_name -> spx.v1.ChainlinkPairDetail
-	26, // 53: spx.v1.UnknownOracle.base:type_name -> spx.v1.OracleBase
-	5,  // 54: spx.v1.TokenAmount.kind:type_name -> spx.v1.TokenAmountKind
-	1,  // 55: spx.v1.BasicContract.parent:type_name -> spx.v1.ParentEntityType
-	6,  // 56: spx.v1.Relation.role:type_name -> spx.v1.Role
-	0,  // 57: spx.v1.Relation.contract_type:type_name -> spx.v1.AccountType
-	1,  // 58: spx.v1.Relation.parent:type_name -> spx.v1.ParentEntityType
-	2,  // 59: spx.v1.Relation.direction:type_name -> spx.v1.DistributeDirection
-	4,  // 60: spx.v1.Event.type:type_name -> spx.v1.AccountEventType
-	41, // 61: spx.v1.Event.upstream_event:type_name -> spx.v1.Event
-	38, // 62: spx.v1.Event.data:type_name -> spx.v1.KeyValue
-	39, // 63: spx.v1.Event.calls:type_name -> spx.v1.Call
-	23, // 64: spx.v1.Event.balances:type_name -> spx.v1.TokenValue
-	41, // 65: spx.v1.Event.children:type_name -> spx.v1.Event
-	40, // 66: spx.v1.Event.swap_balances:type_name -> spx.v1.SwapDiversifierBalance
-	0,  // 67: spx.v1.Event.upstream_account_type:type_name -> spx.v1.AccountType
-	0,  // 68: spx.v1.FeedEntry.account_type:type_name -> spx.v1.AccountType
-	0,  // 69: spx.v1.Contract.type:type_name -> spx.v1.AccountType
-	3,  // 70: spx.v1.Contract.oracle:type_name -> spx.v1.OracleType
-	71, // [71:71] is the sub-list for method output_type
-	71, // [71:71] is the sub-list for method input_type
-	71, // [71:71] is the sub-list for extension type_name
-	71, // [71:71] is the sub-list for extension extendee
-	0,  // [0:71] is the sub-list for field type_name
+	23, // 41: spx.v1.PassThroughSwapBalance.outputs:type_name -> spx.v1.TokenValue
+	1,  // 42: spx.v1.PassThroughWallet.parent:type_name -> spx.v1.ParentEntityType
+	24, // 43: spx.v1.PassThroughWallet.swap_balances:type_name -> spx.v1.PassThroughSwapBalance
+	0,  // 44: spx.v1.PassThroughWallet.owner_type:type_name -> spx.v1.AccountType
+	0,  // 45: spx.v1.PassThroughWallet.pass_through_account_type:type_name -> spx.v1.AccountType
+	3,  // 46: spx.v1.OracleBase.type:type_name -> spx.v1.OracleType
+	26, // 47: spx.v1.UniV3Oracle.base:type_name -> spx.v1.OracleBase
+	27, // 48: spx.v1.UniV3Oracle.pair_details:type_name -> spx.v1.UniV3PairDetail
+	29, // 49: spx.v1.ChainlinkPairDetail.feeds:type_name -> spx.v1.ChainlinkFeed
+	26, // 50: spx.v1.ChainlinkOracle.base:type_name -> spx.v1.OracleBase
+	30, // 51: spx.v1.ChainlinkOracle.pair_details:type_name -> spx.v1.ChainlinkPairDetail
+	26, // 52: spx.v1.UnknownOracle.base:type_name -> spx.v1.OracleBase
+	5,  // 53: spx.v1.TokenAmount.kind:type_name -> spx.v1.TokenAmountKind
+	1,  // 54: spx.v1.BasicContract.parent:type_name -> spx.v1.ParentEntityType
+	6,  // 55: spx.v1.Relation.role:type_name -> spx.v1.Role
+	0,  // 56: spx.v1.Relation.contract_type:type_name -> spx.v1.AccountType
+	1,  // 57: spx.v1.Relation.parent:type_name -> spx.v1.ParentEntityType
+	2,  // 58: spx.v1.Relation.direction:type_name -> spx.v1.DistributeDirection
+	4,  // 59: spx.v1.Event.type:type_name -> spx.v1.AccountEventType
+	41, // 60: spx.v1.Event.upstream_event:type_name -> spx.v1.Event
+	38, // 61: spx.v1.Event.data:type_name -> spx.v1.KeyValue
+	39, // 62: spx.v1.Event.calls:type_name -> spx.v1.Call
+	23, // 63: spx.v1.Event.balances:type_name -> spx.v1.TokenValue
+	41, // 64: spx.v1.Event.children:type_name -> spx.v1.Event
+	40, // 65: spx.v1.Event.swap_balances:type_name -> spx.v1.SwapDiversifierBalance
+	0,  // 66: spx.v1.Event.upstream_account_type:type_name -> spx.v1.AccountType
+	0,  // 67: spx.v1.FeedEntry.account_type:type_name -> spx.v1.AccountType
+	0,  // 68: spx.v1.Contract.type:type_name -> spx.v1.AccountType
+	3,  // 69: spx.v1.Contract.oracle:type_name -> spx.v1.OracleType
+	70, // [70:70] is the sub-list for method output_type
+	70, // [70:70] is the sub-list for method input_type
+	70, // [70:70] is the sub-list for extension type_name
+	70, // [70:70] is the sub-list for extension extendee
+	0,  // [0:70] is the sub-list for field type_name
 }
 
 func init() { file_spx_v1_records_proto_init() }

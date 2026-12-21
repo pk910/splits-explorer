@@ -87,9 +87,9 @@ func waterfallRowEqual(a, b *spxpb.Waterfall) bool {
 // saveWaterfall leaves alone what is unchanged: changed_block moves with the
 // module's own columns and a tranche's since_block with that tranche. Those
 // are the lower bounds of the rows' block_range in the Postgres dump, which
-// the importer stores there. The NON_WATERFALL_RECIPIENT relation takes its
-// since_block from the module and each TRANCHE_RECIPIENT relation from its
-// tranche; they are derived when the batch ends (copies.Finish).
+// the importer stores there. A payout moves both, so the relations of a
+// waterfall, which are derived when the batch ends (copies.Finish), do not
+// carry them.
 func (r *logRun) saveWaterfall(
 	ctx context.Context,
 	module []byte,

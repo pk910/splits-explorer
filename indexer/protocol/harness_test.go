@@ -374,16 +374,9 @@ func (e *testEnv) checkCopies() {
 	check := verify.NewCopies()
 
 	for address := range e.touched {
-		if !e.exists([]byte(address)) {
-			continue
+		if e.exists([]byte(address)) {
+			check.Account(e.snapshot([]byte(address)))
 		}
-
-		activity := make(copies.Activity, 2)
-		for _, event := range e.events([]byte(address)) {
-			activity.Note(event)
-		}
-
-		check.Account(e.snapshot([]byte(address)), activity)
 	}
 
 	count, samples := check.Differences(10)

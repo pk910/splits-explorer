@@ -57,7 +57,6 @@ func TestSplitRelations(t *testing.T) {
 	assert.Equal(t, []byte{1, 44}, second.GetTotalOwnership(), "256 + 44")
 	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2O2, second.GetContractType())
 	assert.Equal(t, spxpb.ParentEntityType_PARENT_ENTITY_TYPE_RECOUP, second.GetParent())
-	assert.Zero(t, second.GetLatestActivity(), "set by whoever writes the relation")
 	assert.True(t, second.GetPaused())
 	assert.Equal(t, []byte{3}, second.GetDistributorFee())
 	assert.Equal(t, spxpb.DistributeDirection_DISTRIBUTE_DIRECTION_PULL, second.GetDirection())
@@ -137,37 +136,7 @@ func TestFillAndNamed(t *testing.T) {
 	assert.Nil(t, Named(&spxpb.StateRecord{Record: &spxpb.StateRecord_Account{}}))
 }
 
-func TestActivity(t *testing.T) {
-	activity := make(Activity, 2)
-
-	activity.Note(&spxpb.Event{Timestamp: 50, UpstreamAccount: addr(1)})
-	activity.Note(&spxpb.Event{Timestamp: 70, UpstreamAccount: addr(1)})
-	activity.Note(&spxpb.Event{Timestamp: 60, UpstreamAccount: addr(1)})
-	activity.Note(&spxpb.Event{Timestamp: 90, UpstreamAccount: addr(2)})
-	// An event of the address's own, without an upstream account, involves
-	// it through no contract.
-	activity.Note(&spxpb.Event{Timestamp: 99})
-
-	assert.Equal(t, uint64(70), activity.Of(addr(1)))
-	assert.Equal(t, uint64(90), activity.Of(addr(2)))
-	assert.Zero(t, activity.Of(addr(3)))
-}
-
-func TestOracleType(t *testing.T) {
-	assert.Equal(t, spxpb.OracleType_ORACLE_TYPE_CHAINLINK, OracleType(&spxpb.StateRecord{
-		Record: &spxpb.StateRecord_ChainlinkOracle{ChainlinkOracle: &spxpb.ChainlinkOracle{
-			Base: &spxpb.OracleBase{Type: spxpb.OracleType_ORACLE_TYPE_CHAINLINK},
-		}},
-	}))
-	assert.Equal(t, spxpb.OracleType_ORACLE_TYPE_UNKNOWN, OracleType(&spxpb.StateRecord{
-		Record: &spxpb.StateRecord_UnknownOracle{UnknownOracle: &spxpb.UnknownOracle{
-			Base: &spxpb.OracleBase{Type: spxpb.OracleType_ORACLE_TYPE_UNKNOWN},
-		}},
-	}))
-	assert.Equal(t, spxpb.OracleType_ORACLE_TYPE_UNSPECIFIED, OracleType(nil))
-	assert.Equal(t, spxpb.OracleType_ORACLE_TYPE_UNSPECIFIED,
-		OracleType(&spxpb.StateRecord{Record: &spxpb.StateRecord_Split{}}), "not an oracle")
-
+func TestHoldsRecipientAmounts(t *testing.T) {
 	assert.True(t, HoldsRecipientAmounts(spxpb.AccountType_ACCOUNT_TYPE_LIQUID_SPLIT))
 	assert.False(t, HoldsRecipientAmounts(spxpb.AccountType_ACCOUNT_TYPE_WATERFALL))
 }

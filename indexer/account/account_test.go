@@ -797,27 +797,6 @@ func TestFileRelationsWithSealedChunks(t *testing.T) {
 	changed.Ownership = []byte{7}
 	file.AddRelation(changed)
 
-	tests := []struct {
-		name     string
-		contract uint32
-		want     []byte
-	}{
-		{name: "sealed", contract: 0, want: []byte{1}},
-		{name: "sealed and removed in the batch", contract: 1},
-		{name: "sealed and changed in the batch", contract: 2, want: []byte{7}},
-		{name: "in the head", contract: 9, want: []byte{1}},
-		{name: "added in the batch", contract: 20, want: []byte{1}},
-		{name: "unknown", contract: 30},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			rel, err := file.Relation(t.Context(), spxpb.Role_ROLE_RECIPIENT, addr(test.contract), 0)
-			require.NoError(t, err)
-			assert.Equal(t, test.want, rel.GetOwnership())
-		})
-	}
-
 	all, err := file.Relations(t.Context())
 	require.NoError(t, err)
 	assert.Len(t, all, 10)
@@ -831,20 +810,4 @@ func TestFileRelationsWithSealedChunks(t *testing.T) {
 	all, err = fresh.Relations(t.Context())
 	require.NoError(t, err)
 	assert.Len(t, all, 1)
-}
-
-func TestFilePendingUpstreams(t *testing.T) {
-	file := New(testChain, testAddress, DefaultLimits())
-	assert.Empty(t, file.PendingUpstreams())
-
-	for _, item := range []struct {
-		upstream  []byte
-		timestamp uint64
-	}{{addr(1), 50}, {addr(1), 70}, {addr(1), 60}, {addr(2), 10}, {nil, 99}} {
-		derived := event(1)
-		derived.UpstreamAccount, derived.Timestamp = item.upstream, item.timestamp
-		require.NoError(t, file.Emit(derived))
-	}
-
-	assert.Equal(t, map[string]uint64{string(addr(1)): 70, string(addr(2)): 10}, file.PendingUpstreams())
 }

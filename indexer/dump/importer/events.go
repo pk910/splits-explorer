@@ -11,7 +11,6 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/pk910/splits-explorer/indexer/copies"
 	"github.com/pk910/splits-explorer/indexer/feed"
 	"github.com/pk910/splits-explorer/indexer/spxpb"
 )
@@ -386,7 +385,7 @@ func counterparty(event *spxpb.Event, siblings []*spxpb.Event) []byte {
 // and position).
 func (c *chainImport) importEvents(
 	ctx context.Context,
-	emit func(address []byte, events [][]byte, activity copies.Activity) error,
+	emit func(address []byte, events [][]byte) error,
 ) error {
 	sat, err := c.loadSatellites(ctx)
 	if err != nil {
@@ -611,12 +610,11 @@ func (c *chainImport) addPosition(byPosition *sorter, at *spxpb.Event, kind byte
 func (c *chainImport) joinByPosition(
 	ctx context.Context,
 	byPosition *sorter,
-	emit func(address []byte, events [][]byte, activity copies.Activity) error,
+	emit func(address []byte, events [][]byte) error,
 ) error {
 	var (
 		account    []byte
 		events     [][]byte
-		activity   = make(copies.Activity, 4)
 		pending    *spxpb.Event
 		pendingKey []byte
 	)
@@ -628,7 +626,6 @@ func (c *chainImport) joinByPosition(
 
 		// A top-level event belongs to the account whose object holds it.
 		pending.Account = nil
-		activity.Note(pending)
 
 		if pending.GetUpstreamEvent() != nil {
 			pending.UpstreamRawId = ""
@@ -655,10 +652,10 @@ func (c *chainImport) joinByPosition(
 			return nil
 		}
 
-		out, seen := events, activity
-		events, activity = nil, make(copies.Activity, 4)
+		out := events
+		events = nil
 
-		return emit(account, out, seen)
+		return emit(account, out)
 	}
 
 	count := 0

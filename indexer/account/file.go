@@ -207,9 +207,6 @@ type File struct {
 	// pendPos is the position of each pending event that came through Emit;
 	// it is shorter than pendEvt once EmitEncoded was used.
 	pendPos []eventPos
-	// pendUpstream holds, per upstream account, the highest timestamp of
-	// the pending events that came through Emit.
-	pendUpstream map[string]uint64
 
 	committed bool
 }
@@ -307,48 +304,6 @@ func (f *File) Relations(ctx context.Context) ([]*spxpb.Relation, error) {
 	all = append(all, f.pendRel...)
 
 	return liveRelations(all), nil
-}
-
-// Relation returns the account's live relation of one key, or nil. It looks
-// at the uncommitted relations and the head; the sealed chunks are read only
-// if the account has any and neither knows the key.
-func (f *File) Relation(
-	ctx context.Context,
-	role spxpb.Role,
-	contract []byte,
-	idx uint32,
-) (*spxpb.Relation, error) {
-	key := relKey(&spxpb.Relation{Role: role, Contract: contract, Idx: idx})
-
-	find := func(list []*spxpb.Relation) (*spxpb.Relation, bool) {
-		for i := len(list) - 1; i >= 0; i-- {
-			if relKey(list[i]) != key {
-				continue
-			}
-
-			if list[i].GetRemoved() {
-				return nil, true
-			}
-
-			return list[i], true
-		}
-
-		return nil, false
-	}
-
-	for _, list := range [][]*spxpb.Relation{f.pendRel, f.head.rel} {
-		if rel, ok := find(list); ok {
-			return rel, nil
-		}
-	}
-
-	if err := f.loadSealedRelations(ctx); err != nil {
-		return nil, err
-	}
-
-	rel, _ := find(f.sealedRel)
-
-	return rel, nil
 }
 
 func (f *File) loadSealedRelations(ctx context.Context) error {
@@ -470,14 +425,6 @@ func (f *File) Emit(event *spxpb.Event) error {
 		return fmt.Errorf("account: encode event: %w", err)
 	}
 
-	if upstream := event.GetUpstreamAccount(); len(upstream) > 0 {
-		if f.pendUpstream == nil {
-			f.pendUpstream = make(map[string]uint64, 2)
-		}
-
-		f.pendUpstream[string(upstream)] = max(f.pendUpstream[string(upstream)], event.GetTimestamp())
-	}
-
 	pos := eventPos{block: event.GetBlock(), logIndex: event.GetLogIndex()}
 
 	// Without a position for every pending event there is no order to keep.
@@ -503,11 +450,6 @@ func (f *File) Emit(event *spxpb.Event) error {
 func (f *File) PendingEvents() [][]byte {
 	return f.pendEvt
 }
-
-// PendingUpstreams returns, for every account that an uncommitted event
-// emitted through this file derives from, the highest timestamp of those
-// events. The map must not be changed.
-func (f *File) PendingUpstreams() map[string]uint64 { return f.pendUpstream }
 
 // EmitEncoded appends an event that is already encoded. The caller is
 // responsible for the order.

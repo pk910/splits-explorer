@@ -11,7 +11,6 @@ import (
 	"strconv"
 
 	"github.com/pk910/splits-explorer/indexer/account"
-	"github.com/pk910/splits-explorer/indexer/copies"
 	"github.com/pk910/splits-explorer/indexer/spxpb"
 )
 
@@ -444,8 +443,7 @@ func eventRows(owner []byte, event *spxpb.Event, policy account.EventPolicy, emi
 // for every copy of an event stored inside another event, with the row the
 // copy claims to be a copy of; pair is called once per (upstream id, event
 // id) link, with side +1 from the derived event's entry and -1 from the
-// upstream event's list of children. check, if not nil, takes the account in
-// for the check that copies equal their originals.
+// upstream event's list of children.
 func AccountRows(
 	ctx context.Context,
 	snap *account.Snapshot,
@@ -453,16 +451,12 @@ func AccountRows(
 	emit RowFunc,
 	embedded func(values []string),
 	pair func(upstreamID, eventID string, side int),
-	check *Copies,
 ) error {
 	stateRows(snap.Address, snap.State, emit)
 	relationRows(snap.Address, snap.Relations, emit)
 
-	activity := make(copies.Activity, 4)
-
-	err := snap.Events(ctx, func(event *spxpb.Event) error {
+	return snap.Events(ctx, func(event *spxpb.Event) error {
 		eventRows(snap.Address, event, policy, emit)
-		activity.Note(event)
 
 		id := event.ID()
 
@@ -482,13 +476,4 @@ func AccountRows(
 
 		return nil
 	})
-	if err != nil {
-		return err
-	}
-
-	if check != nil {
-		check.Account(snap, activity)
-	}
-
-	return nil
 }

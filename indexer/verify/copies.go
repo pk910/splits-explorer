@@ -23,16 +23,10 @@ type Copies struct {
 	mu sync.Mutex
 
 	accounts map[string]*spxpb.Account
-	// records holds the contract records of every account, oracles the
-	// oracle record of every oracle address.
+	// records holds the contract records of every account.
 	records map[string][]*spxpb.StateRecord
-	oracles map[string]*spxpb.StateRecord
-	// relations holds every stored relation by holder and key, without
-	// its latest activity, which is in activity; seen holds what each
-	// holder's own events say that activity is.
+	// relations holds every stored relation by holder and key.
 	relations map[relationKey][]byte
-	activity  map[relationKey]uint64
-	seen      map[string]copies.Activity
 	// earned holds, per contract, what its recipients' own token amounts
 	// say; copied what the contract's recipient amounts say; distributed an
 	// account's own distribution totals.
@@ -52,10 +46,7 @@ func NewCopies() *Copies {
 	return &Copies{
 		accounts:    make(map[string]*spxpb.Account, 1<<12),
 		records:     make(map[string][]*spxpb.StateRecord, 1<<10),
-		oracles:     make(map[string]*spxpb.StateRecord, 16),
 		relations:   make(map[relationKey][]byte, 1<<12),
-		activity:    make(map[relationKey]uint64, 1<<12),
-		seen:        make(map[string]copies.Activity, 1<<12),
 		earned:      make(map[string]map[string]*spxpb.RecipientAmount, 1<<10),
 		copied:      make(map[string][]*spxpb.RecipientAmount, 1<<10),
 		distributed: make(map[string][]*spxpb.TokenValue, 1<<10),
@@ -64,16 +55,13 @@ func NewCopies() *Copies {
 
 var copyMarshal = proto.MarshalOptions{Deterministic: true}
 
-// Account takes in one account of the chain. activity is what the account's
-// own events say about its last activity through each contract.
-func (c *Copies) Account(snap *account.Snapshot, activity copies.Activity) {
+// Account takes in one account of the chain.
+func (c *Copies) Account(snap *account.Snapshot) {
 	self := string(snap.Address)
 	state := snap.State
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
-
-	c.seen[self] = activity
 
 	if acct := state.Account(); acct != nil {
 		c.accounts[self] = acct
@@ -85,14 +73,6 @@ func (c *Copies) Account(snap *account.Snapshot, activity copies.Activity) {
 			*spxpb.StateRecord_LiquidSplit, *spxpb.StateRecord_Swapper,
 			*spxpb.StateRecord_PassThroughWallet:
 			c.records[self] = append(c.records[self], record)
-		case *spxpb.StateRecord_Univ3Oracle, *spxpb.StateRecord_ChainlinkOracle,
-			*spxpb.StateRecord_UnknownOracle:
-			// An address that holds a real oracle and an unknown one is a
-			// real oracle: the unknown record only says a swapper named
-			// the address before the factory created it.
-			if _, unknown := rec.(*spxpb.StateRecord_UnknownOracle); !unknown || c.oracles[self] == nil {
-				c.oracles[self] = record
-			}
 		case *spxpb.StateRecord_RecipientAmount:
 			c.copied[self] = append(c.copied[self], rec.RecipientAmount)
 		case *spxpb.StateRecord_TokenAmount:
@@ -101,27 +81,14 @@ func (c *Copies) Account(snap *account.Snapshot, activity copies.Activity) {
 	}
 
 	for _, rel := range snap.Relations {
-		key := relationKey{
-			holder: self, contract: string(rel.GetContract()), role: rel.GetRole(), idx: rel.GetIdx(),
-		}
-
-		// The latest activity is a fact of the pair, not of the contract;
-		// it is compared with the holder's events, the rest with the
-		// contract's records.
-		plain, ok := proto.Clone(rel).(*spxpb.Relation)
-		if !ok {
-			continue
-		}
-
-		plain.LatestActivity = 0
-
-		encoded, err := copyMarshal.Marshal(plain)
+		encoded, err := copyMarshal.Marshal(rel)
 		if err != nil {
 			continue
 		}
 
-		c.relations[key] = encoded
-		c.activity[key] = rel.GetLatestActivity()
+		c.relations[relationKey{
+			holder: self, contract: string(rel.GetContract()), role: rel.GetRole(), idx: rel.GetIdx(),
+		}] = encoded
 	}
 }
 
@@ -227,11 +194,6 @@ func (c *Copies) Differences(limit int) (count int64, samples []string) {
 			}
 
 			switch rec := record.GetRecord().(type) {
-			case *spxpb.StateRecord_Swapper:
-				if copies.OracleType(c.oracles[string(rec.Swapper.GetOracle())]) != rec.Swapper.GetOracleType() {
-					note(address, "the swapper's copy of its oracle's type differs from oracle %s",
-						HexAddr(rec.Swapper.GetOracle()))
-				}
 			case *spxpb.StateRecord_LiquidSplit:
 				payout := string(rec.LiquidSplit.GetSplit())
 				liquidOf[payout] = address
@@ -284,13 +246,6 @@ func (c *Copies) Differences(limit int) (count int64, samples []string) {
 		case string(have) != string(want):
 			note(key.holder, "relation %s to %s differs from the contract's records: has %s, want %s",
 				key.role, HexAddr([]byte(key.contract)), describeRelation(have), describeRelation(want))
-		}
-	}
-
-	for key, have := range c.activity {
-		if want := c.seen[key.holder].Of([]byte(key.contract)); have != want {
-			note(key.holder, "relation %s to %s has latest activity %d, the address's last event from that contract is at %d",
-				key.role, HexAddr([]byte(key.contract)), have, want)
 		}
 	}
 

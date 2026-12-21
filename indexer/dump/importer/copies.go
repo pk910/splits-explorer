@@ -56,25 +56,7 @@ func (c *chainImport) lookup(address []byte) spxpb.AccountType {
 // relation from them.
 func (c *chainImport) fillCopies() {
 	// The copies that come from another contract's records first, so that
-	// the relations derived below carry them.
-	oracles := make(map[string]*spxpb.StateRecord, len(c.uniOracles)+len(c.clOracles)+len(c.unknownOracles))
-
-	for address, oracle := range c.uniOracles {
-		oracles[address] = &spxpb.StateRecord{Record: &spxpb.StateRecord_Univ3Oracle{Univ3Oracle: oracle}}
-	}
-
-	for address, oracle := range c.clOracles {
-		oracles[address] = &spxpb.StateRecord{Record: &spxpb.StateRecord_ChainlinkOracle{ChainlinkOracle: oracle}}
-	}
-
-	for address, oracle := range c.unknownOracles {
-		oracles[address] = &spxpb.StateRecord{Record: &spxpb.StateRecord_UnknownOracle{UnknownOracle: oracle}}
-	}
-
-	for _, swapper := range c.swappers {
-		swapper.OracleType = copies.OracleType(oracles[string(swapper.GetOracle())])
-	}
-
+	// they are in place when the relations are derived below.
 	for address, liquid := range c.liquidSplits {
 		payout := liquid.GetSplit()
 

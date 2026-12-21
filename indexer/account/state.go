@@ -223,20 +223,6 @@ func (s *State) Contracts() []*spxpb.StateRecord {
 	return out
 }
 
-// Oracle returns the oracle record of the address as it is stored, or nil.
-// An address that holds a real oracle and an unknown one is a real oracle:
-// the unknown record only says that a swapper named the address before a
-// factory created the oracle.
-func (s *State) Oracle() *spxpb.StateRecord {
-	for _, kind := range []byte{recUniV3Oracle, recChainlinkOracle, recUnknownOracle} {
-		if rec := s.get(kind); rec != nil {
-			return rec
-		}
-	}
-
-	return nil
-}
-
 // Type returns the account type, or the unspecified value if the account has
 // no account record.
 func (s *State) Type() spxpb.AccountType { return s.Account().GetType() }

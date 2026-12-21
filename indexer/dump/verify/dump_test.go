@@ -940,10 +940,6 @@ func TestImportedCopies(t *testing.T) {
 	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_USER,
 		read(wallet1).State.PassThroughWallet().GetPassThroughAccountType())
 
-	// The swapper carries its oracle's type; the pairs stay with the oracle.
-	swapper := read(swapper1).State.Swapper()
-	assert.Equal(t, spxpb.OracleType_ORACLE_TYPE_UNISWAP_V3_TWAP, swapper.GetOracleType())
-
 	// A recipient's relation carries the split's facts.
 	user := read(user1)
 
@@ -960,9 +956,6 @@ func TestImportedCopies(t *testing.T) {
 
 	require.NotNil(t, recipient)
 	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_SPLIT, recipient.GetContractType())
-	// The user's last event that came from the split is its side of the
-	// control transfer; the split's own later events do not count.
-	assert.Equal(t, uint64(1700000130), recipient.GetLatestActivity())
 	assert.Equal(t, []byte{0x09, 0x27, 0xc0}, recipient.GetOwnership(), "600000")
 	assert.Equal(t, []byte{0x0f, 0x42, 0x40}, recipient.GetTotalOwnership(), "1000000")
 	assert.Equal(t, []byte{0x27, 0x10}, recipient.GetDistributorFee(), "10000")

@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/pk910/splits-explorer/indexer/account"
 	"github.com/pk910/splits-explorer/indexer/copies"
@@ -45,7 +46,7 @@ var (
 	alice, bob, carol         = at(0xa1), at(0xb1), at(0xc1)
 	split, split2, liquid     = at(0x51), at(0x52), at(0x15)
 	swapper                   = at(0x61)
-	oracle, oracle2           = at(0x0a), at(0x0b)
+	oracle                    = at(0x0a)
 	vesting, waterfall        = at(0x71), at(0x72)
 	wallet, splitMain         = at(0x73), at(0x99)
 	token, token2, quoteToken = at(0xe1), at(0xe2), at(0xe3)
@@ -290,19 +291,9 @@ func (w *world) checkCopies() {
 
 	for address := range w.known {
 		snap, err := account.Read(context.Background(), w.st, 100, []byte(address))
-		if err != nil {
-			continue
+		if err == nil {
+			check.Account(snap)
 		}
-
-		activity := make(copies.Activity, 2)
-
-		require.NoError(w.t, snap.Events(context.Background(), func(event *spxpb.Event) error {
-			activity.Note(event)
-
-			return nil
-		}))
-
-		check.Account(snap, activity)
 	}
 
 	count, samples := check.Differences(10)
@@ -347,8 +338,6 @@ func TestFinishSplitRelationsAndTypes(t *testing.T) {
 	assert.Equal(t, typeSplit, rel.GetContractType())
 	assert.Equal(t, big.NewInt(400_000).Bytes(), rel.GetOwnership())
 	assert.Equal(t, big.NewInt(1_000_000).Bytes(), rel.GetTotalOwnership())
-	// No event was filed under the recipient yet.
-	assert.Zero(t, rel.GetLatestActivity())
 	assert.NotNil(t, w.relation(carol, roleController, split, 0))
 	assert.NotNil(t, w.relation(split2, roleRecipient, split, 1))
 
@@ -460,99 +449,33 @@ func (b *batch) emit(address, upstream []byte, timestamp uint64) {
 	require.NoError(b.w.t, b.file(address).Emit(event))
 }
 
-func TestFinishLatestActivity(t *testing.T) {
-	tests := []struct {
-		name     string
-		perChunk int
-		sealed   bool
-	}{
-		{name: "relations in the head", perChunk: 2000},
-		{name: "relations in sealed chunks", perChunk: 2, sealed: true},
-	}
+// TestFinishEventsWriteNoRelation checks that an event of a contract leaves
+// the relations to it alone: the files it is filed in are written, with the
+// event and nothing else.
+func TestFinishEventsWriteNoRelation(t *testing.T) {
+	w := newWorld(t)
 
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			w := newWorld(t)
-			w.limits.RelationsPerChunk = test.perChunk
+	w.run(func(b *batch) {
+		b.users(alice, bob)
+		b.setSplit(split, bob, 10, recipients(10, alice, 1, alice, 2))
+	})
 
-			w.run(func(b *batch) {
-				b.users(alice, bob)
-				b.setSplit(split, bob, 10, recipients(10, alice, 1, alice, 2))
-			})
+	before := w.snapshot(alice).Relations
 
-			// An event of the split filed under the recipient: its
-			// relations to the split carry the time, and only its own
-			// file is written.
-			loaded, changed := w.run(func(b *batch) {
-				b.emit(alice, split, 70)
-				b.emit(alice, split, 77)
-				b.emit(alice, split2, 99)
-			})
+	loaded, changed := w.run(func(b *batch) {
+		b.account(split, typeSplit, 77)
+		b.emit(alice, split, 77)
+		b.emit(split, split, 77)
+	})
 
-			assert.Equal(t, []string{"51", "52", "a1"}, loaded)
-			assert.Equal(t, []string{"a1"}, changed)
-			assert.Equal(t, uint64(77), w.relation(alice, roleRecipient, split, 0).GetLatestActivity())
-			assert.Equal(t, uint64(77), w.relation(alice, roleRecipient, split, 1).GetLatestActivity())
-			assert.Zero(t, w.relation(bob, roleController, split, 0).GetLatestActivity())
+	assert.Equal(t, []string{"51", "a1"}, loaded)
+	assert.Equal(t, []string{"51", "a1"}, changed)
 
-			// More splits pay to the recipient, so that its older
-			// relations leave its head.
-			for i, contract := range [][]byte{at(1), at(2), at(3)} {
-				w.run(func(b *batch) {
-					b.setSplit(contract, zero, uint64(20+i), recipients(uint64(20+i), alice, 1))
-				})
-			}
+	after := w.snapshot(alice).Relations
+	require.Len(t, after, len(before))
 
-			assert.Equal(t, test.sealed, w.snapshot(alice).RelationChunks() > 0)
-
-			// A change of the split's settings rewrites the relations;
-			// the time of the recipient's own activity stays.
-			w.run(func(b *batch) {
-				stored := b.file(split).State().Split()
-
-				b.account(split, typeSplit, 90)
-				b.file(split).SetSplit(&spxpb.Split{
-					Controller: bob, PendingController: zero, DistributorFee: []byte{7}, Paused: true,
-					Direction:    spxpb.DistributeDirection_DISTRIBUTE_DIRECTION_PULL,
-					ChangedBlock: 90, Recipients: stored.GetRecipients(),
-				})
-			})
-
-			for idx := range uint32(2) {
-				rel := w.relation(alice, roleRecipient, split, idx)
-				require.NotNil(t, rel)
-				assert.True(t, rel.GetPaused())
-				assert.Equal(t, uint64(77), rel.GetLatestActivity())
-			}
-
-			// A change and an event in one batch: the event's time.
-			w.run(func(b *batch) {
-				stored := b.file(split).State().Split()
-
-				b.file(split).SetSplit(&spxpb.Split{
-					Controller: bob, PendingController: zero, DistributorFee: []byte{7},
-					Direction:    spxpb.DistributeDirection_DISTRIBUTE_DIRECTION_PULL,
-					ChangedBlock: 95, Recipients: stored.GetRecipients(),
-				})
-				b.emit(alice, split, 95)
-			})
-
-			rel := w.relation(alice, roleRecipient, split, 0)
-			assert.False(t, rel.GetPaused())
-			assert.Equal(t, uint64(95), rel.GetLatestActivity())
-
-			// The recipient moves to other indexes without an event: the
-			// new relations take the time from the ones they replace.
-			w.run(func(b *batch) {
-				list := recipients(96, bob, 1, bob, 2, alice, 3, alice, 4)
-				b.setSplit(split, bob, 96, list)
-			})
-
-			assert.Nil(t, w.relation(alice, roleRecipient, split, 0))
-			assert.Equal(t, uint64(95), w.relation(alice, roleRecipient, split, 2).GetLatestActivity())
-			assert.Equal(t, uint64(95), w.relation(alice, roleRecipient, split, 3).GetLatestActivity())
-			assert.Zero(t, w.relation(bob, roleRecipient, split, 0).GetLatestActivity())
-		})
+	for i := range before {
+		assert.True(t, proto.Equal(before[i], after[i]), "relation %d", i)
 	}
 }
 
@@ -684,39 +607,31 @@ func TestFinishLiquidSplitNamesAnotherSplit(t *testing.T) {
 	assert.Equal(t, split2, w.relation(bob, roleHolder, liquid, 0).GetSplit())
 }
 
-func TestFinishSwapperOracle(t *testing.T) {
+func TestFinishSwapper(t *testing.T) {
 	w := newWorld(t)
 
-	// Creation: the swapper takes its oracle's type. The oracle's address
-	// gets no relation.
-	w.run(func(b *batch) {
+	// Creation: owner and beneficiary get their relations, the oracle's
+	// address none, and the oracle's file is not read.
+	loaded, _ := w.run(func(b *batch) {
 		b.users(alice, bob)
-		b.setOracle(oracle, token, quoteToken)
 		b.setSwapper(swapper, alice, bob, oracle, 10)
 	})
 
+	assert.Equal(t, []string{"61", "a1", "b1"}, loaded)
+
 	record := w.snapshot(swapper).State.Swapper()
-	assert.Equal(t, spxpb.OracleType_ORACLE_TYPE_UNISWAP_V3_TWAP, record.GetOracleType())
 	assert.Equal(t, typeUser, record.GetOwnerType())
-	assert.Empty(t, w.snapshot(oracle).Relations)
+	assert.NotNil(t, w.relation(alice, spxpb.Role_ROLE_OWNER, swapper, 0))
+	assert.Equal(t, uint64(10), w.relation(bob, spxpb.Role_ROLE_BENEFICIARY, swapper, 0).GetSinceBlock())
 
-	// The oracle learns a pair: no swapper is read or written.
-	loaded, changed := w.run(func(b *batch) {
-		b.setOracle(oracle, token, quoteToken, quoteToken, token)
-	})
-
-	assert.Equal(t, []string{"0a"}, loaded)
-	assert.Equal(t, []string{"0a"}, changed)
-
-	// The swapper is used: neither its oracle nor the addresses it names
-	// are read.
+	// The swapper is used: the addresses it names are not read.
 	loaded, _ = w.run(func(b *batch) {
 		stored := b.file(swapper).State().Swapper()
 
+		b.account(swapper, typeSwapper, 30)
 		b.file(swapper).Set(&spxpb.StateRecord{Record: &spxpb.StateRecord_Swapper{Swapper: &spxpb.Swapper{
 			Owner: stored.GetOwner(), Beneficiary: stored.GetBeneficiary(), Oracle: stored.GetOracle(),
 			TokenToBeneficiary: token, ChangedBlock: 10, OwnerType: typeUser, BeneficiaryType: typeUser,
-			OracleType:   stored.GetOracleType(),
 			SwapBalances: []*spxpb.SwapBalance{{InputToken: token, OutputToken: token2}},
 		}}})
 	})
@@ -724,10 +639,18 @@ func TestFinishSwapperOracle(t *testing.T) {
 	assert.Equal(t, []string{"61"}, loaded)
 	assert.Equal(t, typeUser, w.snapshot(swapper).State.Swapper().GetBeneficiaryType())
 
-	// The swapper moves to an address nobody has described as an oracle.
-	w.run(func(b *batch) { b.setSwapper(swapper, alice, bob, oracle2, 20) })
-	assert.Equal(t, spxpb.OracleType_ORACLE_TYPE_UNSPECIFIED,
-		w.snapshot(swapper).State.Swapper().GetOracleType())
+	// The oracle learns a pair: that is the oracle's own, no swapper is
+	// read or written.
+	loaded, changed := w.run(func(b *batch) { b.setOracle(oracle, token, quoteToken) })
+	assert.Equal(t, []string{"0a"}, loaded)
+	assert.Equal(t, []string{"0a"}, changed)
+	assert.Empty(t, w.snapshot(oracle).Relations)
+
+	// The beneficiary changes: the relation moves.
+	w.run(func(b *batch) { b.users(carol); b.setSwapper(swapper, alice, carol, oracle, 40) })
+
+	assert.Nil(t, w.relation(bob, spxpb.Role_ROLE_BENEFICIARY, swapper, 0))
+	assert.Equal(t, uint64(40), w.relation(carol, spxpb.Role_ROLE_BENEFICIARY, swapper, 0).GetSinceBlock())
 }
 
 func TestFinishModules(t *testing.T) {
@@ -770,8 +693,8 @@ func TestFinishModules(t *testing.T) {
 	// The zero address holds the role of a pass-through account like any
 	// other address.
 	assert.NotNil(t, w.relation(zero, spxpb.Role_ROLE_PASS_THROUGH, wallet, 0))
-	assert.Equal(t, uint64(10),
-		w.relation(alice, spxpb.Role_ROLE_TRANCHE_RECIPIENT, waterfall, 1).GetSinceBlock())
+	// A waterfall's relations carry no block.
+	assert.Zero(t, w.relation(alice, spxpb.Role_ROLE_TRANCHE_RECIPIENT, waterfall, 1).GetSinceBlock())
 
 	record := w.snapshot(split).State.Split()
 	assert.Equal(t, typeVesting, record.GetRecipients()[0].GetAccountType())

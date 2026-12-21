@@ -162,14 +162,17 @@ In the state of a contract account:
   the payout split of.
 - **A liquid split's distributions.** `LiquidSplit.split_distributions`: what the
   split behind it has distributed, per token.
-- **A swapper's oracle.** `Swapper.oracle_type`: the type of its oracle. The token
-  pairs an oracle knows are not copied; a reader takes them from the oracle's own
-  object (`v1/{chain}/a/{oracle}`).
 
-`changed_block` on a contract record is the block in which the contract's own settings
-last changed; `since_block` on a recipient, holder or tranche is the block in which
-that entry last changed. The relations of section 3.3 take their `since_block` from
-these.
+A swapper carries the address of its oracle and nothing about it: the oracle's type and
+the token pairs it knows are in the oracle's own object (`v1/{chain}/a/{oracle}`).
+
+`changed_block` on a contract record is the block in which the contract's own row last
+changed; `since_block` on a recipient, holder or tranche is the block in which that
+entry last changed. For a split, vesting module, liquid split, swapper and pass-through
+wallet these move with the configuration only, and the relations of section 3.3 take
+their `since_block` from them. A waterfall's row holds the total claimed and a tranche
+the amount claimed from it, so there they move with every payout, and a waterfall's
+relations do not carry them.
 
 ### 3.3 rel
 
@@ -188,19 +191,18 @@ facts, so that a list of an address's contracts needs no other object:
 | `ownership`, `total_ownership` | for a recipient its allocation and the sum of the split's allocations; for a holder its holding and the sum of all holdings |
 | `distributor_fee`, `direction` | a split's distributor fee and push or pull; a liquid split's distributor fee |
 | `split` | for a holder: the split behind the liquid split |
-| `since_block` | the block in which the entry (for recipients, holders, tranches) or the contract's settings (for all other roles) last changed |
+| `since_block` | the block in which the entry (for recipients and holders) or the contract's settings (for controllers, owners, beneficiaries and pass-through accounts) last changed; 0 for the two roles of a waterfall, `TRANCHE_RECIPIENT` and `NON_WATERFALL_RECIPIENT` |
 
-`latest_activity` is not a fact of the contract but of the pair: the Unix time of the
-last event filed under this address that came from the contract (its `upstream_account`
-is the contract), for example the last distribution the address received from a split;
-0 if there is none. It is not the contract's own latest activity.
+A relation carries only values that change with the contract's configuration. It says
+nothing about the contract's activity: when the contract last did something is in the
+contract's own account record.
 
 The rule behind this, for every copy: a copy in another address's object is only
 updated by an event that already writes to that object. An ordinary event of a contract
 writes to the contract's object and to the objects of the addresses it files events
 under, and nowhere else. Only rare changes of configuration rewrite objects they would
-not otherwise touch: a contract's pause, fee, owner or controller, recipients or parent
-kind rewrite the relations of the related addresses; an address that turns from a user
+not otherwise touch: a contract's pause, fee, owner or controller, recipients, holders or
+parent kind rewrite the relations of the related addresses; an address that turns from a user
 into a contract rewrites the records that name it. A change of an oracle writes to the
 oracle's object only.
 

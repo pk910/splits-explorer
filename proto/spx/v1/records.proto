@@ -318,9 +318,6 @@ message Swapper {
   repeated SwapBalance swap_balances = 9;
   AccountType owner_type = 10;
   AccountType beneficiary_type = 11;
-  // The oracle's type: a copy from the oracle's own record. The pairs an
-  // oracle knows are read from the oracle's object.
-  OracleType oracle_type = 12;
   uint64 changed_block = 14;
 }
 
@@ -481,8 +478,6 @@ message Relation {
   // For recipients and holders: the total that ownership is a share of (the
   // sum of the split's allocations or of the liquid split's holdings).
   bytes total_ownership = 9;
-  // Unix time of the contract's latest activity.
-  uint64 latest_activity = 10;
   // Whether the contract is paused (splits, swappers, pass-through wallets).
   bool paused = 11;
   // For a split: its distributor fee and whether it pushes or is pulled from.

@@ -38,13 +38,9 @@ type Files interface {
 //   - the relations of every contract whose configuration the batch changed
 //     (its settings, its recipients, holders or tranches, its type): new and
 //     changed ones are written, those that no longer follow are removed;
-//   - in the relations of an address under which the batch filed an event
-//     that derives from a contract, the time of that event as the address's
-//     latest activity in the contract;
 //   - in a liquid split that is new or names another split, the
 //     distributions and recipient amounts of its payout split, and in that
 //     split the liquid split's address;
-//   - in a swapper that is new or names another oracle, its oracle's type;
 //   - in a split, and in the liquid split it names, the recipient amount of
 //     every earnings or withdrawals amount the batch changed; in the liquid
 //     split a split names, that split's changed distribution totals;
@@ -53,16 +49,14 @@ type Files interface {
 //     type changed.
 //
 // A copy in another address's object is written only by a batch that writes
-// to that object anyway: an event of a contract that is not filed under an
-// address leaves the address alone. The exceptions are a change of a
-// contract's configuration and a change of an address's type, which are
-// rare and rewrite what carries a copy of them.
+// to that object anyway: an event of a contract leaves the addresses related
+// to it alone. The exceptions are a change of a contract's configuration and
+// a change of an address's type, which are rare and rewrite what carries a
+// copy of them.
 //
 // Finish reads the files of related addresses and nothing else; sealed
 // relation chunks are read only for an address whose type changed, to find
-// the contracts that carry the copy, and for an address with sealed chunks
-// whose relation is rewritten by a change of configuration, to keep the
-// time of its latest activity.
+// the contracts that carry the copy.
 //
 // It runs once, when all logs of the batch have been handled and before the
 // files are committed.
@@ -82,44 +76,21 @@ func Finish(ctx context.Context, files Files) error {
 	})
 
 	f := &finisher{
-		files:     files,
-		loaded:    make(map[string]struct{}, len(loaded)),
-		filled:    make(map[string]struct{}, len(changed)),
-		byHolder:  make(map[string]map[string][]*spxpb.Relation, 8),
-		rewritten: make(map[rewrittenKey]struct{}, 16),
+		files:  files,
+		loaded: make(map[string]struct{}, len(loaded)),
+		filled: make(map[string]struct{}, len(changed)),
 	}
 
 	for _, file := range loaded {
 		f.loaded[string(file.Address())] = struct{}{}
 	}
 
-	for _, file := range changed {
-		if err := f.relations(ctx, file); err != nil {
-			return fmt.Errorf("copies: account 0x%x: %w", file.Address(), err)
-		}
-	}
-
-	// Events may be the only thing a batch left in a file.
-	active := make([]*account.File, 0, len(loaded))
-
 	for _, file := range loaded {
-		if len(file.PendingUpstreams()) > 0 {
-			active = append(active, file)
-		}
-	}
-
-	sort.Slice(active, func(i, j int) bool {
-		return bytes.Compare(active[i].Address(), active[j].Address()) < 0
-	})
-
-	for _, file := range active {
-		if err := f.activity(ctx, file); err != nil {
-			return fmt.Errorf("copies: account 0x%x: %w", file.Address(), err)
-		}
+		f.loaded[string(file.Address())] = struct{}{}
 	}
 
 	steps := []func(context.Context, *account.File) error{
-		f.liquidSplit, f.newSplit, f.swapperOracle, f.amounts, f.ownTypes, f.namedTypes,
+		f.relations, f.liquidSplit, f.newSplit, f.amounts, f.ownTypes, f.namedTypes,
 	}
 
 	for _, step := range steps {
@@ -140,16 +111,6 @@ type finisher struct {
 	// filled holds the contracts whose type copies were brought up to date
 	// already.
 	filled map[string]struct{}
-	// byHolder holds the relations of the contracts that events of the
-	// batch derive from, by the address that holds them.
-	byHolder map[string]map[string][]*spxpb.Relation
-	// rewritten holds the relations a change of configuration wrote.
-	rewritten map[rewrittenKey]struct{}
-}
-
-type rewrittenKey struct {
-	contract string
-	key      relationKey
 }
 
 func (f *finisher) file(ctx context.Context, address []byte) (*account.File, error) {
@@ -192,18 +153,13 @@ func keyOf(target Target) relationKey {
 }
 
 // stateRelations returns the relations that follow from a contract's
-// records, without the time of the holder's latest activity: that one is
-// not the contract's to say.
+// records.
 func stateRelations(address []byte, state *account.State) []Target {
 	records := state.Contracts()
 	out := make([]Target, 0, 4)
 
 	for _, record := range records {
 		out = append(out, Relations(address, state.Account(), record)...)
-	}
-
-	for _, target := range out {
-		target.Relation.LatestActivity = 0
 	}
 
 	return out
@@ -225,16 +181,10 @@ func contractsWritten(file *account.File) bool {
 }
 
 // relations writes the difference between the relations that followed from a
-// contract's records when the batch started and those that follow now. That
-// is a change of the contract's configuration: its settings, its recipients,
-// holders or tranches, its type. The contract's own activity changes no
-// relation.
-//
-// A relation that is written keeps the time of its holder's latest activity:
-// the time of an event of this batch if there is one, else what the stored
-// relation says, or another relation the holder had to the contract. An
-// address that had events from the contract, no relation to it any more and
-// gets one again without an event starts at zero: its events are not read.
+// contract's records when the batch started and those that follow now. A
+// relation carries only what a change of the contract's configuration
+// changes (its settings, its recipients, holders or tranches, its type), so
+// the contract's activity, which moves none of that, writes no relation.
 func (f *finisher) relations(ctx context.Context, file *account.File) error {
 	base, state := file.Base(), file.State()
 	if !written(base.Account(), state.Account()) && !contractsWritten(file) {
@@ -268,38 +218,7 @@ func (f *finisher) relations(ctx context.Context, file *account.File) error {
 			return err
 		}
 
-		rel := target.Relation
-
-		stored, err := holder.Relation(ctx, rel.GetRole(), file.Address(), rel.GetIdx())
-		if err != nil {
-			return err
-		}
-
-		activity := stored.GetLatestActivity()
-
-		// A relation under a new key, for example a recipient at another
-		// index: all relations of an address to one contract say the same,
-		// so one it had before knows.
-		if stored == nil {
-			for _, other := range before {
-				if !bytes.Equal(other.Address, target.Address) {
-					continue
-				}
-
-				had, err := holder.Relation(ctx, other.Relation.GetRole(), file.Address(),
-					other.Relation.GetIdx())
-				if err != nil {
-					return err
-				}
-
-				activity = max(activity, had.GetLatestActivity())
-			}
-		}
-
-		rel.LatestActivity = max(activity, holder.PendingUpstreams()[string(file.Address())])
-		holder.AddRelation(rel)
-
-		f.rewritten[rewrittenKey{contract: string(file.Address()), key: key}] = struct{}{}
+		holder.AddRelation(target.Relation)
 	}
 
 	for _, target := range before {
@@ -314,75 +233,6 @@ func (f *finisher) relations(ctx context.Context, file *account.File) error {
 
 		holder.RemoveRelation(target.Relation.GetRole(), file.Address(), target.Relation.GetIdx(),
 			state.Account().GetLatestBlock())
-	}
-
-	return nil
-}
-
-// relationsOf returns the relations of a contract by the address that holds
-// them. A distribution files an event under each of a split's recipients;
-// the split's relations are derived once for all of them.
-func (f *finisher) relationsOf(ctx context.Context, contract []byte) (map[string][]*spxpb.Relation, error) {
-	if byHolder, ok := f.byHolder[string(contract)]; ok {
-		return byHolder, nil
-	}
-
-	file, err := f.file(ctx, contract)
-	if err != nil {
-		return nil, err
-	}
-
-	targets := stateRelations(contract, file.State())
-	byHolder := make(map[string][]*spxpb.Relation, len(targets))
-
-	for _, target := range targets {
-		byHolder[string(target.Address)] = append(byHolder[string(target.Address)], target.Relation)
-	}
-
-	f.byHolder[string(contract)] = byHolder
-
-	return byHolder, nil
-}
-
-// activity gives the relations of an address the time of its latest
-// activity in each contract: the time of the last event filed under the
-// address that derives from the contract. The batch filed such events here,
-// so the address's file is written anyway; nothing else is.
-func (f *finisher) activity(ctx context.Context, file *account.File) error {
-	upstreams := file.PendingUpstreams()
-	contracts := make([]string, 0, len(upstreams))
-
-	for contract := range upstreams {
-		if len(contract) == addressSize {
-			contracts = append(contracts, contract)
-		}
-	}
-
-	sort.Strings(contracts)
-
-	for _, contract := range contracts {
-		byHolder, err := f.relationsOf(ctx, []byte(contract))
-		if err != nil {
-			return err
-		}
-
-		for _, derived := range byHolder[string(file.Address())] {
-			// Written above already, with this time.
-			if _, ok := f.rewritten[rewrittenKey{contract: contract, key: relationKey{
-				target: string(file.Address()), role: derived.GetRole(), idx: derived.GetIdx(),
-			}}]; ok {
-				continue
-			}
-
-			rel, ok := proto.Clone(derived).(*spxpb.Relation)
-			if !ok {
-				return errors.New("clone of a relation has the wrong type")
-			}
-
-			// The events of a batch are later than everything stored.
-			rel.LatestActivity = upstreams[contract]
-			file.AddRelation(rel)
-		}
 	}
 
 	return nil
@@ -539,46 +389,6 @@ func (f *finisher) newSplit(ctx context.Context, file *account.File) error {
 	}
 
 	return link(controller, file)
-}
-
-// swapperOracle gives a swapper its oracle's type when the swapper is new,
-// names another oracle or has no type yet. The oracle's own later changes do
-// not reach the swapper: nothing leads from an oracle to its swappers.
-func (f *finisher) swapperOracle(ctx context.Context, file *account.File) error {
-	before, swapper := file.Base().Swapper(), file.State().Swapper()
-	if swapper == nil || !written(before, swapper) {
-		return nil
-	}
-
-	if before != nil && bytes.Equal(before.GetOracle(), swapper.GetOracle()) &&
-		swapper.GetOracleType() != spxpb.OracleType_ORACLE_TYPE_UNSPECIFIED {
-		return nil
-	}
-
-	var oracleType spxpb.OracleType
-
-	if oracle := swapper.GetOracle(); len(oracle) == addressSize && !isZero(oracle) {
-		oracleFile, err := f.file(ctx, oracle)
-		if err != nil {
-			return err
-		}
-
-		oracleType = OracleType(oracleFile.State().Oracle())
-	}
-
-	if oracleType == swapper.GetOracleType() {
-		return nil
-	}
-
-	next, ok := proto.Clone(swapper).(*spxpb.Swapper)
-	if !ok {
-		return errors.New("clone of a swapper has the wrong type")
-	}
-
-	next.OracleType = oracleType
-	file.Set(&spxpb.StateRecord{Record: &spxpb.StateRecord_Swapper{Swapper: next}})
-
-	return nil
 }
 
 // recipientAmount builds the copy of what an address earned from a contract
