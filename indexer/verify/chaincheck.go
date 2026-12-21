@@ -13,12 +13,11 @@ import (
 	"github.com/sirupsen/logrus"
 	"golang.org/x/sync/errgroup"
 
-	"github.com/pk910/splits-explorer/indexer/account"
+	"github.com/pk910/splits-explorer/indexer/catalog"
 	"github.com/pk910/splits-explorer/indexer/chain"
-	"github.com/pk910/splits-explorer/indexer/registry"
+	"github.com/pk910/splits-explorer/indexer/ledger"
 	"github.com/pk910/splits-explorer/indexer/rpc"
-	"github.com/pk910/splits-explorer/indexer/spx"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
 	"github.com/pk910/splits-explorer/indexer/store"
 )
 
@@ -104,7 +103,7 @@ type Case struct {
 	// recipientOf lists the v1 splits the account of a SplitMain balance is
 	// a recipient of, for the search in the logs.
 	recipientOf [][]byte
-	snapshot    *account.Snapshot
+	account     *ledger.Account
 }
 
 // CheckCounts are the numbers of one check.
@@ -196,7 +195,7 @@ type chainCheck struct {
 	rng       *rand.Rand
 
 	chainID   uint64
-	reg       *registry.Registry
+	catalog   *catalog.Catalog
 	splitMain []byte
 	warehouse []byte
 
@@ -243,14 +242,14 @@ func Chain(
 		report.Checks = append(report.Checks, c.counts[name])
 	}
 
-	cursor, err := registry.ReadCursor(ctx, st, c.chainID)
+	cursor, err := ReadCursor(ctx, st, c.chainID)
 	if err != nil {
-		return nil, fmt.Errorf("verify: cursor of chain %d: %w", c.chainID, err)
+		return nil, err
 	}
 
 	report.CursorBlock = cursor.Block
 
-	if c.reg, err = registry.Load(ctx, st, c.chainID, 0); err != nil {
+	if c.catalog, err = catalog.Load(ctx, Reader(st), c.chainID, cursor.Catalog); err != nil {
 		return nil, err
 	}
 
@@ -283,15 +282,15 @@ func Chain(
 	return report, nil
 }
 
-func isSplitV1(typ spxpb.AccountType) bool {
-	return typ == spxpb.AccountType_ACCOUNT_TYPE_SPLIT
+func isSplitV1(typ splitspb.AccountType) bool {
+	return typ == splitspb.AccountType_ACCOUNT_TYPE_SPLIT
 }
 
-func isSplitV2(typ spxpb.AccountType) bool {
+func isSplitV2(typ splitspb.AccountType) bool {
 	switch typ {
-	case spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2,
-		spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2O1,
-		spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2O2:
+	case splitspb.AccountType_ACCOUNT_TYPE_SPLIT_V2,
+		splitspb.AccountType_ACCOUNT_TYPE_SPLIT_V2O1,
+		splitspb.AccountType_ACCOUNT_TYPE_SPLIT_V2O2:
 		return true
 	default:
 		return false
@@ -307,26 +306,24 @@ func (c *chainCheck) pick(addresses [][]byte, count int) [][]byte {
 	return addresses[:min(count, len(addresses))]
 }
 
-// snapshots reads the accounts of the addresses, in their order. An address
+// accounts reads the files of the addresses, in their order. An address
 // without a head gives nil.
-func (c *chainCheck) snapshots(ctx context.Context, addresses [][]byte) ([]*account.Snapshot, error) {
-	out := make([]*account.Snapshot, len(addresses))
+func (c *chainCheck) accounts(ctx context.Context, addresses [][]byte) ([]*ledger.Account, error) {
+	out := make([]*ledger.Account, len(addresses))
 
 	group, ctx := errgroup.WithContext(ctx)
 	group.SetLimit(c.opts.Concurrency)
 
 	for i, address := range addresses {
 		group.Go(func() error {
-			snapshot, err := account.Read(ctx, c.st, c.chainID, address)
-			if errors.Is(err, account.ErrNoAccount) {
-				return nil
-			}
-
+			account, err := ledger.Load(ctx, Reader(c.st), c.chainID, address)
 			if err != nil {
 				return err
 			}
 
-			out[i] = snapshot
+			if account.Exists() {
+				out[i] = account
+			}
 
 			return nil
 		})
@@ -344,19 +341,19 @@ func (c *chainCheck) add(item *Case) {
 	c.cases = append(c.cases, item)
 }
 
-// sampleSplits draws the splits of both generations from the contract
-// registry and prepares the comparison of their hashes.
+// sampleSplits draws the splits of both generations from the followed
+// contracts and prepares the comparison of their hashes.
 func (c *chainCheck) sampleSplits(ctx context.Context) error {
 	var v1, v2 [][]byte
 
-	c.reg.EachContract(func(contract *spxpb.Contract) {
+	for _, contract := range c.catalog.Contracts() {
 		switch {
 		case isSplitV1(contract.GetType()):
 			v1 = append(v1, contract.GetAddress())
 		case isSplitV2(contract.GetType()):
 			v2 = append(v2, contract.GetAddress())
 		}
-	})
+	}
 
 	if c.splitMain == nil {
 		v1 = nil
@@ -369,13 +366,13 @@ func (c *chainCheck) sampleSplits(ctx context.Context) error {
 		{CheckSplitV1, c.pick(v1, c.opts.Sample)},
 		{CheckSplitV2, c.pick(v2, c.opts.Sample)},
 	} {
-		snapshots, err := c.snapshots(ctx, generation.addresses)
+		accounts, err := c.accounts(ctx, generation.addresses)
 		if err != nil {
 			return err
 		}
 
 		for i, address := range generation.addresses {
-			item, err := c.splitCase(generation.check, address, snapshots[i])
+			item, err := c.splitCase(ctx, generation.check, address, accounts[i])
 			if err != nil {
 				return err
 			}
@@ -391,12 +388,26 @@ func (c *chainCheck) sampleSplits(ctx context.Context) error {
 	return nil
 }
 
-func (c *chainCheck) splitCase(check string, address []byte, snapshot *account.Snapshot) (*Case, error) {
+func (c *chainCheck) splitCase(
+	ctx context.Context,
+	check string,
+	address []byte,
+	account *ledger.Account,
+) (*Case, error) {
 	item := &Case{Check: check, Address: address}
 
-	var split *spxpb.Split
-	if snapshot != nil {
-		split = snapshot.State.Split()
+	var (
+		split   *splitspb.Split
+		members []*splitspb.Member
+		err     error
+	)
+
+	if account != nil {
+		split = account.Split()
+
+		if members, err = account.Members(ctx); err != nil {
+			return nil, fmt.Errorf("verify: members of %s: %w", HexAddr(address), err)
+		}
 	}
 
 	if split.GetRecipientsUnknown() {
@@ -405,29 +416,31 @@ func (c *chainCheck) splitCase(check string, address []byte, snapshot *account.S
 		return item, nil
 	}
 
-	var err error
-
 	if check == CheckSplitV1 {
-		item.Stored = storedHash(split, HashSplitV1)
+		item.Stored = storedHash(split, members, HashSplitV1)
 		item.read, err = newRead(c.splitMain, fnGetHash, address)
 	} else {
-		item.Stored = storedHash(split, HashSplitV2)
+		item.Stored = storedHash(split, members, HashSplitV2)
 		item.read, err = newRead(address, fnSplitHash)
 	}
 
 	return item, err
 }
 
-// storedHash formats the hash of a stored split. A contract of the registry
-// without a split record, or with values no contract can have produced, has
+// storedHash formats the hash of a stored split. A followed contract
+// without split settings, or with values no contract can have produced, has
 // no hash; the text put in its place cannot equal one, so the case is
 // reported.
-func storedHash(split *spxpb.Split, hash func(*spxpb.Split) ([]byte, error)) string {
+func storedHash(
+	split *splitspb.Split,
+	members []*splitspb.Member,
+	hash func(*splitspb.Split, []*splitspb.Member) ([]byte, error),
+) string {
 	if split == nil {
-		return "(no split record)"
+		return "(no split settings)"
 	}
 
-	value, err := hash(split)
+	value, err := hash(split, members)
 	if err != nil {
 		return "(" + err.Error() + ")"
 	}
@@ -472,34 +485,32 @@ func (c *chainCheck) sampleBalances(ctx context.Context) error {
 
 		var addresses [][]byte
 
-		prefix := spx.AccountPrefix(c.chainID) + hex.EncodeToString([]byte{byte(shard)})
+		digits := hex.EncodeToString([]byte{byte(shard)})
 
-		err := c.st.List(ctx, prefix, func(key string) error {
-			if address, ok := spx.ParseHeadKey(c.chainID, key); ok {
-				addresses = append(addresses, address)
-			}
+		err := Addresses(ctx, c.st, c.chainID, digits, func(address []byte) error {
+			addresses = append(addresses, address)
 
 			return nil
 		})
 		if err != nil {
-			return fmt.Errorf("verify: list accounts: %w", err)
+			return err
 		}
 
 		addresses = c.pick(addresses, len(addresses))
 
-		snapshots, err := c.snapshots(ctx, addresses)
+		accounts, err := c.accounts(ctx, addresses)
 		if err != nil {
 			return err
 		}
 
 		readTotal += len(addresses)
 
-		for _, snapshot := range snapshots {
-			if snapshot == nil {
+		for _, account := range accounts {
+			if account == nil {
 				continue
 			}
 
-			if err := c.accountBalances(snapshot, pools); err != nil {
+			if err := c.accountBalances(ctx, account, pools); err != nil {
 				return err
 			}
 		}
@@ -524,30 +535,41 @@ func (c *chainCheck) sampleBalances(ctx context.Context) error {
 // accountBalances adds the comparable balances of one account to the pools,
 // at most balancesPerAccount per check so that an account with thousands of
 // tokens does not make up the sample.
-func (c *chainCheck) accountBalances(snapshot *account.Snapshot, pools map[string][]*Case) error {
+func (c *chainCheck) accountBalances(ctx context.Context, account *ledger.Account, pools map[string][]*Case) error {
 	var inSplitMain, inWarehouse []balance
 
-	for _, amount := range snapshot.State.Amounts() {
-		if amount.GetKind() != spxpb.TokenAmountKind_TOKEN_AMOUNT_KIND_BALANCE {
+	address := account.Address()
+
+	totals, err := account.Totals(ctx)
+	if err != nil {
+		return fmt.Errorf("verify: totals of %s: %w", HexAddr(address), err)
+	}
+
+	// A total does not say whether the address ever had a balance in a
+	// contract: a balance of zero is taken as none.
+	for _, total := range totals {
+		token := account.TokenAddress(total.GetToken())
+		if len(token) != addressSize {
 			continue
 		}
 
-		entry := balance{token: amount.GetToken(), amount: account.SignedAmount(amount)}
+		if c.splitMain != nil && len(total.GetSplitMainBalance()) > 0 {
+			inSplitMain = append(inSplitMain, balance{
+				token:  token,
+				amount: ledger.Signed(total.GetSplitMainBalance(), total.GetSplitMainBalanceNegative()),
+			})
+		}
 
-		switch {
-		case len(entry.token) != addressSize:
-			continue
-		case c.splitMain != nil && bytes.Equal(amount.GetContract(), c.splitMain):
-			inSplitMain = append(inSplitMain, entry)
-		case c.warehouse != nil && bytes.Equal(amount.GetContract(), c.warehouse):
-			inWarehouse = append(inWarehouse, entry)
+		if c.warehouse != nil && len(total.GetWarehouseBalance()) > 0 {
+			inWarehouse = append(inWarehouse, balance{
+				token:  token,
+				amount: ledger.Signed(total.GetWarehouseBalance(), total.GetWarehouseBalanceNegative()),
+			})
 		}
 	}
 
-	address := snapshot.Address
-
 	// A v1 split's balance in SplitMain: see the rules at the top.
-	if contract, ok := c.reg.Contract(address); ok && isSplitV1(contract.GetType()) {
+	if isSplitV1(account.Type()) {
 		c.counts[CheckSplitMainBalance].NotComparable += len(inSplitMain)
 		inSplitMain = nil
 	}
@@ -561,12 +583,14 @@ func (c *chainCheck) accountBalances(snapshot *account.Snapshot, pools map[strin
 	var recipientOf [][]byte
 
 	if len(inSplitMain) > 0 {
-		for _, relation := range snapshot.Relations {
-			if relation.GetRole() != spxpb.Role_ROLE_RECIPIENT {
-				continue
-			}
+		relations, err := account.Relations(ctx)
+		if err != nil {
+			return fmt.Errorf("verify: relations of %s: %w", HexAddr(address), err)
+		}
 
-			if contract, ok := c.reg.Contract(relation.GetContract()); ok && isSplitV1(contract.GetType()) {
+		for _, relation := range relations {
+			if relation.GetRole() == splitspb.Role_ROLE_RECIPIENT && !relation.GetEnded() &&
+				isSplitV1(relation.GetContractType()) {
 				recipientOf = append(recipientOf, relation.GetContract())
 			}
 		}
@@ -575,7 +599,7 @@ func (c *chainCheck) accountBalances(snapshot *account.Snapshot, pools map[strin
 	for _, entry := range c.pickBalances(inSplitMain) {
 		item := &Case{
 			Check: CheckSplitMainBalance, Address: address, Token: entry.token,
-			Stored: entry.amount.String(), recipientOf: recipientOf, snapshot: snapshot,
+			Stored: entry.amount.String(), recipientOf: recipientOf, account: account,
 		}
 
 		var err error
@@ -596,7 +620,7 @@ func (c *chainCheck) accountBalances(snapshot *account.Snapshot, pools map[strin
 	for _, entry := range c.pickBalances(inWarehouse) {
 		item := &Case{
 			Check: CheckWarehouseBalance, Address: address, Token: entry.token,
-			Stored: entry.amount.String(), snapshot: snapshot,
+			Stored: entry.amount.String(), account: account,
 		}
 
 		var err error

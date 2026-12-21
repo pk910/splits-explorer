@@ -12,8 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/pk910/splits-explorer/indexer/account"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
 )
 
 // recordedSplit is a real split as the store holds it, together with the
@@ -47,7 +46,7 @@ func mustAmount(t testing.TB, text string) []byte {
 	value, ok := new(big.Int).SetString(text, 10)
 	require.True(t, ok, text)
 
-	return account.AmountBytes(value)
+	return value.Bytes()
 }
 
 func loadRecorded(t *testing.T, name string) []recordedSplit {
@@ -64,18 +63,34 @@ func loadRecorded(t *testing.T, name string) []recordedSplit {
 	return out
 }
 
-// stored builds the split record of a recorded split. The recipients are
-// put in reverse so that the encoders have to order them by idx.
-func (r *recordedSplit) stored(t *testing.T) *spxpb.Split {
+// storedSplit is a split as the store holds it: the fee of its settings and
+// its members.
+type storedSplit struct {
+	DistributorFee    []byte
+	Recipients        []*splitspb.Member
+	RecipientsUnknown bool
+}
+
+func (s *storedSplit) settings() *splitspb.Split {
+	return &splitspb.Split{DistributorFee: s.DistributorFee, RecipientsUnknown: s.RecipientsUnknown}
+}
+
+func storedV1(s *storedSplit) ([]byte, error) { return HashSplitV1(s.settings(), s.Recipients) }
+
+func storedV2(s *storedSplit) ([]byte, error) { return HashSplitV2(s.settings(), s.Recipients) }
+
+// stored builds the stored form of a recorded split. The recipients are put
+// in reverse so that the encoders have to order them by index.
+func (r *recordedSplit) stored(t *testing.T) *storedSplit {
 	t.Helper()
 
-	split := &spxpb.Split{DistributorFee: mustAmount(t, r.Fee)}
+	split := &storedSplit{DistributorFee: mustAmount(t, r.Fee)}
 
 	for i := len(r.Recipients) - 1; i >= 0; i-- {
-		split.Recipients = append(split.Recipients, &spxpb.Recipient{
-			Account:   mustHex(t, r.Recipients[i].Account),
-			Idx:       uint32(i),
-			Ownership: mustAmount(t, r.Recipients[i].Allocation),
+		split.Recipients = append(split.Recipients, &splitspb.Member{
+			Address: mustHex(t, r.Recipients[i].Account),
+			Index:   uint32(i),
+			Share:   mustAmount(t, r.Recipients[i].Allocation),
 		})
 	}
 
@@ -85,10 +100,10 @@ func (r *recordedSplit) stored(t *testing.T) *spxpb.Split {
 func TestHashSplitRecorded(t *testing.T) {
 	tests := []struct {
 		file string
-		hash func(*spxpb.Split) ([]byte, error)
+		hash func(*storedSplit) ([]byte, error)
 	}{
-		{"splits_v1.json", HashSplitV1},
-		{"splits_v2.json", HashSplitV2},
+		{"splits_v1.json", storedV1},
+		{"splits_v2.json", storedV2},
 	}
 
 	for _, test := range tests {
@@ -106,7 +121,7 @@ func TestHashSplitRecorded(t *testing.T) {
 // other, so a split filed under the wrong generation cannot pass.
 func TestHashSplitGenerationsDiffer(t *testing.T) {
 	for _, recorded := range loadRecorded(t, "splits_v1.json") {
-		hash, err := HashSplitV2(recorded.stored(t))
+		hash, err := storedV2(recorded.stored(t))
 		require.NoError(t, err)
 		assert.NotEqual(t, recorded.Hash, "0x"+hex.EncodeToString(hash))
 	}
@@ -115,18 +130,18 @@ func TestHashSplitGenerationsDiffer(t *testing.T) {
 func TestHashSplitDependsOnEveryValue(t *testing.T) {
 	recorded := loadRecorded(t, "splits_v2.json")[0]
 
-	for _, hash := range []func(*spxpb.Split) ([]byte, error){HashSplitV1, HashSplitV2} {
+	for _, hash := range []func(*storedSplit) ([]byte, error){storedV1, storedV2} {
 		base, err := hash(recorded.stored(t))
 		require.NoError(t, err)
 
-		changes := map[string]func(*spxpb.Split){
-			"fee":        func(s *spxpb.Split) { s.DistributorFee = []byte{0x01, 0x02} },
-			"allocation": func(s *spxpb.Split) { s.Recipients[0].Ownership = []byte{0x07} },
-			"account":    func(s *spxpb.Split) { s.Recipients[0].Account = make([]byte, 20) },
-			"order": func(s *spxpb.Split) {
-				s.Recipients[0].Idx, s.Recipients[1].Idx = s.Recipients[1].Idx, s.Recipients[0].Idx
+		changes := map[string]func(*storedSplit){
+			"fee":        func(s *storedSplit) { s.DistributorFee = []byte{0x01, 0x02} },
+			"allocation": func(s *storedSplit) { s.Recipients[0].Share = []byte{0x07} },
+			"account":    func(s *storedSplit) { s.Recipients[0].Address = make([]byte, 20) },
+			"order": func(s *storedSplit) {
+				s.Recipients[0].Index, s.Recipients[1].Index = s.Recipients[1].Index, s.Recipients[0].Index
 			},
-			"dropped": func(s *spxpb.Split) { s.Recipients = s.Recipients[1:] },
+			"dropped": func(s *storedSplit) { s.Recipients = s.Recipients[1:] },
 		}
 
 		for name, change := range changes {
@@ -146,46 +161,46 @@ func TestHashSplitRejectsImpossibleValues(t *testing.T) {
 
 	tests := []struct {
 		name  string
-		split *spxpb.Split
+		split *storedSplit
 		v1    bool
 		v2    bool
 	}{
 		{
 			name: "short address", v1: true, v2: true,
-			split: &spxpb.Split{Recipients: []*spxpb.Recipient{{Account: []byte{1, 2, 3}}}},
+			split: &storedSplit{Recipients: []*splitspb.Member{{Address: []byte{1, 2, 3}}}},
 		},
 		{
 			name: "allocation wider than uint32", v1: true,
-			split: &spxpb.Split{Recipients: []*spxpb.Recipient{
-				{Account: make([]byte, 20), Ownership: []byte{1, 0, 0, 0, 0}},
+			split: &storedSplit{Recipients: []*splitspb.Member{
+				{Address: make([]byte, 20), Share: []byte{1, 0, 0, 0, 0}},
 			}},
 		},
 		{
 			name: "fee wider than uint32 and uint16", v1: true, v2: true,
-			split: &spxpb.Split{DistributorFee: []byte{1, 0, 0, 0, 0}},
+			split: &storedSplit{DistributorFee: []byte{1, 0, 0, 0, 0}},
 		},
 		{
 			name: "fee wider than uint16", v2: true,
-			split: &spxpb.Split{DistributorFee: []byte{1, 0, 0}},
+			split: &storedSplit{DistributorFee: []byte{1, 0, 0}},
 		},
 		{
 			name: "allocation wider than a word", v1: true, v2: true,
-			split: &spxpb.Split{Recipients: []*spxpb.Recipient{
-				{Account: make([]byte, 20), Ownership: wide},
+			split: &storedSplit{Recipients: []*splitspb.Member{
+				{Address: make([]byte, 20), Share: wide},
 			}},
 		},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			_, err := HashSplitV1(test.split)
+			_, err := storedV1(test.split)
 			if test.v1 {
 				require.ErrorIs(t, err, ErrSplitNotHashable)
 			} else {
 				require.NoError(t, err)
 			}
 
-			_, err = HashSplitV2(test.split)
+			_, err = storedV2(test.split)
 			if test.v2 {
 				require.ErrorIs(t, err, ErrSplitNotHashable)
 			} else {
@@ -198,12 +213,12 @@ func TestHashSplitRejectsImpossibleValues(t *testing.T) {
 // An empty split still has a hash: the packed encoding is the four bytes of
 // the fee, the v2 encoding is the struct with two empty arrays.
 func TestHashSplitEmpty(t *testing.T) {
-	v1, err := HashSplitV1(&spxpb.Split{})
+	v1, err := storedV1(&storedSplit{})
 	require.NoError(t, err)
 	assert.Equal(t, "e8e77626586f73b955364c7b4bbf0bb7f7685ebd40e852b164633a4acbd3244c",
 		hex.EncodeToString(v1), "keccak256 of four zero bytes")
 
-	v2, err := HashSplitV2(&spxpb.Split{})
+	v2, err := storedV2(&storedSplit{})
 	require.NoError(t, err)
 	assert.Len(t, v2, 32)
 	assert.NotEqual(t, v1, v2)

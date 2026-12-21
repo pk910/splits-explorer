@@ -1,117 +1,103 @@
 package verify
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"hash/maphash"
 	"sort"
-	"strings"
+	"strconv"
+	"sync"
 	"time"
 
 	"github.com/sirupsen/logrus"
+	"golang.org/x/sync/errgroup"
+	"google.golang.org/protobuf/proto"
 
-	"github.com/pk910/splits-explorer/indexer/account"
 	"github.com/pk910/splits-explorer/indexer/chain"
-	"github.com/pk910/splits-explorer/indexer/registry"
+	"github.com/pk910/splits-explorer/indexer/files"
+	"github.com/pk910/splits-explorer/indexer/ledger"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
+	"github.com/pk910/splits-explorer/indexer/status"
 	"github.com/pk910/splits-explorer/indexer/store"
 )
+
+// The parts of a chain that are compared, in the order of the result.
+const (
+	PartAccount   = "account"
+	PartSettings  = "settings"
+	PartTotals    = "totals"
+	PartMembers   = "members"
+	PartRelations = "relations"
+	PartLines     = "lines"
+	PartDetails   = "details"
+	PartFeed      = "feed"
+	PartContracts = "contracts"
+	PartTokens    = "tokens"
+)
+
+var partOrder = []string{
+	PartAccount, PartSettings, PartTotals, PartMembers, PartRelations, PartLines, PartDetails,
+	PartFeed, PartContracts, PartTokens,
+}
 
 // StoresConfig configures a comparison of two stores.
 type StoresConfig struct {
 	// Chains are the chains to compare. Empty means the chains that the
-	// manifests of both stores list.
+	// status of both stores lists.
 	Chains []string
-	// EventsA and EventsB are the event policies the stores were built
-	// with: which event types are stored, and which only inside another
-	// event.
-	EventsA, EventsB account.EventPolicy
-	// Accepted are the differences that are known and explained. Nil means
-	// none.
-	Accepted *Accepted
-	// Workers is the number of accounts read in parallel.
+	// Workers is the number of addresses read in parallel.
 	Workers int
-	// Samples is the number of differences shown per table and kind.
+	// Samples is the number of differences shown per part.
 	Samples int
 }
 
-// Difference is one differing row. A is the store under test, B the
-// reference.
-type Difference struct {
-	// Kind is DiffChanged, DiffMissing or DiffExtra.
-	Kind string
-	// A and B are the row in either store; one of them is nil unless the
-	// row is changed.
-	A, B []string
-	// Columns names the columns in which a changed row differs.
-	Columns []string
-}
-
-// StoreTable is the comparison of one table of one chain.
-type StoreTable struct {
-	Table string `json:"table"`
-	// RowsA and RowsB are the rows either store holds.
-	RowsA int64 `json:"rowsA"`
-	RowsB int64 `json:"rowsB"`
-	// Equal counts the rows that both stores hold.
+// Part is the comparison of one part of a chain: the account parts of its
+// addresses, their totals, the lines of their logs and so on. An entry is
+// one row of the part: one total, one member, one line.
+type Part struct {
+	Name string `json:"name"`
+	// Equal counts the entries both stores hold with the same content.
 	Equal int64 `json:"equal"`
-	// Changed, Missing and Extra count the differences that no accepted
-	// entry explains: rows with the same key and other values, rows only
-	// the reference has, rows only the store under test has.
+	// Changed counts the entries both stores hold with other content,
+	// OnlyA and OnlyB those that one store lacks.
 	Changed int64 `json:"changed"`
-	Missing int64 `json:"missing"`
-	Extra   int64 `json:"extra"`
-	// Accepted counts the differences an accepted entry explains, by the
-	// entry's name.
-	Accepted map[string]int64 `json:"accepted,omitempty"`
-	// Implied counts differences of the event order that follow from
-	// differing event rows: the events both stores hold are in one order.
-	Implied int64 `json:"implied,omitempty"`
-	// Samples shows some of the unexplained differences.
+	OnlyA   int64 `json:"onlyA"`
+	OnlyB   int64 `json:"onlyB"`
+	// Samples shows some of the differences.
 	Samples []string `json:"samples,omitempty"`
 }
 
-// AcceptedTotal returns the number of accepted differences of the table.
-func (t *StoreTable) AcceptedTotal() int64 {
-	var total int64
-	for _, count := range t.Accepted {
-		total += count
-	}
-
-	return total
-}
-
-// OK reports whether the table has no unexplained difference.
-func (t *StoreTable) OK() bool { return t.Changed == 0 && t.Missing == 0 && t.Extra == 0 }
+// Different returns the number of entries that are not equal.
+func (p *Part) Different() int64 { return p.Changed + p.OnlyA + p.OnlyB }
 
 // StoreChain is the comparison of one chain.
 type StoreChain struct {
 	Chain   string `json:"chain"`
 	ChainID uint64 `json:"chainId"`
-	// A and B are what decoding either store told.
-	A *ChainStats `json:"a"`
-	B *ChainStats `json:"b"`
+	// AddressesA and AddressesB are the numbers of addresses with a head.
+	AddressesA int64 `json:"addressesA"`
+	AddressesB int64 `json:"addressesB"`
+	// CursorA and CursorB are the blocks the stores stand at.
+	CursorA uint64 `json:"cursorA"`
+	CursorB uint64 `json:"cursorB"`
 
-	Tables []*StoreTable `json:"tables"`
+	Parts []*Part `json:"parts"`
 }
 
-// CursorOK reports whether both stores stand at the same block. Batch,
-// blockTime and the time of the last write are not compared: a store that
-// was indexed has many batches and the real time of its block, an imported
-// one has batch 0 and the time of the dump's latest activity.
-func (c *StoreChain) CursorOK() bool {
-	return c.A.HasCursor && c.B.HasCursor && c.A.CursorBlock == c.B.CursorBlock
-}
+// CursorOK reports whether both stores stand at the same block. The number
+// and time of the last batch are not compared: a store that was indexed has
+// many batches, an imported one none.
+func (c *StoreChain) CursorOK() bool { return c.CursorA == c.CursorB }
 
-// OK reports whether the chain is the same in both stores, accepted
-// differences aside.
+// OK reports whether the chain has the same content in both stores.
 func (c *StoreChain) OK() bool {
-	if !c.CursorOK() || !c.A.Consistent() || !c.B.Consistent() {
+	if !c.CursorOK() {
 		return false
 	}
 
-	for _, table := range c.Tables {
-		if !table.OK() {
+	for _, part := range c.Parts {
+		if part.Different() != 0 {
 			return false
 		}
 	}
@@ -119,13 +105,13 @@ func (c *StoreChain) OK() bool {
 	return true
 }
 
-// StoresResult is the outcome of "verify stores".
+// StoresResult is the outcome of a comparison of two stores.
 type StoresResult struct {
 	Duration time.Duration `json:"duration"`
 	Chains   []*StoreChain `json:"chains"`
 }
 
-// OK reports whether every chain passed.
+// OK reports whether every chain is the same in both stores.
 func (r *StoresResult) OK() bool {
 	for _, c := range r.Chains {
 		if !c.OK() {
@@ -137,11 +123,10 @@ func (r *StoresResult) OK() bool {
 }
 
 // Comparer compares two stores: a chain indexed from its first block with
-// the imported snapshot, or a store indexed forward from one dump with the
-// import of a later dump.
+// the import of the dump, for one.
 type Comparer interface {
-	// Compare decodes both stores into rows and compares them table by
-	// table and chain by chain.
+	// Compare reads both stores and compares their content chain by chain
+	// and address by address.
 	Compare(ctx context.Context) (*StoresResult, error)
 }
 
@@ -149,7 +134,6 @@ type comparer struct {
 	log  logrus.FieldLogger
 	cfg  StoresConfig
 	a, b store.Store
-	seed maphash.Seed
 }
 
 var _ Comparer = (*comparer)(nil)
@@ -157,20 +141,14 @@ var _ Comparer = (*comparer)(nil)
 // NewComparer returns the comparison of the store under test a with the
 // reference store b.
 func NewComparer(log logrus.FieldLogger, cfg *StoresConfig, a, b store.Store) Comparer {
-	out := &comparer{
-		log:  log.WithField("package", "verify"),
-		cfg:  *cfg,
-		a:    a,
-		b:    b,
-		seed: maphash.MakeSeed(),
-	}
+	out := &comparer{log: log.WithField("package", "verify"), cfg: *cfg, a: a, b: b}
 
 	if out.cfg.Workers <= 0 {
 		out.cfg.Workers = 64
 	}
 
 	if out.cfg.Samples <= 0 {
-		out.cfg.Samples = 5
+		out.cfg.Samples = 15
 	}
 
 	return out
@@ -200,9 +178,18 @@ func (c *comparer) Compare(ctx context.Context) (*StoresResult, error) {
 	return result, nil
 }
 
+// ReadStatus reads the status of a store: the chains it holds.
+func ReadStatus(ctx context.Context, st store.Store) (*status.Status, error) {
+	data, _, err := st.Get(ctx, files.StatusKey)
+	if err != nil {
+		return nil, fmt.Errorf("verify: read %s: %w", files.StatusKey, err)
+	}
+
+	return status.Decode(data)
+}
+
 // chains returns the chains to compare: the configured ones, or those both
-// manifests list. A store that was indexed from a chain's first block has
-// no manifest, so its chains must be named.
+// stores list.
 func (c *comparer) chains(ctx context.Context) ([]chain.Info, error) {
 	if len(c.cfg.Chains) > 0 {
 		out := make([]chain.Info, 0, len(c.cfg.Chains))
@@ -219,347 +206,495 @@ func (c *comparer) chains(ctx context.Context) ([]chain.Info, error) {
 		return out, nil
 	}
 
-	manifestA, err := registry.ReadManifest(ctx, c.a)
+	inA, err := ReadStatus(ctx, c.a)
 	if err != nil {
-		return nil, fmt.Errorf("verify: read manifest of store a: %w", err)
+		return nil, fmt.Errorf("store a: %w", err)
 	}
 
-	manifestB, err := registry.ReadManifest(ctx, c.b)
+	inB, err := ReadStatus(ctx, c.b)
 	if err != nil {
-		return nil, fmt.Errorf("verify: read manifest of store b: %w", err)
+		return nil, fmt.Errorf("store b: %w", err)
 	}
 
-	inB := make(map[uint64]struct{}, len(manifestB.Chains))
-	for _, entry := range manifestB.Chains {
-		inB[entry.ID] = struct{}{}
+	listed := make(map[uint64]bool, len(inB.Chains))
+	for _, entry := range inB.Chains {
+		listed[entry.ID] = true
 	}
 
-	out := make([]chain.Info, 0, len(manifestA.Chains))
+	out := make([]chain.Info, 0, len(inA.Chains))
 
-	for _, entry := range manifestA.Chains {
-		if _, ok := inB[entry.ID]; ok {
-			out = append(out, chain.Info{Name: entry.Name, ID: entry.ID, Frozen: entry.Frozen})
+	for _, entry := range inA.Chains {
+		if listed[entry.ID] {
+			out = append(out, chain.Info{ID: entry.ID, Name: entry.Name, Frozen: entry.Frozen})
 		}
 	}
 
 	if len(out) == 0 {
-		return nil, errors.New("verify: the manifests of the two stores share no chain; name the chains to compare")
+		return nil, errors.New("verify: the stores have no chain in common")
 	}
 
 	return out, nil
 }
 
-// tableCounts holds, per table, how often each row (by hash) is present.
-type tableCounts map[string]map[uint64]int32
+// entries are the rows of one part of one address or chain, by a key that
+// names the row: a token, a number in a list.
+type entries map[string]string
 
-func (t tableCounts) add(table string, hash uint64) {
-	rows := t[table]
-	if rows == nil {
-		rows = make(map[uint64]int32, 1024)
-		t[table] = rows
-	}
-
-	rows[hash]++
+// tally collects the comparison of a chain. It is used by many goroutines.
+type tally struct {
+	mu      sync.Mutex
+	parts   map[string]*Part
+	samples int
 }
 
-// take removes one occurrence of a row and reports whether there was one.
-func (t tableCounts) take(table string, hash uint64) bool {
-	rows := t[table]
-	if rows[hash] == 0 {
-		return false
+func newTally(samples int) *tally {
+	t := &tally{parts: make(map[string]*Part, len(partOrder)), samples: samples}
+
+	for _, name := range partOrder {
+		t.parts[name] = &Part{Name: name}
 	}
 
-	if rows[hash]--; rows[hash] == 0 {
-		delete(rows, hash)
-	}
-
-	return true
+	return t
 }
 
-func (t tableCounts) empty() bool {
-	for _, rows := range t {
-		if len(rows) > 0 {
-			return false
+const sampleWidth = 400
+
+func clipped(text string) string {
+	if len(text) > sampleWidth {
+		return text[:sampleWidth] + "…"
+	}
+
+	return text
+}
+
+// compare counts the entries of one part of one subject (an address, or the
+// chain) in both stores.
+func (t *tally) compare(part, subject string, a, b entries) {
+	var (
+		equal, changed, onlyA, onlyB int64
+		samples                      []string
+	)
+
+	note := func(format string, args ...any) {
+		if len(samples) < t.samples {
+			samples = append(samples, fmt.Sprintf(format, args...))
 		}
 	}
 
-	return true
+	name := func(key string) string {
+		if key == "" {
+			return subject
+		}
+
+		return subject + " " + key
+	}
+
+	keys := make([]string, 0, len(a)+len(b))
+	for key := range a {
+		keys = append(keys, key)
+	}
+
+	for key := range b {
+		if _, ok := a[key]; !ok {
+			keys = append(keys, key)
+		}
+	}
+
+	sort.Strings(keys)
+
+	for _, key := range keys {
+		inA, hasA := a[key]
+		inB, hasB := b[key]
+
+		switch {
+		case hasA && hasB && inA == inB:
+			equal++
+		case hasA && hasB:
+			changed++
+
+			note("changed:   %s\n      a: %s\n      b: %s", name(key), clipped(inA), clipped(inB))
+		case hasA:
+			onlyA++
+
+			note("only in a: %s: %s", name(key), clipped(inA))
+		default:
+			onlyB++
+
+			note("only in b: %s: %s", name(key), clipped(inB))
+		}
+	}
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	sum := t.parts[part]
+	sum.Equal += equal
+	sum.Changed += changed
+	sum.OnlyA += onlyA
+	sum.OnlyB += onlyB
+
+	for _, sample := range samples {
+		if len(sum.Samples) < t.samples {
+			sum.Samples = append(sum.Samples, sample)
+		}
+	}
+}
+
+func number(n uint64) string { return strconv.FormatUint(n, 10) }
+
+// content is everything the files of one address say, part by part.
+type content map[string]entries
+
+// addressContent reads every file of an address. An address without a head
+// has no content.
+func addressContent(ctx context.Context, st store.Store, chainID uint64, address []byte) (content, error) {
+	account, err := ledger.Load(ctx, Reader(st), chainID, address)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make(content, 7)
+	if !account.Exists() {
+		return out, nil
+	}
+
+	token := account.TokenAddress
+
+	if info := account.Info(); info != nil {
+		out[PartAccount] = entries{"": Text(info, token)}
+	}
+
+	if settings := account.Contract(); settings != nil {
+		out[PartSettings] = entries{"": Text(settings, token)}
+	}
+
+	totals, err := account.Totals(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	out[PartTotals] = make(entries, len(totals))
+	for _, total := range totals {
+		out[PartTotals]["token "+HexAddr(token(total.GetToken()))] = Text(total, token)
+	}
+
+	members, err := account.Members(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	// A member is named by its place in the list: the order of the list is
+	// a part of its content.
+	out[PartMembers] = make(entries, len(members))
+	for n, member := range members {
+		out[PartMembers]["member "+number(uint64(n))] = Text(member, token)
+	}
+
+	relations, err := account.Relations(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	out[PartRelations] = make(entries, len(relations))
+	for n, relation := range relations {
+		out[PartRelations]["relation "+number(uint64(n))] = Text(relation, token)
+	}
+
+	lines, err := account.Lines(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	out[PartLines] = make(entries, len(lines))
+	out[PartDetails] = make(entries, 8)
+
+	for _, line := range lines {
+		out[PartLines]["line "+number(line.GetSeq())] = Text(line, token)
+
+		if !line.GetDetail() {
+			continue
+		}
+
+		detail, err := account.Detail(ctx, line.GetSeq())
+		if err != nil {
+			return nil, err
+		}
+
+		out[PartDetails]["detail "+number(line.GetSeq())] = Text(detail, token)
+	}
+
+	return out, nil
+}
+
+// listAddresses returns the addresses of a chain that have a head, in
+// ascending order.
+func listAddresses(ctx context.Context, st store.Store, chainID uint64) ([][]byte, error) {
+	var out [][]byte
+
+	err := Addresses(ctx, st, chainID, "", func(address []byte) error {
+		out = append(out, address)
+
+		return nil
+	})
+
+	return out, err
+}
+
+// union merges two ascending lists of addresses.
+func union(a, b [][]byte) [][]byte {
+	out := make([][]byte, 0, max(len(a), len(b)))
+
+	for len(a) > 0 || len(b) > 0 {
+		switch {
+		case len(b) == 0 || (len(a) > 0 && bytes.Compare(a[0], b[0]) < 0):
+			out, a = append(out, a[0]), a[1:]
+		case len(a) == 0 || bytes.Compare(a[0], b[0]) > 0:
+			out, b = append(out, b[0]), b[1:]
+		default:
+			out, a, b = append(out, a[0]), a[1:], b[1:]
+		}
+	}
+
+	return out
 }
 
 func (c *comparer) compareChain(ctx context.Context, info chain.Info) (*StoreChain, error) {
 	log := c.log.WithField("chain", info.Name)
 	result := &StoreChain{Chain: info.Name, ChainID: info.ID}
-	tables := make(map[string]*StoreTable, 40)
 
-	table := func(name string) *StoreTable {
-		t := tables[name]
-		if t == nil {
-			t = &StoreTable{Table: name}
-			tables[name] = t
-		}
-
-		return t
-	}
-
-	// First pass: rows as hashes. What is left in onlyA and onlyB after it
-	// are the rows one store has and the other lacks.
-	onlyA := make(tableCounts, 40)
-	onlyB := make(tableCounts, 40)
-
-	log.Info("reading store a")
-
-	var err error
-
-	result.A, err = ChainRows(ctx, c.a, info.ID, c.cfg.EventsA, c.cfg.Workers,
-		func(name string, values []string) {
-			table(name).RowsA++
-			onlyA.add(name, hashRow(c.seed, values))
-		})
+	cursorA, err := ReadCursor(ctx, c.a, info.ID)
 	if err != nil {
 		return nil, fmt.Errorf("store a: %w", err)
 	}
 
-	log.Info("reading store b")
-
-	result.B, err = ChainRows(ctx, c.b, info.ID, c.cfg.EventsB, c.cfg.Workers,
-		func(name string, values []string) {
-			t := table(name)
-			t.RowsB++
-
-			hash := hashRow(c.seed, values)
-			if onlyA.take(name, hash) {
-				t.Equal++
-			} else {
-				onlyB.add(name, hash)
-			}
-		})
+	cursorB, err := ReadCursor(ctx, c.b, info.ID)
 	if err != nil {
 		return nil, fmt.Errorf("store b: %w", err)
 	}
 
-	// Second pass, only if something differs: read the differing rows in
-	// full.
-	rowsA, rowsB := map[string][][]string{}, map[string][][]string{}
+	result.CursorA, result.CursorB = cursorA.Block, cursorB.Block
 
-	if !onlyA.empty() {
-		if rowsA, err = c.collect(ctx, c.a, info.ID, c.cfg.EventsA, onlyA); err != nil {
-			return nil, fmt.Errorf("store a: %w", err)
-		}
+	inA, err := listAddresses(ctx, c.a, info.ID)
+	if err != nil {
+		return nil, fmt.Errorf("store a: %w", err)
 	}
 
-	if !onlyB.empty() {
-		if rowsB, err = c.collect(ctx, c.b, info.ID, c.cfg.EventsB, onlyB); err != nil {
-			return nil, fmt.Errorf("store b: %w", err)
-		}
+	inB, err := listAddresses(ctx, c.b, info.ID)
+	if err != nil {
+		return nil, fmt.Errorf("store b: %w", err)
 	}
 
-	for name, t := range tables {
-		for _, diff := range pairRows(name, rowsA[name], rowsB[name]) {
-			c.record(info.Name, t, diff)
-		}
+	result.AddressesA, result.AddressesB = int64(len(inA)), int64(len(inB))
+	all := union(inA, inB)
+
+	log.WithFields(logrus.Fields{"a": len(inA), "b": len(inB)}).Info("comparing addresses")
+
+	sums := newTally(c.cfg.Samples)
+
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(c.cfg.Workers)
+
+	for _, address := range all {
+		group.Go(func() error {
+			contentA, err := addressContent(groupCtx, c.a, info.ID, address)
+			if err != nil {
+				return fmt.Errorf("store a: %w", err)
+			}
+
+			contentB, err := addressContent(groupCtx, c.b, info.ID, address)
+			if err != nil {
+				return fmt.Errorf("store b: %w", err)
+			}
+
+			for _, part := range partOrder {
+				if len(contentA[part]) > 0 || len(contentB[part]) > 0 {
+					sums.compare(part, HexAddr(address), contentA[part], contentB[part])
+				}
+			}
+
+			return nil
+		})
 	}
 
-	if tables[TableFeed], err = c.compareFeeds(ctx, c.a, c.b, info.ID); err != nil {
+	if err := group.Wait(); err != nil {
 		return nil, err
 	}
 
-	names := make([]string, 0, len(tables))
-	for name := range tables {
-		names = append(names, name)
-	}
-
-	sort.Strings(names)
-
-	for _, name := range names {
-		result.Tables = append(result.Tables, tables[name])
-	}
-
-	return result, nil
-}
-
-// collect reads a chain again and returns the rows that wanted counts.
-func (c *comparer) collect(
-	ctx context.Context,
-	st store.Store,
-	chainID uint64,
-	policy account.EventPolicy,
-	wanted tableCounts,
-) (map[string][][]string, error) {
-	out := make(map[string][][]string, len(wanted))
-
-	_, err := ChainRows(ctx, st, chainID, policy, c.cfg.Workers, func(name string, values []string) {
-		if wanted.take(name, hashRow(c.seed, values)) {
-			out[name] = append(out[name], values)
+	shared := func(part string, read func(st store.Store, cursor *status.Cursor) (entries, error)) error {
+		fromA, err := read(c.a, cursorA)
+		if err != nil {
+			return fmt.Errorf("store a: %w", err)
 		}
+
+		fromB, err := read(c.b, cursorB)
+		if err != nil {
+			return fmt.Errorf("store b: %w", err)
+		}
+
+		sums.compare(part, part, fromA, fromB)
+
+		return nil
+	}
+
+	err = shared(PartFeed, func(st store.Store, _ *status.Cursor) (entries, error) {
+		return feedContent(ctx, st, info.ID)
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	if !wanted.empty() {
-		return nil, errors.New("the store changed while it was read")
+	err = shared(PartContracts, func(st store.Store, cursor *status.Cursor) (entries, error) {
+		return contractsContent(ctx, st, info.ID, cursor.Catalog.ContractChunks)
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	err = shared(PartTokens, func(st store.Store, cursor *status.Cursor) (entries, error) {
+		return tokensContent(ctx, st, info.ID, cursor.Catalog.TokenChunks)
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	for _, name := range partOrder {
+		result.Parts = append(result.Parts, sums.parts[name])
+	}
+
+	return result, nil
+}
+
+// readFile reads and decodes one file that must exist.
+func readFile(ctx context.Context, st store.Store, kind files.Kind, key string, message proto.Message) error {
+	file, found, err := Reader(st).Read(ctx, key)
+	if err != nil {
+		return fmt.Errorf("verify: read %s: %w", key, err)
+	}
+
+	if !found {
+		return fmt.Errorf("verify: %s is missing", key)
+	}
+
+	if err := files.Decode(kind, file, message); err != nil {
+		return fmt.Errorf("verify: %s: %w", key, err)
+	}
+
+	return nil
+}
+
+func tableOf(tokens []*splitspb.Token) func(uint32) []byte {
+	return func(position uint32) []byte {
+		if int(position) >= len(tokens) {
+			return nil
+		}
+
+		return tokens[position].GetAddress()
+	}
+}
+
+// feedContent returns the lines of a chain's feed, numbered from the
+// oldest. A chain without a feed has none.
+func feedContent(ctx context.Context, st store.Store, chainID uint64) (entries, error) {
+	file, found, err := Reader(st).Read(ctx, files.FeedKey(chainID))
+	if err != nil {
+		return nil, fmt.Errorf("verify: read the feed of chain %d: %w", chainID, err)
+	}
+
+	out := make(entries, 256)
+	if !found {
+		return out, nil
+	}
+
+	var feed splitspb.Feed
+	if err := files.Decode(files.KindFeed, file, &feed); err != nil {
+		return nil, fmt.Errorf("verify: feed of chain %d: %w", chainID, err)
+	}
+
+	var next uint64
+
+	add := func(lines []*splitspb.FeedLine, tokens []*splitspb.Token) {
+		// A file lists the newest line first.
+		for i := len(lines) - 1; i >= 0; i-- {
+			out["line "+number(next)] = Text(lines[i], tableOf(tokens))
+			next++
+		}
+	}
+
+	for n := uint32(0); n < feed.GetChunks(); n++ {
+		var chunk splitspb.FeedChunk
+		if err := readFile(ctx, st, files.KindFeedChunk, files.FeedChunkKey(chainID, n), &chunk); err != nil {
+			return nil, err
+		}
+
+		add(chunk.GetLines(), chunk.GetTokens())
+	}
+
+	add(feed.GetLines(), feed.GetTokens())
+
+	return out, nil
+}
+
+// Contracts returns the followed contracts of a chain as its catalog lists
+// them; chunks is the number of files the chain's cursor names.
+func Contracts(ctx context.Context, st store.Store, chainID uint64, chunks uint32) ([]*splitspb.Contract, error) {
+	var out []*splitspb.Contract
+
+	for n := uint32(0); n < chunks; n++ {
+		var chunk splitspb.ContractsChunk
+		if err := readFile(ctx, st, files.KindContracts, files.ContractsKey(chainID, n), &chunk); err != nil {
+			return nil, err
+		}
+
+		out = append(out, chunk.GetContracts()...)
 	}
 
 	return out, nil
 }
 
-func rowKey(table string, values []string) string {
-	return strings.Join(values[:min(keyColumns(table), len(values))], "\x1f")
+// Tokens returns what the catalog of a chain knows about tokens.
+func Tokens(ctx context.Context, st store.Store, chainID uint64, chunks uint32) ([]*splitspb.Token, error) {
+	var out []*splitspb.Token
+
+	for n := uint32(0); n < chunks; n++ {
+		var chunk splitspb.TokensChunk
+		if err := readFile(ctx, st, files.KindTokens, files.TokensKey(chainID, n), &chunk); err != nil {
+			return nil, err
+		}
+
+		out = append(out, chunk.GetTokens()...)
+	}
+
+	return out, nil
 }
 
-// pairRows turns the rows that only one store has into differences: a row
-// of each store with the same key is one changed row, the others are extra
-// (a) or missing (b). The result is ordered by key.
-func pairRows(table string, a, b [][]string) []*Difference {
-	byKeyA := make(map[string][][]string, len(a))
-	byKeyB := make(map[string][][]string, len(b))
-	keys := make([]string, 0, len(a)+len(b))
-
-	for _, row := range a {
-		key := rowKey(table, row)
-		if len(byKeyA[key]) == 0 {
-			keys = append(keys, key)
-		}
-
-		byKeyA[key] = append(byKeyA[key], row)
+// contractsContent returns the followed contracts of a chain by address. A
+// later entry for an address replaces an earlier one.
+func contractsContent(ctx context.Context, st store.Store, chainID uint64, chunks uint32) (entries, error) {
+	contracts, err := Contracts(ctx, st, chainID, chunks)
+	if err != nil {
+		return nil, err
 	}
 
-	for _, row := range b {
-		key := rowKey(table, row)
-		if len(byKeyA[key]) == 0 && len(byKeyB[key]) == 0 {
-			keys = append(keys, key)
-		}
-
-		byKeyB[key] = append(byKeyB[key], row)
+	out := make(entries, len(contracts))
+	for _, contract := range contracts {
+		out[HexAddr(contract.GetAddress())] = Text(contract, nil)
 	}
 
-	sort.Strings(keys)
-
-	out := make([]*Difference, 0, len(keys))
-
-	for _, key := range keys {
-		inA, inB := byKeyA[key], byKeyB[key]
-
-		if len(inA) == 1 && len(inB) == 1 {
-			out = append(out, &Difference{
-				Kind: DiffChanged, A: inA[0], B: inB[0], Columns: differingColumns(table, inA[0], inB[0]),
-			})
-
-			continue
-		}
-
-		for _, row := range inA {
-			out = append(out, &Difference{Kind: DiffExtra, A: row})
-		}
-
-		for _, row := range inB {
-			out = append(out, &Difference{Kind: DiffMissing, B: row})
-		}
-	}
-
-	return out
+	return out, nil
 }
 
-func differingColumns(table string, a, b []string) []string {
-	names := Columns[table]
-	out := make([]string, 0, 2)
-
-	for i := range a {
-		if i < len(b) && a[i] == b[i] {
-			continue
-		}
-
-		if i < len(names) {
-			out = append(out, names[i])
-		} else {
-			out = append(out, fmt.Sprintf("#%d", i))
-		}
+// tokensContent returns what a chain's catalog knows about tokens, by
+// address.
+func tokensContent(ctx context.Context, st store.Store, chainID uint64, chunks uint32) (entries, error) {
+	tokens, err := Tokens(ctx, st, chainID, chunks)
+	if err != nil {
+		return nil, err
 	}
 
-	return out
-}
-
-// sameOrderOfShared reports whether the events that two accounts' orders
-// share are in the same order in both.
-func sameOrderOfShared(a, b string) bool {
-	idsA, idsB := strings.Fields(a), strings.Fields(b)
-
-	inA := make(map[string]int, len(idsA))
-	for _, id := range idsA {
-		inA[id]++
+	out := make(entries, len(tokens))
+	for _, token := range tokens {
+		out[HexAddr(token.GetAddress())] = Text(token, nil)
 	}
 
-	inB := make(map[string]int, len(idsB))
-	for _, id := range idsB {
-		inB[id]++
-	}
-
-	shared := func(ids []string, other map[string]int) []string {
-		out := make([]string, 0, len(ids))
-
-		for _, id := range ids {
-			if other[id] > 0 {
-				out = append(out, id)
-			}
-		}
-
-		return out
-	}
-
-	sharedA, sharedB := shared(idsA, inB), shared(idsB, inA)
-
-	// An id that one side holds more often than the other has no single
-	// place; that is a difference of the event rows.
-	if len(sharedA) != len(sharedB) {
-		return true
-	}
-
-	for i := range sharedA {
-		if sharedA[i] != sharedB[i] {
-			return false
-		}
-	}
-
-	return true
-}
-
-// record files one difference under its table: accepted, implied or
-// unexplained.
-func (c *comparer) record(chainName string, t *StoreTable, diff *Difference) {
-	if t.Table == TableEventOrder {
-		switch {
-		case diff.Kind != DiffChanged:
-			// An account that has events in one store only.
-			t.Implied++
-
-			return
-		case sameOrderOfShared(diff.A[2], diff.B[2]):
-			t.Implied++
-
-			return
-		}
-	}
-
-	if entry := c.cfg.Accepted.Match(chainName, t.Table, diff); entry != nil {
-		if t.Accepted == nil {
-			t.Accepted = make(map[string]int64, 2)
-		}
-
-		t.Accepted[entry.Name]++
-
-		return
-	}
-
-	switch diff.Kind {
-	case DiffChanged:
-		t.Changed++
-	case DiffMissing:
-		t.Missing++
-	case DiffExtra:
-		t.Extra++
-	}
-
-	if len(t.Samples) < 3*c.cfg.Samples {
-		t.Samples = append(t.Samples, diffText(t.Table, diff))
-	}
+	return out, nil
 }

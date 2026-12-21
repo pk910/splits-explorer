@@ -7,12 +7,13 @@ import (
 	"sort"
 
 	"github.com/pk910/splits-explorer/indexer/abi"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
 )
 
 // The contracts of Splits do not store the recipients of a split, only a
-// hash of them. Both functions below rebuild that hash from a stored split,
-// so that it can be compared with what the chain holds.
+// hash of them. Both functions below rebuild that hash from the settings and
+// the members of a stored split, so that it can be compared with what the
+// chain holds.
 
 const (
 	addressSize = 20
@@ -24,13 +25,20 @@ const (
 // allocation that does not fit the contract's integer type.
 var ErrSplitNotHashable = errors.New("verify: split cannot be hashed")
 
-// orderedRecipients returns the recipients in the order the contract hashed
-// them: the order of the arrays in the call, which the store keeps as idx.
-func orderedRecipients(split *spxpb.Split) []*spxpb.Recipient {
-	recipients := append([]*spxpb.Recipient(nil), split.GetRecipients()...)
+// orderedRecipients returns the current members in the order the contract
+// hashed them: the order of the arrays in the call, which the store keeps as
+// the index of a member.
+func orderedRecipients(members []*splitspb.Member) []*splitspb.Member {
+	recipients := make([]*splitspb.Member, 0, len(members))
+
+	for _, member := range members {
+		if !member.GetFormer() {
+			recipients = append(recipients, member)
+		}
+	}
 
 	sort.SliceStable(recipients, func(i, j int) bool {
-		return recipients[i].GetIdx() < recipients[j].GetIdx()
+		return recipients[i].GetIndex() < recipients[j].GetIndex()
 	})
 
 	return recipients
@@ -71,14 +79,14 @@ func addressWord(address []byte) ([]byte, error) {
 // distributorFee (SplitMain._hashSplit). In packed encoding the elements of
 // an array are padded to 32 bytes each and the array has no length prefix;
 // a value that is not in an array takes its own size, so the fee is four
-// bytes. SplitMain requires the accounts in ascending order; the stored idx
+// bytes. SplitMain requires the accounts in ascending order; the stored index
 // is the position in the call and reproduces that order.
-func HashSplitV1(split *spxpb.Split) ([]byte, error) {
-	recipients := orderedRecipients(split)
+func HashSplitV1(split *splitspb.Split, members []*splitspb.Member) ([]byte, error) {
+	recipients := orderedRecipients(members)
 	packed := make([]byte, 0, 2*wordSize*len(recipients)+4)
 
 	for _, recipient := range recipients {
-		encoded, err := addressWord(recipient.GetAccount())
+		encoded, err := addressWord(recipient.GetAddress())
 		if err != nil {
 			return nil, err
 		}
@@ -87,11 +95,11 @@ func HashSplitV1(split *spxpb.Split) ([]byte, error) {
 	}
 
 	for _, recipient := range recipients {
-		if len(recipient.GetOwnership()) > 4 {
+		if len(recipient.GetShare()) > 4 {
 			return nil, fmt.Errorf("%w: allocation wider than uint32", ErrSplitNotHashable)
 		}
 
-		encoded, err := word(recipient.GetOwnership())
+		encoded, err := word(recipient.GetShare())
 		if err != nil {
 			return nil, err
 		}
@@ -123,10 +131,10 @@ func HashSplitV1(split *spxpb.Split) ([]byte, error) {
 // length followed by its elements.
 //
 // The contract checks that totalAllocation is the sum of the allocations
-// before it stores a split, so the sum is used; the dump has no such column.
+// before it stores a split, so the sum is used.
 // v2 does not sort the recipients: they are hashed in the order given.
-func HashSplitV2(split *spxpb.Split) ([]byte, error) {
-	recipients := orderedRecipients(split)
+func HashSplitV2(split *splitspb.Split, members []*splitspb.Member) ([]byte, error) {
+	recipients := orderedRecipients(members)
 	count := uint64(len(recipients))
 
 	incentive := split.GetDistributorFee()
@@ -139,19 +147,19 @@ func HashSplitV2(split *spxpb.Split) ([]byte, error) {
 	allocations := make([]byte, 0, wordSize*len(recipients))
 
 	for _, recipient := range recipients {
-		encoded, err := addressWord(recipient.GetAccount())
+		encoded, err := addressWord(recipient.GetAddress())
 		if err != nil {
 			return nil, err
 		}
 
 		accounts = append(accounts, encoded...)
 
-		if encoded, err = word(recipient.GetOwnership()); err != nil {
+		if encoded, err = word(recipient.GetShare()); err != nil {
 			return nil, err
 		}
 
 		allocations = append(allocations, encoded...)
-		total.Add(total, new(big.Int).SetBytes(recipient.GetOwnership()))
+		total.Add(total, new(big.Int).SetBytes(recipient.GetShare()))
 	}
 
 	if total.BitLen() > 8*wordSize {

@@ -18,13 +18,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pk910/splits-explorer/indexer/abi"
-	"github.com/pk910/splits-explorer/indexer/account"
+	"github.com/pk910/splits-explorer/indexer/catalog"
 	"github.com/pk910/splits-explorer/indexer/chain"
-	"github.com/pk910/splits-explorer/indexer/journal"
-	"github.com/pk910/splits-explorer/indexer/registry"
+	"github.com/pk910/splits-explorer/indexer/files"
+	"github.com/pk910/splits-explorer/indexer/ledger"
 	"github.com/pk910/splits-explorer/indexer/rpc"
 	"github.com/pk910/splits-explorer/indexer/rpc/rpctest"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
+	"github.com/pk910/splits-explorer/indexer/status"
 	"github.com/pk910/splits-explorer/indexer/store"
 )
 
@@ -72,9 +73,9 @@ func (c fakeContracts) Feature(feature chain.Feature) bool {
 
 // world is a store and the chain it is compared with.
 type world struct {
-	t   *testing.T
-	st  store.Store
-	reg *registry.Registry
+	t     *testing.T
+	st    store.Store
+	known *catalog.Catalog
 
 	mu sync.Mutex
 	// history tells whether the node answers reads at the cursor block.
@@ -95,48 +96,66 @@ func newWorld(t *testing.T) *world {
 	require.NoError(t, err)
 
 	return &world{
-		t: t, st: st, reg: registry.New(checkedChainID, 0),
+		t: t, st: st, known: catalog.New(checkedChainID),
 		history: true, maxRange: 10_000,
 		latest: make(map[string][]byte, 16), cursor: make(map[string][]byte, 16),
 	}
 }
 
-// account writes one account into the store.
-func (w *world) account(address []byte, typ spxpb.AccountType, fill func(file *account.File)) {
+type noTokens struct{}
+
+func (noTokens) Token(context.Context, []byte) (*splitspb.Token, error) { return nil, nil } //nolint:nilnil // nothing is known
+
+func (w *world) put(outputs []ledger.Output) {
 	w.t.Helper()
 
-	file := account.New(checkedChainID, address, account.DefaultLimits())
-	file.SetAccount(&spxpb.Account{Type: typ, CreatedBlock: 10})
+	for _, output := range outputs {
+		_, err := w.st.Put(context.Background(), output.Key, output.Body, store.PutOptions{})
+		require.NoError(w.t, err)
+	}
+}
+
+// account writes the files of one address into the store.
+func (w *world) account(address []byte, typ splitspb.AccountType, fill func(file *ledger.Account)) {
+	w.t.Helper()
+
+	file := ledger.New(checkedChainID, address, Reader(w.st))
+	file.SetInfo(&splitspb.Account{Type: typ, CreatedBlock: 10})
 
 	if fill != nil {
 		fill(file)
 	}
 
-	result, err := file.Commit(0)
+	outputs, err := file.Files(context.Background(), noTokens{})
 	require.NoError(w.t, err)
+	w.put(outputs)
 
-	for _, mutation := range result.Mutations {
-		require.NoError(w.t, journal.Apply(context.Background(), w.st, mutation, 0))
-	}
-
-	if typ != spxpb.AccountType_ACCOUNT_TYPE_USER {
-		require.NoError(w.t, w.reg.AddContract(&spxpb.Contract{Address: address, Type: typ, CreatedBlock: 10}))
+	if typ != splitspb.AccountType_ACCOUNT_TYPE_USER {
+		w.known.AddContract(&splitspb.Contract{Address: address, Type: typ, CreatedBlock: 10})
 	}
 }
 
-// seal writes the registry and the cursor.
+// seal writes the catalog and the cursor.
 func (w *world) seal() {
 	w.t.Helper()
 
-	mutations, err := w.reg.Commit(0)
+	outputs, err := w.known.Files()
+	require.NoError(w.t, err)
+	w.put(outputs)
+
+	cursor, err := status.EncodeCursor(&status.Cursor{Block: testCursor, Catalog: w.known.Size()})
 	require.NoError(w.t, err)
 
-	for _, mutation := range mutations {
-		require.NoError(w.t, journal.Apply(context.Background(), w.st, mutation, 0))
-	}
+	_, err = w.st.Put(context.Background(), files.CursorKey(checkedChainID), cursor, store.PutOptions{})
+	require.NoError(w.t, err)
+}
 
-	require.NoError(w.t, registry.WriteCursor(context.Background(), w.st, checkedChainID,
-		&registry.Cursor{Block: testCursor}))
+// setSplit gives a split its settings and members.
+func setSplit(t *testing.T, file *ledger.Account, split *storedSplit) {
+	t.Helper()
+
+	file.SetContract(split.settings())
+	require.NoError(t, file.SetMembers(context.Background(), split.Recipients))
 }
 
 func readKey(to, data []byte) string {
@@ -322,7 +341,7 @@ func (w *world) check(opts ChainOptions, contracts chain.Contracts) (*ChainRepor
 	return report, server
 }
 
-func recipients(accounts ...[]byte) []*spxpb.Recipient {
+func recipients(accounts ...[]byte) []*splitspb.Member {
 	// SplitMain wants ascending accounts.
 	sorted := append([][]byte(nil), accounts...)
 	for i := range sorted {
@@ -333,33 +352,42 @@ func recipients(accounts ...[]byte) []*spxpb.Recipient {
 		}
 	}
 
-	out := make([]*spxpb.Recipient, 0, len(sorted))
+	out := make([]*splitspb.Member, 0, len(sorted))
 	for i, address := range sorted {
-		out = append(out, &spxpb.Recipient{
-			Account: address, Idx: uint32(i), Ownership: account.AmountBytes(big.NewInt(1_000_000 / int64(len(sorted)))),
+		out = append(out, &splitspb.Member{
+			Address: address, Index: uint32(i), Share: big.NewInt(1_000_000 / int64(len(sorted))).Bytes(),
 		})
 	}
 
 	return out
 }
 
-func balanceOf(file *account.File, contract, token []byte, amount int64) {
-	file.SetAmount(spxpb.TokenAmountKind_TOKEN_AMOUNT_KIND_BALANCE, contract, token, big.NewInt(amount))
+// balanceOf sets what an address holds inside SplitMain or the warehouse.
+func balanceOf(file *ledger.Account, contract, token []byte, amount int64) {
+	_ = file.UpdateTotal(context.Background(), token, 10, func(total *splitspb.Total) {
+		value, negative := ledger.Unsigned(big.NewInt(amount))
+
+		if bytes.Equal(contract, testSplitMain) {
+			total.SplitMainBalance, total.SplitMainBalanceNegative = value, negative
+		} else {
+			total.WarehouseBalance, total.WarehouseBalanceNegative = value, negative
+		}
+	})
 }
 
-func hashV1(t *testing.T, split *spxpb.Split) []byte {
+func hashV1(t *testing.T, split *storedSplit) []byte {
 	t.Helper()
 
-	hash, err := HashSplitV1(split)
+	hash, err := storedV1(split)
 	require.NoError(t, err)
 
 	return hash
 }
 
-func hashV2(t *testing.T, split *spxpb.Split) []byte {
+func hashV2(t *testing.T, split *storedSplit) []byte {
 	t.Helper()
 
-	hash, err := HashSplitV2(split)
+	hash, err := storedV2(split)
 	require.NoError(t, err)
 
 	return hash
@@ -386,13 +414,12 @@ func withdrawalData(ethAmount int64, tokens [][]byte, amounts []int64) []byte {
 	return out
 }
 
-func pairs(values ...string) []*spxpb.KeyValue {
-	out := make([]*spxpb.KeyValue, 0, len(values)/2)
-	for i := 0; i+1 < len(values); i += 2 {
-		out = append(out, &spxpb.KeyValue{Key: values[i], Value: values[i+1]})
+// received returns a line of what an address received from a split.
+func received(file *ledger.Account, kind splitspb.EventKind, block uint64, split, token []byte, amount int64) *splitspb.Line {
+	return &splitspb.Line{
+		Kind: kind, Block: block, Contract: split,
+		Amounts: []*splitspb.TokenAmount{{Token: file.Token(token), Amount: big.NewInt(amount).Bytes()}},
 	}
-
-	return out
 }
 
 // The accounts of the standard world, by what is expected of them.
@@ -421,48 +448,48 @@ func standardWorld(t *testing.T) *world {
 	other := testAddress("somebody")
 
 	// Splits v1.
-	plain := &spxpb.Split{Recipients: recipients(userEqual, userPaid, other)}
-	w.account(splitEqual, spxpb.AccountType_ACCOUNT_TYPE_SPLIT, func(file *account.File) {
-		file.SetSplit(plain)
+	plain := &storedSplit{Recipients: recipients(userEqual, userPaid, other)}
+	w.account(splitEqual, splitspb.AccountType_ACCOUNT_TYPE_SPLIT, func(file *ledger.Account) {
+		setSplit(t, file, plain)
 		// The split's own balance in SplitMain is not comparable.
 		balanceOf(file, testSplitMain, testETH, 1)
 	})
 	w.answer(testSplitMain, fnGetHash, []any{splitEqual}, hashV1(t, plain), nil)
 
-	before := &spxpb.Split{Recipients: recipients(userEqual, other), DistributorFee: []byte{0x27, 0x10}}
-	after := &spxpb.Split{Recipients: recipients(userEqual, userWrong)}
-	w.account(splitUpdated, spxpb.AccountType_ACCOUNT_TYPE_SPLIT, func(file *account.File) {
-		file.SetSplit(before)
+	before := &storedSplit{Recipients: recipients(userEqual, other), DistributorFee: []byte{0x27, 0x10}}
+	after := &storedSplit{Recipients: recipients(userEqual, userWrong)}
+	w.account(splitUpdated, splitspb.AccountType_ACCOUNT_TYPE_SPLIT, func(file *ledger.Account) {
+		setSplit(t, file, before)
 	})
 	w.answer(testSplitMain, fnGetHash, []any{splitUpdated}, hashV1(t, after), hashV1(t, before))
 	w.emit(testCursor+5, testSplitMain, nil, topicsSplitV1[3], addressTopic(splitUpdated))
 
-	w.account(splitUnknown, spxpb.AccountType_ACCOUNT_TYPE_SPLIT, func(file *account.File) {
-		file.SetSplit(&spxpb.Split{RecipientsUnknown: true})
+	w.account(splitUnknown, splitspb.AccountType_ACCOUNT_TYPE_SPLIT, func(file *ledger.Account) {
+		setSplit(t, file, &storedSplit{RecipientsUnknown: true})
 	})
 
-	w.account(splitWrong, spxpb.AccountType_ACCOUNT_TYPE_SPLIT, func(file *account.File) {
-		file.SetSplit(&spxpb.Split{Recipients: recipients(userEqual, other)})
+	w.account(splitWrong, splitspb.AccountType_ACCOUNT_TYPE_SPLIT, func(file *ledger.Account) {
+		setSplit(t, file, &storedSplit{Recipients: recipients(userEqual, other)})
 	})
 	w.answer(testSplitMain, fnGetHash, []any{splitWrong}, hashV1(t, after), nil)
 	// An update of another split must not explain this one.
 	w.emit(testCursor+6, testSplitMain, nil, topicsSplitV1[1], addressTopic(other))
 
 	// Splits v2.
-	pull := &spxpb.Split{Recipients: recipients(userEqual, other), DistributorFee: []byte{0x64}}
-	w.account(walletEqual, spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2, func(file *account.File) {
-		file.SetSplit(pull)
+	pull := &storedSplit{Recipients: recipients(userEqual, other), DistributorFee: []byte{0x64}}
+	w.account(walletEqual, splitspb.AccountType_ACCOUNT_TYPE_SPLIT_V2, func(file *ledger.Account) {
+		setSplit(t, file, pull)
 	})
 	w.answer(walletEqual, fnSplitHash, nil, hashV2(t, pull), nil)
 
-	w.account(walletUpdated, spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2O2, func(file *account.File) {
-		file.SetSplit(pull)
+	w.account(walletUpdated, splitspb.AccountType_ACCOUNT_TYPE_SPLIT_V2O2, func(file *ledger.Account) {
+		setSplit(t, file, pull)
 	})
 	w.answer(walletUpdated, fnSplitHash, nil, hashV2(t, after), hashV2(t, pull))
 	w.emit(testLatest, walletUpdated, nil, topicSplitUpdated)
 
 	// Balances in SplitMain.
-	w.account(userEqual, spxpb.AccountType_ACCOUNT_TYPE_USER, func(file *account.File) {
+	w.account(userEqual, splitspb.AccountType_ACCOUNT_TYPE_USER, func(file *ledger.Account) {
 		balanceOf(file, testSplitMain, testETH, 500)
 		balanceOf(file, testSplitMain, testToken, 1)
 		balanceOf(file, testWarehouse, testToken, 77)
@@ -471,7 +498,7 @@ func standardWorld(t *testing.T) *world {
 	w.splitMainBalance(userEqual, testToken, wordOf(1), nil)
 	w.warehouseBalance(userEqual, testToken, wordOf(77), nil)
 
-	w.account(userWithdrew, spxpb.AccountType_ACCOUNT_TYPE_USER, func(file *account.File) {
+	w.account(userWithdrew, splitspb.AccountType_ACCOUNT_TYPE_USER, func(file *ledger.Account) {
 		balanceOf(file, testSplitMain, testETH, 40)
 		balanceOf(file, testSplitMain, testToken, 900)
 	})
@@ -480,18 +507,18 @@ func standardWorld(t *testing.T) *world {
 	w.emit(testCursor+1, testSplitMain, withdrawalData(0, [][]byte{testToken}, []int64{899}),
 		eventWithdrawal.Topic, addressTopic(userWithdrew))
 
-	w.account(userPaid, spxpb.AccountType_ACCOUNT_TYPE_USER, func(file *account.File) {
+	w.account(userPaid, splitspb.AccountType_ACCOUNT_TYPE_USER, func(file *ledger.Account) {
 		balanceOf(file, testSplitMain, testToken, 10)
-		file.AddRelation(&spxpb.Relation{
-			Role: spxpb.Role_ROLE_RECIPIENT, Contract: splitEqual, SinceBlock: 10, Idx: 1,
-			Ownership: []byte{1},
+		file.AddRelation(&splitspb.Relation{
+			Role: splitspb.Role_ROLE_RECIPIENT, Contract: splitEqual, SinceBlock: 10, Index: 1,
+			ContractType: splitspb.AccountType_ACCOUNT_TYPE_SPLIT, Share: []byte{1},
 		})
 	})
 	w.splitMainBalance(userPaid, testToken, wordOf(60), wordOf(10))
 	w.emit(testCursor+300, testSplitMain, wordOf(150), topicDistributeERC20,
 		addressTopic(splitEqual), addressTopic(testToken), addressTopic(other))
 
-	w.account(userFee, spxpb.AccountType_ACCOUNT_TYPE_USER, func(file *account.File) {
+	w.account(userFee, splitspb.AccountType_ACCOUNT_TYPE_USER, func(file *ledger.Account) {
 		balanceOf(file, testSplitMain, testETH, 3)
 	})
 	w.splitMainBalance(userFee, testETH, wordOf(8), wordOf(3))
@@ -500,45 +527,37 @@ func standardWorld(t *testing.T) *world {
 
 	// The subgraph set the ETH balance to 1 on a withdrawal of the token
 	// only; SplitMain still holds what the two distributions paid.
-	w.account(userQuirk, spxpb.AccountType_ACCOUNT_TYPE_USER, func(file *account.File) {
+	w.account(userQuirk, splitspb.AccountType_ACCOUNT_TYPE_USER, func(file *ledger.Account) {
 		balanceOf(file, testSplitMain, testETH, 31)
 
-		events := []*spxpb.Event{
+		lines := []*splitspb.Line{
+			received(file, splitspb.EventKind_EVENT_KIND_DISTRIBUTION_RECEIVED, 20, splitEqual, testETH, 70),
+			// A v2 split pays into the warehouse, not into SplitMain.
+			received(file, splitspb.EventKind_EVENT_KIND_DISTRIBUTION_RECEIVED, 21, walletEqual, testETH, 5000),
 			{
-				Type: spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECEIVE_DISTRIBUTION, Block: 20,
-				UpstreamAccount: splitEqual, Data: pairs("token", HexAddr(testETH), "amount", "70"),
-			},
-			{
-				// A v2 split pays into the warehouse, not into SplitMain.
-				Type: spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECEIVE_DISTRIBUTION, Block: 21,
-				UpstreamAccount: walletEqual, Data: pairs("token", HexAddr(testETH), "amount", "5000"),
-			},
-			{
-				Type: spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_WITHDRAWAL, Block: 30,
-				Children: []*spxpb.Event{
-					{Data: pairs("token", HexAddr(testETH), "amount", "0")},
-					{Data: pairs("token", HexAddr(testToken), "amount", "12")},
+				Kind: splitspb.EventKind_EVENT_KIND_WITHDRAWAL, Block: 30, Count: 2,
+				Amounts: []*splitspb.TokenAmount{
+					{Token: file.Token(testETH)},
+					{Token: file.Token(testToken), Amount: []byte{12}},
 				},
 			},
-			{
-				Type: spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_DISTRIBUTE_DISTRIBUTION, Block: 40,
-				UpstreamAccount: splitEqual, Data: pairs("token", HexAddr(testETH), "amount", "30"),
-			},
+			received(file, splitspb.EventKind_EVENT_KIND_DISTRIBUTION_FEE_RECEIVED, 40, splitEqual, testETH, 30),
 		}
 
-		for _, event := range events {
-			require.NoError(t, file.Emit(event))
+		for _, line := range lines {
+			_, err := file.Append(context.Background(), line, nil)
+			require.NoError(t, err)
 		}
 	})
 	w.splitMainBalance(userQuirk, testETH, wordOf(100), nil)
 
-	w.account(userWrong, spxpb.AccountType_ACCOUNT_TYPE_USER, func(file *account.File) {
+	w.account(userWrong, splitspb.AccountType_ACCOUNT_TYPE_USER, func(file *ledger.Account) {
 		balanceOf(file, testSplitMain, testETH, 5)
 	})
 	w.splitMainBalance(userWrong, testETH, wordOf(7), nil)
 
 	// Balances in the warehouse.
-	w.account(userTransfer, spxpb.AccountType_ACCOUNT_TYPE_USER, func(file *account.File) {
+	w.account(userTransfer, splitspb.AccountType_ACCOUNT_TYPE_USER, func(file *ledger.Account) {
 		balanceOf(file, testWarehouse, testToken, 20)
 		balanceOf(file, testWarehouse, testETH, 9)
 	})
@@ -547,7 +566,7 @@ func standardWorld(t *testing.T) *world {
 	w.emit(testCursor+700, testWarehouse, wordOf(25), topicWarehouseXfr,
 		addressTopic(other), addressTopic(userTransfer), addressTopic(testToken))
 
-	w.account(userWrongHouse, spxpb.AccountType_ACCOUNT_TYPE_USER, func(file *account.File) {
+	w.account(userWrongHouse, splitspb.AccountType_ACCOUNT_TYPE_USER, func(file *ledger.Account) {
 		balanceOf(file, testWarehouse, testToken, 20)
 	})
 	w.warehouseBalance(userWrongHouse, testToken, wordOf(19), nil)
@@ -556,7 +575,7 @@ func standardWorld(t *testing.T) *world {
 		addressTopic(userWrongHouse), addressTopic(other), addressTopic(testETH))
 
 	// The zero address's warehouse entry is the negated supply.
-	w.account(testETH, spxpb.AccountType_ACCOUNT_TYPE_USER, func(file *account.File) {
+	w.account(testETH, splitspb.AccountType_ACCOUNT_TYPE_USER, func(file *ledger.Account) {
 		balanceOf(file, testWarehouse, testToken, -161)
 	})
 
@@ -682,7 +701,7 @@ func TestChainKnownDifferenceNotOnEthereum(t *testing.T) {
 	for _, item := range report.Cases {
 		if bytes.Equal(item.Address, userQuirk) {
 			assert.Equal(t, OutcomeUnexplained, item.Outcome)
-			assert.Contains(t, item.Note, "a replay of the account's stored events gives the chain's value")
+			assert.Contains(t, item.Note, "a replay of the account's log gives the chain's value")
 		}
 	}
 }
@@ -764,7 +783,7 @@ func TestChainNeedsCursor(t *testing.T) {
 
 	_, err := Chain(context.Background(), log, w.st, chain.Info{Name: "test", ID: checkedChainID},
 		fakeContracts{}, nil, ChainOptions{})
-	require.ErrorIs(t, err, store.ErrNotFound)
+	require.ErrorIs(t, err, ErrNoCursor)
 }
 
 func TestWithdrew(t *testing.T) {
@@ -795,19 +814,17 @@ func TestWithdrew(t *testing.T) {
 	}
 }
 
-// A split of the registry without a usable split record has no hash; it is
-// reported, never passed.
+// A followed split without usable settings has no hash; it is reported,
+// never passed.
 func TestChainSplitWithoutHash(t *testing.T) {
 	w := newWorld(t)
 
 	missing := testAddress("registered, no account")
 	impossible := testAddress("recipient with a short address")
 
-	require.NoError(t, w.reg.AddContract(&spxpb.Contract{
-		Address: missing, Type: spxpb.AccountType_ACCOUNT_TYPE_SPLIT,
-	}))
-	w.account(impossible, spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2, func(file *account.File) {
-		file.SetSplit(&spxpb.Split{Recipients: []*spxpb.Recipient{{Account: []byte{1, 2}}}})
+	w.known.AddContract(&splitspb.Contract{Address: missing, Type: splitspb.AccountType_ACCOUNT_TYPE_SPLIT})
+	w.account(impossible, splitspb.AccountType_ACCOUNT_TYPE_SPLIT_V2, func(file *ledger.Account) {
+		setSplit(t, file, &storedSplit{Recipients: []*splitspb.Member{{Address: []byte{1, 2}}}})
 	})
 	w.answer(testSplitMain, fnGetHash, []any{missing}, wordOf(0), nil)
 	w.answer(impossible, fnSplitHash, nil, wordOf(99), nil)
@@ -820,7 +837,7 @@ func TestChainSplitWithoutHash(t *testing.T) {
 
 	for _, item := range report.Cases {
 		if bytes.Equal(item.Address, missing) {
-			assert.Equal(t, "(no split record)", item.Stored)
+			assert.Equal(t, "(no split settings)", item.Stored)
 		} else {
 			assert.Contains(t, item.Stored, "split cannot be hashed")
 		}
@@ -843,29 +860,30 @@ func TestChainDumpDefect(t *testing.T) {
 	elsewhere := testAddress("wrong for another reason")
 	split := testAddress("a split")
 
-	record := &spxpb.Split{Recipients: recipients(tooLow, elsewhere)}
-	w.account(split, spxpb.AccountType_ACCOUNT_TYPE_SPLIT, func(file *account.File) {
-		file.SetSplit(record)
+	record := &storedSplit{Recipients: recipients(tooLow, elsewhere)}
+	w.account(split, splitspb.AccountType_ACCOUNT_TYPE_SPLIT, func(file *ledger.Account) {
+		setSplit(t, file, record)
 	})
 	w.answer(testSplitMain, fnGetHash, []any{split}, hashV1(t, record), nil)
 
-	w.account(notUpdated, spxpb.AccountType_ACCOUNT_TYPE_SPLIT, func(file *account.File) {
-		file.SetSplit(record)
+	w.account(notUpdated, splitspb.AccountType_ACCOUNT_TYPE_SPLIT, func(file *ledger.Account) {
+		setSplit(t, file, record)
 	})
 	w.answer(testSplitMain, fnGetHash, []any{notUpdated}, wordOf(5), nil)
 	w.emit(700, testSplitMain, nil, topicsSplitV1[1], addressTopic(notUpdated))
 
-	w.account(tooHigh, spxpb.AccountType_ACCOUNT_TYPE_USER, func(file *account.File) {
+	w.account(tooHigh, splitspb.AccountType_ACCOUNT_TYPE_USER, func(file *ledger.Account) {
 		balanceOf(file, testSplitMain, testETH, 900)
 	})
 	w.splitMainBalance(tooHigh, testETH, wordOf(1), nil)
 	w.emit(510, testSplitMain, withdrawalData(899, nil, nil),
 		eventWithdrawal.Topic, addressTopic(tooHigh))
 
-	w.account(tooLow, spxpb.AccountType_ACCOUNT_TYPE_USER, func(file *account.File) {
+	w.account(tooLow, splitspb.AccountType_ACCOUNT_TYPE_USER, func(file *ledger.Account) {
 		balanceOf(file, testSplitMain, testToken, 10)
-		file.AddRelation(&spxpb.Relation{
-			Role: spxpb.Role_ROLE_RECIPIENT, Contract: split, SinceBlock: 10, Ownership: []byte{1},
+		file.AddRelation(&splitspb.Relation{
+			Role: splitspb.Role_ROLE_RECIPIENT, Contract: split, SinceBlock: 10, Share: []byte{1},
+			ContractType: splitspb.AccountType_ACCOUNT_TYPE_SPLIT,
 		})
 	})
 	w.splitMainBalance(tooLow, testToken, wordOf(60), nil)
@@ -873,7 +891,7 @@ func TestChainDumpDefect(t *testing.T) {
 		addressTopic(split), addressTopic(testToken), addressTopic(testETH))
 
 	// A withdrawal outside the lost blocks explains nothing.
-	w.account(elsewhere, spxpb.AccountType_ACCOUNT_TYPE_USER, func(file *account.File) {
+	w.account(elsewhere, splitspb.AccountType_ACCOUNT_TYPE_USER, func(file *ledger.Account) {
 		balanceOf(file, testSplitMain, testETH, 900)
 	})
 	w.splitMainBalance(elsewhere, testETH, wordOf(1), nil)

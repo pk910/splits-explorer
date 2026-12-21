@@ -3,317 +3,376 @@ package verify
 import (
 	"bytes"
 	"context"
+	"io"
 	"testing"
 
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
-	"github.com/pk910/splits-explorer/indexer/account"
-	"github.com/pk910/splits-explorer/indexer/feed"
-	"github.com/pk910/splits-explorer/indexer/journal"
-	"github.com/pk910/splits-explorer/indexer/registry"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/catalog"
+	"github.com/pk910/splits-explorer/indexer/files"
+	"github.com/pk910/splits-explorer/indexer/ledger"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
+	"github.com/pk910/splits-explorer/indexer/status"
 	"github.com/pk910/splits-explorer/indexer/store"
 )
 
-const testChainID = 100 // xdai
+// comparedChain is xdai: a chain the chain table knows.
+const comparedChain = 100
 
-type testEvent struct {
-	block, logIndex uint64
-	prefix          string
+type symbols map[string]string
+
+func (s symbols) Token(_ context.Context, address []byte) (*splitspb.Token, error) {
+	symbol, ok := s[string(address)]
+	if !ok {
+		return nil, nil //nolint:nilnil // nothing is known about the token
+	}
+
+	return &splitspb.Token{Address: address, Symbol: &symbol}, nil
 }
 
-type testAccount struct {
-	address     byte
-	latestBlock uint64
-	events      []testEvent
+// builtStore writes a small chain: a split with members, a user with
+// totals, relations and a log, a feed, a catalog and the cursor. change
+// alters the content before it is written.
+type builtStore struct {
+	t  *testing.T
+	st store.Store
+	// tokenOrder is the order in which the user's account meets its tokens.
+	tokenOrder [][]byte
+	lines      int
+	relations  int
+	members    []*splitspb.Member
+	block      uint64
+	symbol     string
+	skipUser   bool
 }
 
-// buildStore writes a small chain: the given accounts and a cursor.
-func buildStore(t *testing.T, cursorBlock uint64, accounts []testAccount) store.Store {
+var (
+	comparedSplit = testAddress("compared split")
+	comparedUser  = testAddress("compared user")
+	tokenA        = testAddress("token a")
+	tokenB        = testAddress("token b")
+)
+
+func defaultStore(t *testing.T) *builtStore {
 	t.Helper()
-
-	ctx := context.Background()
 
 	st, err := store.NewFS(t.TempDir())
 	require.NoError(t, err)
 
-	for _, acct := range accounts {
-		address := bytes.Repeat([]byte{acct.address}, 20)
-		file := account.New(testChainID, address, account.DefaultLimits())
-
-		file.SetAccount(&spxpb.Account{
-			Type: spxpb.AccountType_ACCOUNT_TYPE_USER, CreatedBlock: 1, LatestBlock: acct.latestBlock,
-		})
-
-		for _, event := range acct.events {
-			// EmitEncoded keeps the order given here; Emit would sort.
-			encoded, err := marshalEvent(&spxpb.Event{
-				Type:  spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_DISTRIBUTION,
-				Block: event.block, Timestamp: event.block, LogIndex: event.logIndex,
-				IdPrefix: event.prefix, TxHash: bytes.Repeat([]byte{byte(event.block)}, 32),
-			})
-			require.NoError(t, err)
-
-			file.EmitEncoded(encoded)
-		}
-
-		result, err := file.Commit(1)
-		require.NoError(t, err)
-
-		for _, mutation := range result.Mutations {
-			require.NoError(t, journal.Apply(ctx, st, mutation, 1))
-		}
+	return &builtStore{
+		t: t, st: st, tokenOrder: [][]byte{tokenA, tokenB}, lines: 300, relations: 30, block: 900, symbol: "AAA",
+		members: []*splitspb.Member{
+			{Address: comparedUser, Type: splitspb.AccountType_ACCOUNT_TYPE_USER, Share: []byte{60}},
+			{Address: testAddress("other member"), Share: []byte{40}, Index: 1},
+		},
 	}
-
-	require.NoError(t, registry.WriteCursor(ctx, st, testChainID,
-		&registry.Cursor{Block: cursorBlock, Batch: 7, BlockTime: cursorBlock * 5}))
-
-	return st
 }
 
-func compare(t *testing.T, a, b store.Store, accepted *Accepted) *StoresResult {
+func (b *builtStore) put(outputs []ledger.Output) {
+	b.t.Helper()
+
+	for _, output := range outputs {
+		_, err := b.st.Put(context.Background(), output.Key, output.Body, store.PutOptions{})
+		require.NoError(b.t, err)
+	}
+}
+
+func (b *builtStore) write() store.Store {
+	b.t.Helper()
+
+	ctx := context.Background()
+	tokens := symbols{string(tokenA): b.symbol}
+
+	split := ledger.New(comparedChain, comparedSplit, Reader(b.st))
+	split.SetInfo(&splitspb.Account{Type: splitspb.AccountType_ACCOUNT_TYPE_SPLIT, CreatedBlock: 5})
+	split.SetContract(&splitspb.Split{DistributorFee: []byte{1}, TotalAllocation: []byte{100}})
+	require.NoError(b.t, split.SetMembers(ctx, b.members))
+
+	feed, err := ledger.LoadFeed(ctx, Reader(b.st), comparedChain)
+	require.NoError(b.t, err)
+
+	for n := range 120 {
+		line := &splitspb.Line{
+			Kind: splitspb.EventKind_EVENT_KIND_DISTRIBUTION, Block: uint64(10 + n), LogIndex: 1,
+			Amounts: []*splitspb.TokenAmount{{Token: split.Token(tokenA), Amount: []byte{byte(n + 1)}}},
+		}
+
+		detail := &splitspb.Detail{Body: &splitspb.Detail_Distribution{Distribution: &splitspb.Distribution{
+			Payments: []*splitspb.Distribution_Payment{{Recipient: comparedUser, Amount: []byte{byte(n + 1)}}},
+		}}}
+
+		_, err := split.Append(ctx, line, detail)
+		require.NoError(b.t, err)
+		require.NoError(b.t, feed.Append(ctx, split, line))
+	}
+
+	outputs, err := split.Files(ctx, tokens)
+	require.NoError(b.t, err)
+	b.put(outputs)
+
+	outputs, err = feed.Files(ctx, tokens)
+	require.NoError(b.t, err)
+	b.put(outputs)
+
+	if !b.skipUser {
+		user := ledger.New(comparedChain, comparedUser, Reader(b.st))
+
+		for _, token := range b.tokenOrder {
+			user.Token(token)
+		}
+
+		require.NoError(b.t, user.UpdateTotal(ctx, tokenA, 7, func(total *splitspb.Total) { total.Earned = []byte{9} }))
+		require.NoError(b.t, user.UpdateTotal(ctx, tokenB, 8, func(total *splitspb.Total) {
+			total.WarehouseBalance, total.WarehouseBalanceNegative = []byte{3}, true
+		}))
+
+		for n := range b.relations {
+			user.AddRelation(&splitspb.Relation{
+				Contract: testAddress("contract " + number(uint64(n))), Role: splitspb.Role_ROLE_RECIPIENT,
+				SinceBlock: uint64(n), Share: []byte{1}, ShareTotal: []byte{2},
+			})
+		}
+
+		for n := range b.lines {
+			token := tokenA
+			if n%2 == 1 {
+				token = tokenB
+			}
+
+			_, err := user.Append(ctx, &splitspb.Line{
+				Kind: splitspb.EventKind_EVENT_KIND_DISTRIBUTION_RECEIVED, Block: uint64(10 + n),
+				Contract: comparedSplit,
+				Amounts:  []*splitspb.TokenAmount{{Token: user.Token(token), Amount: []byte{byte(n%200 + 1)}}},
+			}, nil)
+			require.NoError(b.t, err)
+		}
+
+		outputs, err = user.Files(ctx, tokens)
+		require.NoError(b.t, err)
+		b.put(outputs)
+	}
+
+	known := catalog.New(comparedChain)
+	known.AddContract(&splitspb.Contract{
+		Address: comparedSplit, Type: splitspb.AccountType_ACCOUNT_TYPE_SPLIT, CreatedBlock: 5,
+	})
+	known.SetToken(&splitspb.Token{Address: tokenA, Symbol: &b.symbol})
+
+	outputs, err = known.Files()
+	require.NoError(b.t, err)
+	b.put(outputs)
+
+	cursor, err := status.EncodeCursor(&status.Cursor{Block: b.block, Catalog: known.Size()})
+	require.NoError(b.t, err)
+
+	_, err = b.st.Put(ctx, files.CursorKey(comparedChain), cursor, store.PutOptions{})
+	require.NoError(b.t, err)
+
+	state, err := status.Encode([]status.Chain{{ID: comparedChain, Name: "xdai", Block: b.block}})
+	require.NoError(b.t, err)
+
+	_, err = b.st.Put(ctx, files.StatusKey, state, store.PutOptions{})
+	require.NoError(b.t, err)
+
+	return b.st
+}
+
+func compare(t *testing.T, a, b store.Store, chains ...string) *StoresResult {
 	t.Helper()
 
 	log := logrus.New()
-	log.SetLevel(logrus.WarnLevel)
+	log.SetOutput(io.Discard)
 
-	result, err := NewComparer(log, &StoresConfig{
-		Chains: []string{"xdai"}, EventsA: account.DefaultEventPolicy(),
-		EventsB: account.DefaultEventPolicy(), Accepted: accepted,
-	}, a, b).Compare(context.Background())
+	result, err := NewComparer(log, &StoresConfig{Chains: chains, Workers: 3, Samples: 2}, a, b).
+		Compare(context.Background())
 	require.NoError(t, err)
-	require.Len(t, result.Chains, 1)
 
 	return result
 }
 
-func tableOf(t *testing.T, result *StoresResult, name string) *StoreTable {
+func partOf(t *testing.T, result *StoresResult, name string) *Part {
 	t.Helper()
 
-	for _, table := range result.Chains[0].Tables {
-		if table.Table == name {
-			return table
+	require.Len(t, result.Chains, 1)
+
+	for _, part := range result.Chains[0].Parts {
+		if part.Name == name {
+			return part
 		}
 	}
 
-	t.Fatalf("no table %s", name)
+	require.Fail(t, "no part "+name)
 
 	return nil
 }
 
-func TestStoresEqual(t *testing.T) {
-	accounts := []testAccount{
-		{address: 1, latestBlock: 10, events: []testEvent{{5, 1, "de"}, {10, 2, "de"}}},
-		{address: 2, latestBlock: 4},
+func TestStoresWithTheSameContentAreEqual(t *testing.T) {
+	a := defaultStore(t).write()
+
+	// The same content with the tokens met in another order.
+	other := defaultStore(t)
+	other.tokenOrder = [][]byte{tokenB, tokenA}
+	b := other.write()
+
+	result := compare(t, a, b)
+	require.True(t, result.OK())
+
+	chain := result.Chains[0]
+	assert.Equal(t, "xdai", chain.Chain)
+	assert.Equal(t, int64(2), chain.AddressesA)
+	assert.True(t, chain.CursorOK())
+
+	want := map[string]int64{
+		PartAccount: 1, PartSettings: 1, PartTotals: 2, PartMembers: 2, PartRelations: 30,
+		PartLines: 420, PartDetails: 120, PartFeed: 120, PartContracts: 1, PartTokens: 1,
 	}
 
-	result := compare(t, buildStore(t, 50, accounts), buildStore(t, 50, accounts), nil)
-	assert.True(t, result.OK())
+	require.Len(t, chain.Parts, len(want))
 
-	events := tableOf(t, result, TableEvents)
-	assert.Equal(t, int64(2), events.RowsA)
-	assert.Equal(t, int64(2), events.Equal)
+	for _, part := range chain.Parts {
+		assert.Equal(t, want[part.Name], part.Equal, part.Name)
+		assert.Zero(t, part.Different(), part.Name)
+	}
 
-	var text bytes.Buffer
-
-	require.NoError(t, result.WriteText(&text))
-	assert.Contains(t, text.String(), "verify stores: PASS")
-	assert.Contains(t, text.String(), "blockTime 250")
+	var out bytes.Buffer
+	require.NoError(t, result.WriteText(&out))
+	assert.Contains(t, out.String(), "== xdai (chain 100): PASS ==")
+	assert.Contains(t, out.String(), "lines               420")
 }
 
-func TestStoresDiffer(t *testing.T) {
-	reference := buildStore(t, 50, []testAccount{
-		{address: 1, latestBlock: 10, events: []testEvent{{5, 1, "de"}, {10, 2, "de"}}},
-		{address: 2, latestBlock: 4},
-		{address: 3, latestBlock: 4},
-	})
-	tested := buildStore(t, 50, []testAccount{
-		// Another latest block; one event missing, one extra.
-		{address: 1, latestBlock: 11, events: []testEvent{{5, 1, "de"}, {11, 0, "de"}}},
-		{address: 2, latestBlock: 4},
-		// Account 3 is missing, account 4 is extra.
-		{address: 4, latestBlock: 4},
-	})
+func TestStoresDifferences(t *testing.T) {
+	reference := defaultStore(t).write()
 
-	result := compare(t, tested, reference, nil)
-	assert.False(t, result.OK())
-	assert.True(t, result.Chains[0].CursorOK())
-
-	accounts := tableOf(t, result, "accounts")
-	assert.Equal(t, int64(1), accounts.Equal)
-	assert.Equal(t, int64(1), accounts.Changed)
-	assert.Equal(t, int64(1), accounts.Missing)
-	assert.Equal(t, int64(1), accounts.Extra)
-	require.NotEmpty(t, accounts.Samples)
-	assert.Contains(t, accounts.Samples[0], "latest_block: a=11 b=10")
-
-	events := tableOf(t, result, TableEvents)
-	assert.Equal(t, int64(1), events.Equal)
-	assert.Equal(t, int64(1), events.Missing)
-	assert.Equal(t, int64(1), events.Extra)
-
-	// The order differs only because the events do.
-	order := tableOf(t, result, TableEventOrder)
-	assert.True(t, order.OK())
-	assert.Equal(t, int64(1), order.Implied)
-
-	// The same differences, explained.
-	accepted, err := parseAccepted([]byte(`accepted:
-  - name: latest-block
-    reason: a test entry that explains the latest block of account one in this test
-    table: accounts
-    difference: changed
-    columns: [latest_block]
-    ids: ["0x0101010101010101010101010101010101010101"]
-    a: {latest_block: "11"}
-  - name: lost-account
-    reason: a test entry that explains the account that only the reference holds
-    chains: [xdai]
-    table: accounts
-    difference: missing
-    where: {latest_block: "4", type: user}
-  - name: wrong-chain
-    reason: a test entry for another chain, which must not match anything here
-    chains: [bsc]
-    table: accounts
-    difference: extra
-    where: {type: user}
-`))
-	require.NoError(t, err)
-
-	result = compare(t, tested, reference, accepted)
-	assert.False(t, result.OK())
-
-	accounts = tableOf(t, result, "accounts")
-	assert.Equal(t, int64(0), accounts.Changed)
-	assert.Equal(t, int64(0), accounts.Missing)
-	assert.Equal(t, int64(1), accounts.Extra)
-	assert.Equal(t, map[string]int64{"latest-block": 1, "lost-account": 1}, accounts.Accepted)
-}
-
-func TestStoresEventOrderAndCursor(t *testing.T) {
-	reference := buildStore(t, 50, []testAccount{
-		{address: 1, latestBlock: 10, events: []testEvent{{5, 1, "a"}, {5, 2, "b"}}},
-	})
-	tested := buildStore(t, 51, []testAccount{
-		{address: 1, latestBlock: 10, events: []testEvent{{5, 2, "b"}, {5, 1, "a"}}},
-	})
-
-	result := compare(t, tested, reference, nil)
-	assert.False(t, result.OK())
-	assert.False(t, result.Chains[0].CursorOK())
-	assert.True(t, tableOf(t, result, TableEvents).OK())
-
-	order := tableOf(t, result, TableEventOrder)
-	assert.Equal(t, int64(1), order.Changed)
-	require.Len(t, order.Samples, 1)
-	assert.Contains(t, order.Samples[0], "event 1 of 2")
-}
-
-func TestAcceptedIsStrict(t *testing.T) {
 	tests := []struct {
-		name, entry, want string
+		name   string
+		change func(b *builtStore)
+		part   string
+		want   Part
+		sample string
 	}{
-		{"no reason", "{name: x, table: accounts, difference: changed, columns: [type]}", "written reason"},
-		{"unknown table", "{name: x, reason: REASON, table: nope, difference: missing, ids: [a]}", "unknown table"},
-		{"unknown column", "{name: x, reason: REASON, table: accounts, difference: changed, columns: [nope]}", "no column"},
-		{"changed without columns", "{name: x, reason: REASON, table: accounts, difference: changed}", "columns that may differ"},
-		{"blanket", "{name: x, reason: REASON, table: accounts, difference: extra}", "named by ids"},
-		{"bad kind", "{name: x, reason: REASON, table: accounts, difference: other, ids: [a]}", "difference must be"},
-		{"condition on a changed column", "{name: x, reason: REASON, table: accounts, difference: changed, " +
-			"columns: [type], where: {type: user}}", "cannot be a condition"},
-		{"unknown key", "{name: x, reason: REASON, table: accounts, difference: missing, ids: [a], why: so}", "why"},
+		{
+			name: "a line less", change: func(b *builtStore) { b.lines = 299 }, part: PartLines,
+			want: Part{Equal: 419, OnlyB: 1}, sample: "only in b: " + HexAddr(comparedUser) + " line 299",
+		},
+		{
+			name: "a relation more", change: func(b *builtStore) { b.relations = 31 }, part: PartRelations,
+			want: Part{Equal: 30, OnlyA: 1}, sample: "only in a: " + HexAddr(comparedUser) + " relation 30",
+		},
+		{
+			name: "another share", change: func(b *builtStore) { b.members[1].Share = []byte{41} },
+			part: PartMembers, want: Part{Equal: 1, Changed: 1}, sample: "share=0x29",
+		},
+		{
+			name: "an address less", change: func(b *builtStore) { b.skipUser = true }, part: PartTotals,
+			want: Part{OnlyB: 2}, sample: "token " + HexAddr(tokenA),
+		},
+		{
+			name: "another symbol", change: func(b *builtStore) { b.symbol = "BBB" }, part: PartTokens,
+			want: Part{Changed: 1}, sample: `symbol="BBB"`,
+		},
 	}
-
-	reason := "a reason that is long enough to count as a written explanation"
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			text := bytes.ReplaceAll([]byte("accepted:\n  - "+test.entry+"\n"), []byte("REASON"), []byte(reason))
+			changed := defaultStore(t)
+			test.change(changed)
 
-			_, err := parseAccepted(text)
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), test.want)
+			result := compare(t, changed.write(), reference, "xdai")
+			require.False(t, result.OK())
+
+			part := partOf(t, result, test.part)
+			assert.Equal(t, test.want.Equal, part.Equal)
+			assert.Equal(t, test.want.Changed, part.Changed)
+			assert.Equal(t, test.want.OnlyA, part.OnlyA)
+			assert.Equal(t, test.want.OnlyB, part.OnlyB)
+			require.NotEmpty(t, part.Samples)
+			assert.LessOrEqual(t, len(part.Samples), 2)
+			assert.Contains(t, part.Samples[0], test.sample)
+
+			var out bytes.Buffer
+			require.NoError(t, result.WriteText(&out))
+			assert.Contains(t, out.String(), "== xdai (chain 100): FAIL ==")
 		})
 	}
-
-	builtin, err := BuiltinAccepted()
-	require.NoError(t, err)
-	assert.NotNil(t, builtin)
 }
 
-func TestPairRows(t *testing.T) {
-	diffs := pairRows(TableRelations,
-		[][]string{{"0xa", "RECIPIENT", "0xc", "0", "5", "9"}, {"0xa", "RECIPIENT", "0xd", "0", "5", "9"}},
-		[][]string{{"0xa", "RECIPIENT", "0xc", "0", "6", "9"}, {"0xb", "RECIPIENT", "0xc", "0", "5", "9"}})
-	require.Len(t, diffs, 3)
+func TestStoresAtDifferentBlocksDiffer(t *testing.T) {
+	ahead := defaultStore(t)
+	ahead.block = 901
 
-	assert.Equal(t, DiffChanged, diffs[0].Kind)
-	assert.Equal(t, []string{"ownership"}, diffs[0].Columns)
-	assert.Equal(t, DiffExtra, diffs[1].Kind)
-	assert.Equal(t, DiffMissing, diffs[2].Kind)
+	result := compare(t, ahead.write(), defaultStore(t).write())
+	require.False(t, result.OK())
+	assert.False(t, result.Chains[0].CursorOK())
+	assert.Zero(t, partOf(t, result, PartLines).Different())
 }
 
-func marshalEvent(event *spxpb.Event) ([]byte, error) {
-	return proto.MarshalOptions{Deterministic: true}.Marshal(event)
-}
+func TestStoresNeedACommonChain(t *testing.T) {
+	a := defaultStore(t).write()
 
-// writeFeed appends entries with the given timestamps to a store's feed.
-func writeFeed(t *testing.T, st store.Store, timestamps ...uint64) {
-	t.Helper()
-
-	ctx := context.Background()
-
-	loaded, err := feed.Load(ctx, st, testChainID)
+	empty, err := store.NewFS(t.TempDir())
 	require.NoError(t, err)
 
-	for _, timestamp := range timestamps {
-		require.NoError(t, loaded.Append(&spxpb.FeedEntry{
-			Contract:    bytes.Repeat([]byte{9}, 20),
-			AccountType: spxpb.AccountType_ACCOUNT_TYPE_SPLIT,
-			Timestamp:   timestamp, LogIndex: 1, IdPrefix: "de",
-			TxHash: bytes.Repeat([]byte{byte(timestamp)}, 32),
-		}))
+	log := logrus.New()
+	log.SetOutput(io.Discard)
+
+	_, err = NewComparer(log, &StoresConfig{}, a, empty).Compare(context.Background())
+	require.ErrorContains(t, err, "store b")
+
+	_, err = NewComparer(log, &StoresConfig{Chains: []string{"xdai"}}, a, empty).Compare(context.Background())
+	require.ErrorIs(t, err, ErrNoCursor)
+}
+
+// Every field that holds the position of a token is rendered as the token's
+// address. A new field of the schema has to be put on one of the two lists.
+func TestTextKnowsEveryTokenField(t *testing.T) {
+	other := map[protoreflect.FullName]bool{
+		"splits.v1.Line.log_index": true, "splits.v1.Line.count": true, "splits.v1.Line.index": true,
+		"splits.v1.Totals.count": true, "splits.v1.Totals.pages": true,
+		"splits.v1.Members.count": true, "splits.v1.Members.pages": true, "splits.v1.Members.entries": true,
+		"splits.v1.Member.index": true, "splits.v1.Relations.count": true, "splits.v1.Relations.chunks": true,
+		"splits.v1.Relation.index": true, "splits.v1.Activity.chunks": true, "splits.v1.OraclePair.fee": true,
+		"splits.v1.SplitChange.Entry.index": true, "splits.v1.Feed.chunks": true,
 	}
 
-	mutations, err := loaded.Commit(1)
-	require.NoError(t, err)
+	var visit func(messages protoreflect.MessageDescriptors)
 
-	for _, mutation := range mutations {
-		require.NoError(t, journal.Apply(ctx, st, mutation, 1))
+	visit = func(messages protoreflect.MessageDescriptors) {
+		for i := range messages.Len() {
+			message := messages.Get(i)
+			visit(message.Messages())
+
+			for n := range message.Fields().Len() {
+				field := message.Fields().Get(n)
+				if field.Kind() != protoreflect.Uint32Kind {
+					continue
+				}
+
+				assert.NotEqual(t, tokenFields[field.Name()], other[field.FullName()],
+					"%s is either a token position or not", field.FullName())
+			}
+		}
 	}
+
+	visit(splitspb.File_splits_v1_files_proto.Messages())
+	visit(splitspb.File_splits_v1_state_proto.Messages())
 }
 
-// An indexed store has a feed of all history, an imported one only the
-// newest entries: the newest entries of the shorter feed are compared.
-func TestStoresFeed(t *testing.T) {
-	accounts := []testAccount{{address: 1, latestBlock: 10}}
+func TestText(t *testing.T) {
+	table := [][]byte{{0xaa}, {0xbb}}
+	token := func(position uint32) []byte { return table[position] }
 
-	tested, reference := buildStore(t, 50, accounts), buildStore(t, 50, accounts)
-	writeFeed(t, tested, 1, 2, 3, 4, 5)
-	writeFeed(t, reference, 3, 4, 5)
+	line := &splitspb.Line{
+		Seq: 3, Kind: splitspb.EventKind_EVENT_KIND_SWAP_FUNDS, Party: []byte{1, 2},
+		Amounts: []*splitspb.TokenAmount{{Token: 0, Amount: []byte{5}}, {Token: 1, Negative: true}},
+	}
 
-	result := compare(t, tested, reference, nil)
-	assert.True(t, result.OK())
+	assert.Equal(t, "{seq=3 kind=EVENT_KIND_SWAP_FUNDS party=0x0102 "+
+		"amounts=[{token=0xaa amount=0x05} {token=0xbb negative=true}]}", Text(line, token))
+	assert.Empty(t, Text(nil, token))
 
-	table := tableOf(t, result, TableFeed)
-	assert.Equal(t, int64(5), table.RowsA)
-	assert.Equal(t, int64(3), table.RowsB)
-	assert.Equal(t, int64(3), table.Equal)
-
-	// The reference has an entry the tested store lacks.
-	other := buildStore(t, 50, accounts)
-	writeFeed(t, other, 3, 4, 6)
-
-	result = compare(t, tested, other, nil)
-	assert.False(t, result.OK())
-
-	table = tableOf(t, result, TableFeed)
-	assert.Equal(t, int64(1), table.Missing)
-	assert.Equal(t, int64(1), table.Extra)
-	require.NotEmpty(t, table.Samples)
-	assert.Contains(t, table.Samples[0], "only in b: entry 1 from the newest")
+	symbol := "X"
+	assert.Equal(t, `{address=0x01 symbol="X"}`, Text(&splitspb.Token{Address: []byte{1}, Symbol: &symbol}, nil))
 }

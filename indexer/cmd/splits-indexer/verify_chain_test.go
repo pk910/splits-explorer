@@ -14,15 +14,20 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/pk910/splits-explorer/indexer/account"
+	"github.com/pk910/splits-explorer/indexer/catalog"
 	"github.com/pk910/splits-explorer/indexer/chain"
-	"github.com/pk910/splits-explorer/indexer/journal"
-	"github.com/pk910/splits-explorer/indexer/registry"
+	"github.com/pk910/splits-explorer/indexer/files"
+	"github.com/pk910/splits-explorer/indexer/ledger"
 	"github.com/pk910/splits-explorer/indexer/rpc/rpctest"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
+	"github.com/pk910/splits-explorer/indexer/status"
 	"github.com/pk910/splits-explorer/indexer/store"
 	"github.com/pk910/splits-explorer/indexer/verify"
 )
+
+type noTokens struct{}
+
+func (noTokens) Token(context.Context, []byte) (*splitspb.Token, error) { return nil, nil } //nolint:nilnil // nothing is known
 
 // verifyChainStore writes a filesystem store of the xdai chain with one v1
 // split and returns its directory, the split and the hash of its recipients.
@@ -39,37 +44,39 @@ func verifyChainStore(t *testing.T) (dir string, split, hash []byte) {
 	require.NoError(t, err)
 
 	split = bytes.Repeat([]byte{0xab}, 20)
-	record := &spxpb.Split{
-		DistributorFee: []byte{0x27, 0x10},
-		Recipients: []*spxpb.Recipient{
-			{Account: bytes.Repeat([]byte{0x01}, 20), Idx: 0, Ownership: []byte{0x07, 0xa1, 0x20}},
-			{Account: bytes.Repeat([]byte{0x02}, 20), Idx: 1, Ownership: []byte{0x07, 0xa1, 0x20}},
-		},
+	settings := &splitspb.Split{DistributorFee: []byte{0x27, 0x10}}
+	members := []*splitspb.Member{
+		{Address: bytes.Repeat([]byte{0x01}, 20), Index: 0, Share: []byte{0x07, 0xa1, 0x20}},
+		{Address: bytes.Repeat([]byte{0x02}, 20), Index: 1, Share: []byte{0x07, 0xa1, 0x20}},
 	}
 
-	hash, err = verify.HashSplitV1(record)
+	hash, err = verify.HashSplitV1(settings, members)
 	require.NoError(t, err)
 
-	file := account.New(info.ID, split, account.DefaultLimits())
-	file.SetAccount(&spxpb.Account{Type: spxpb.AccountType_ACCOUNT_TYPE_SPLIT})
-	file.SetSplit(record)
+	file := ledger.New(info.ID, split, verify.Reader(st))
+	file.SetInfo(&splitspb.Account{Type: splitspb.AccountType_ACCOUNT_TYPE_SPLIT})
+	file.SetContract(settings)
+	require.NoError(t, file.SetMembers(ctx, members))
 
-	result, err := file.Commit(0)
+	outputs, err := file.Files(ctx, noTokens{})
 	require.NoError(t, err)
 
-	reg := registry.New(info.ID, 0)
-	require.NoError(t, reg.AddContract(&spxpb.Contract{
-		Address: split, Type: spxpb.AccountType_ACCOUNT_TYPE_SPLIT,
-	}))
+	known := catalog.New(info.ID)
+	known.AddContract(&splitspb.Contract{Address: split, Type: splitspb.AccountType_ACCOUNT_TYPE_SPLIT})
 
-	mutations, err := reg.Commit(0)
+	listed, err := known.Files()
 	require.NoError(t, err)
 
-	for _, mutation := range append(result.Mutations, mutations...) {
-		require.NoError(t, journal.Apply(ctx, st, mutation, 0))
+	for _, output := range append(outputs, listed...) {
+		_, err := st.Put(ctx, output.Key, output.Body, store.PutOptions{})
+		require.NoError(t, err)
 	}
 
-	require.NoError(t, registry.WriteCursor(ctx, st, info.ID, &registry.Cursor{Block: 500}))
+	cursor, err := status.EncodeCursor(&status.Cursor{Block: 500, Catalog: known.Size()})
+	require.NoError(t, err)
+
+	_, err = st.Put(ctx, files.CursorKey(info.ID), cursor, store.PutOptions{})
+	require.NoError(t, err)
 
 	return dir, split, hash
 }
