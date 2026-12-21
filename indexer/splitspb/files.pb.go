@@ -3785,7 +3785,11 @@ type Distribution_Payment struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Recipient     []byte                 `protobuf:"bytes,1,opt,name=recipient,proto3" json:"recipient,omitempty"`
 	RecipientType AccountType            `protobuf:"varint,2,opt,name=recipient_type,json=recipientType,proto3,enum=splits.v1.AccountType" json:"recipient_type,omitempty"`
-	Amount        []byte                 `protobuf:"bytes,3,opt,name=amount,proto3" json:"amount,omitempty"`
+	// Absolute value.
+	Amount []byte `protobuf:"bytes,3,opt,name=amount,proto3" json:"amount,omitempty"`
+	// The amount is below zero. The accounting this store reproduces
+	// records a few such payments.
+	Negative      bool `protobuf:"varint,4,opt,name=negative,proto3" json:"negative,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3839,6 +3843,13 @@ func (x *Distribution_Payment) GetAmount() []byte {
 		return x.Amount
 	}
 	return nil
+}
+
+func (x *Distribution_Payment) GetNegative() bool {
+	if x != nil {
+		return x.Negative
+	}
+	return false
 }
 
 type SplitChange_Entry struct {
@@ -4275,13 +4286,14 @@ const file_splits_v1_files_proto_rawDesc = "" +
 	"\aamounts\x18\x04 \x01(\v2\x12.splits.v1.AmountsH\x00R\aamounts\x12(\n" +
 	"\x05calls\x18\x05 \x01(\v2\x10.splits.v1.CallsH\x00R\x05calls\x12(\n" +
 	"\x05swaps\x18\x06 \x01(\v2\x10.splits.v1.SwapsH\x00R\x05swapsB\x06\n" +
-	"\x04body\"\xcb\x01\n" +
+	"\x04body\"\xe8\x01\n" +
 	"\fDistribution\x12;\n" +
-	"\bpayments\x18\x01 \x03(\v2\x1f.splits.v1.Distribution.PaymentR\bpayments\x1a~\n" +
+	"\bpayments\x18\x01 \x03(\v2\x1f.splits.v1.Distribution.PaymentR\bpayments\x1a\x9a\x01\n" +
 	"\aPayment\x12\x1c\n" +
 	"\trecipient\x18\x01 \x01(\fR\trecipient\x12=\n" +
 	"\x0erecipient_type\x18\x02 \x01(\x0e2\x16.splits.v1.AccountTypeR\rrecipientType\x12\x16\n" +
-	"\x06amount\x18\x03 \x01(\fR\x06amount\"\x9f\x02\n" +
+	"\x06amount\x18\x03 \x01(\fR\x06amount\x12\x1a\n" +
+	"\bnegative\x18\x04 \x01(\bR\bnegative\"\x9f\x02\n" +
 	"\vSplitChange\x122\n" +
 	"\x05added\x18\x01 \x03(\v2\x1c.splits.v1.SplitChange.EntryR\x05added\x126\n" +
 	"\aremoved\x18\x02 \x03(\v2\x1c.splits.v1.SplitChange.EntryR\aremoved\x12)\n" +

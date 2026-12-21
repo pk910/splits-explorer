@@ -615,7 +615,11 @@ message Distribution {
   message Payment {
     bytes recipient = 1;
     AccountType recipient_type = 2;
+    // Absolute value.
     bytes amount = 3;
+    // The amount is below zero. The accounting this store reproduces
+    // records a few such payments.
+    bool negative = 4;
   }
 
   repeated Payment payments = 1;

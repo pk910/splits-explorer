@@ -116,6 +116,51 @@ func TestDistribution(t *testing.T) {
 	assert.Nil(t, detail)
 }
 
+// The accounting lets what a recipient received go below zero.
+func TestNegativeAmountReceived(t *testing.T) {
+	distribution := link(&Event{
+		Type: Distribution, Account: addr(1), Block: 50, LogIndex: 7,
+		Data: map[string]string{"token": hexAddr(90), "amount": "0", "distributor": hexAddr(3)},
+		Children: []*Event{
+			{Type: ReceiveDistribution, Account: addr(4), Data: map[string]string{"token": hexAddr(90), "amount": "-600"}},
+			{Type: ReceiveDistribution, Account: addr(2), Data: map[string]string{"token": hexAddr(90), "amount": "-0"}},
+		},
+	})
+
+	resolver := newTable()
+
+	received, _, err := Line(distribution.Children[0], resolver)
+	require.NoError(t, err)
+	assert.Equal(t, amount(600), received.GetAmounts()[0].GetAmount())
+	assert.True(t, received.GetAmounts()[0].GetNegative())
+
+	nothing, _, err := Line(distribution.Children[1], resolver)
+	require.NoError(t, err)
+	assert.Empty(t, nothing.GetAmounts()[0].GetAmount())
+	assert.False(t, nothing.GetAmounts()[0].GetNegative(), "zero has no sign")
+
+	distribution.Children = append(distribution.Children,
+		&Event{Type: ReceiveDistribution, Account: addr(4), Data: map[string]string{"token": hexAddr(90), "amount": "5"}},
+		&Event{Type: ReceiveDistribution, Account: addr(4), Data: map[string]string{"token": hexAddr(90), "amount": "-700"}})
+
+	_, detail, err := Line(distribution, resolver)
+	require.NoError(t, err)
+
+	payments := detail.GetDistribution().GetPayments()
+	require.Len(t, payments, 4)
+	assert.False(t, payments[0].GetNegative())
+	assert.Equal(t, amount(700), payments[1].GetAmount(), "of one recipient, the lowest value first")
+	assert.True(t, payments[1].GetNegative())
+	assert.Equal(t, amount(600), payments[2].GetAmount())
+	assert.True(t, payments[2].GetNegative())
+	assert.Equal(t, amount(5), payments[3].GetAmount())
+
+	distribution.Children[0].Data["amount"] = "-x"
+
+	_, _, err = Line(distribution.Children[0], resolver)
+	require.ErrorContains(t, err, "not a number")
+}
+
 func TestSplitSet(t *testing.T) {
 	set := link(&Event{
 		Type: SetSplit, Account: addr(1), Data: map[string]string{"type": "update"},

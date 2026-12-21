@@ -246,6 +246,25 @@ func (b *builder) number(source *Event, key string) []byte {
 	return value.Bytes()
 }
 
+// signed reads a decimal value of the data that the accounting lets go
+// below zero: what a recipient received from a distribution is a difference
+// of two sums there.
+func (b *builder) signed(source *Event, key string) (amount []byte, negative bool) {
+	text, ok := source.Data[key]
+	if !ok || text == "" {
+		return nil, false
+	}
+
+	value, ok := new(big.Int).SetString(text, 10)
+	if !ok {
+		b.fail("value %q of %q is not a number", text, key)
+
+		return nil, false
+	}
+
+	return value.Abs(value).Bytes(), strings.HasPrefix(text, "-") && value.Sign() != 0
+}
+
 // address reads an address of the data.
 func (b *builder) address(source *Event, key string) []byte {
 	text, ok := source.Data[key]
@@ -282,7 +301,11 @@ func (b *builder) tokenAmount(source *Event, tokenKey, amountKey string) {
 		return
 	}
 
-	b.amount(token, b.number(source, amountKey))
+	amount, negative := b.signed(source, amountKey)
+
+	b.line.Amounts = append(b.line.Amounts, &splitspb.TokenAmount{
+		Token: b.resolver.Token(token), Amount: amount, Negative: negative,
+	})
 }
 
 func (b *builder) party(address []byte) {
@@ -442,6 +465,16 @@ func (b *builder) splitChange() *splitspb.Detail {
 	return &splitspb.Detail{Body: &splitspb.Detail_SplitChange{SplitChange: change}}
 }
 
+// paidValue returns the amount of a payment with its sign.
+func paidValue(payment *splitspb.Distribution_Payment) *big.Int {
+	value := new(big.Int).SetBytes(payment.GetAmount())
+	if payment.GetNegative() {
+		value.Neg(value)
+	}
+
+	return value
+}
+
 // payments lists what the events of one type that derive from this one
 // say their addresses received.
 func (b *builder) payments(received Type) *splitspb.Detail {
@@ -452,9 +485,11 @@ func (b *builder) payments(received Type) *splitspb.Detail {
 			continue
 		}
 
+		paid, negative := b.signed(derived, "amount")
+
 		payments.Payments = append(payments.Payments, &splitspb.Distribution_Payment{
 			Recipient: derived.Account, RecipientType: b.resolver.AccountType(derived.Account),
-			Amount: b.number(derived, "amount"),
+			Amount: paid, Negative: negative,
 		})
 	}
 
@@ -464,7 +499,7 @@ func (b *builder) payments(received Type) *splitspb.Detail {
 			return c < 0
 		}
 
-		return bytes.Compare(x.GetAmount(), y.GetAmount()) < 0
+		return paidValue(x).Cmp(paidValue(y)) < 0
 	})
 
 	b.line.Count = uint32(len(payments.Payments))
