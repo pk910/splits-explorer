@@ -50,7 +50,7 @@ type TxnParams struct {
 }
 
 // Txn is the batch view: what handlers see of the store while the logs of
-// one batch are processed (indexer-v1.md 6.5). Everything a handler changes
+// one batch are processed. Everything a handler changes
 // stays in memory until Batch turns it into the mutations of a journal batch.
 //
 // A Txn is used by one goroutine and for one batch.

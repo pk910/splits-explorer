@@ -17,7 +17,7 @@ import (
 
 // Reasons for event rows and their satellite rows that are not imported.
 const (
-	reasonEventDropped   = "event type is not stored (decision D14)"
+	reasonEventDropped   = "event type is not stored (event policy)"
 	reasonNoEventRow     = "event row is missing or not stored"
 	reasonNoEventRef     = "row references no event"
 	reasonBlockMismatch  = "block differs from the block of its event"

@@ -29,7 +29,7 @@ type Config struct {
 	// Chains limits the check to the named chains. Empty means every chain
 	// of the store's manifest.
 	Chains []string
-	// Events is the event policy the store was built with (decision D14).
+	// Events is the event policy the store was built with.
 	Events account.EventPolicy
 	// Workers is the number of accounts read in parallel.
 	Workers int
@@ -126,7 +126,7 @@ func (r *DumpResult) OK() bool {
 // Verifier checks a store.
 type Verifier interface {
 	// Dump decodes the store into rows and compares them with the COPY text
-	// of the dump read from input (indexer-v1.md 9.1).
+	// of the dump read from input.
 	Dump(ctx context.Context, input io.Reader) (*DumpResult, error)
 }
 
@@ -762,7 +762,7 @@ func isZeroAddr(text string) bool {
 
 // derived expects the rows of the pseudo-tables that follow from a dump row:
 // the contract registry entry of a contract account and the reverse lookups
-// that the dump answered with secondary indexes (indexer-v1.md 4.3).
+// that the dump answered with secondary indexes.
 func (v *verifier) derived(state *chainState, row *pgdump.Row, lower uint64, parent *parentRef) {
 	relation := func(address string, role spxpb.Role, contract string, idx uint64, ownership string) {
 		v.expect(state, TableRelations,

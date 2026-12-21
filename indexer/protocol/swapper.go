@@ -18,7 +18,7 @@ import (
 
 // This file is the port of swapper.mapping.ts: the SwapperFactory's
 // CreateSwapper and the events of a swapper. It also holds the dispatch rows
-// of the whole area (indexer-v1.md 7.7) and what its mappings share.
+// of the swapper, oracle and pass-through wallet mappings and what they share.
 
 // Embedded ABIs of the area.
 const (
@@ -66,7 +66,7 @@ var (
 // swapperRoutes returns the dispatch rows of swapper.mapping.ts,
 // oracle.mapping.ts, chainlink-oracle.mapping.ts,
 // pass-through-wallet.mapping.ts and handleCreateDiversifier of
-// templates.mapping.ts (indexer-v1.md 7.7).
+// templates.mapping.ts.
 //
 // OwnershipTransferred, SetPaused and ExecCalls have the same signature on
 // five kinds of contract; the table keeps them apart by kind.

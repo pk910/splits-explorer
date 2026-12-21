@@ -474,8 +474,7 @@ const (
 )
 
 // Versioning returns the versioning state of the bucket. Heads are rewritten
-// constantly, so the indexer must not write to a bucket that keeps versions
-// (architecture.md 8.4).
+// constantly, so the indexer must not write to a bucket that keeps versions.
 func (s *S3) Versioning(ctx context.Context) (string, error) {
 	resp, err := s.do(ctx, s3Request{op: "GET versioning", method: http.MethodGet, query: "versioning="},
 		http.StatusOK)

@@ -1,10 +1,6 @@
 // Package abi decodes event logs and calldata from contract ABI JSON files
 // and computes keccak-256 hashes. It has no Ethereum library underneath.
 //
-// The exported API in this file is a frozen contract between chain access
-// (which implements it) and the handlers (which use it). Change it only
-// through the lead of the build.
-//
 // Decoded values use these Go types:
 //
 //	address            []byte, 20 bytes

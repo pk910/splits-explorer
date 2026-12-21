@@ -20,9 +20,9 @@ import (
 // UpdateSplit names, the caller of a distribution and the withdrawETH input
 // of a withdrawal. The subgraph had call traces; the indexer has the
 // transaction's input, its logs and contract reads at the latest block
-// (decision D10: no trace calls).
+// (no trace calls: the providers in use do not offer them).
 //
-// The recipients are found by a ladder (indexer-v1.md 7.8), first success
+// The recipients are found by a ladder, first success
 // wins:
 //
 //  1. the transaction calls SplitMain itself: decode its input;
@@ -59,7 +59,7 @@ const (
 	rungArrays
 )
 
-// String names the rung as the plan numbers it.
+// String names the rung by its number on the ladder.
 func (rung recoveryRung) String() string {
 	switch rung {
 	case rungDirect:

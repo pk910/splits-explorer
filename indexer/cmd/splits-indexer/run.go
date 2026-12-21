@@ -184,7 +184,7 @@ func buildChain(ctx context.Context, log logrus.FieldLogger, cfg *Config, name s
 	}
 
 	// Only the chains with a subgraph configuration can be indexed; the
-	// others are imported once and stay frozen (decision D6).
+	// others are imported once and stay frozen.
 	contracts, err := chain.LoadConfig(name)
 	if err != nil {
 		return nil, nil, err

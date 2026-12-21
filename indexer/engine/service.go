@@ -16,7 +16,7 @@ import (
 )
 
 // emptyCursorInterval is the shortest time between two cursor writes that
-// only record empty block ranges (indexer-v1.md 6.4).
+// only record empty block ranges.
 const emptyCursorInterval = time.Minute
 
 // ErrStalled is the reason Wait and Stop report when a chain could not make

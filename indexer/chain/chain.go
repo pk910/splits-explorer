@@ -14,13 +14,13 @@ type Info struct {
 	Name string
 	// ID is the EIP-155 chain id.
 	ID uint64
-	// Frozen chains are imported once and not indexed afterwards
-	// (decision D6): the chain is shut down or Splits published no subgraph
+	// Frozen chains are imported once and not indexed afterwards: the
+	// chain is shut down or Splits published no subgraph
 	// configuration for it.
 	Frozen bool
 }
 
-// known lists every chain of the Splits dump (architecture.md 3).
+// known lists every chain of the Splits dump.
 var known = []Info{
 	{Name: "mainnet", ID: 1},
 	{Name: "optimism", ID: 10},

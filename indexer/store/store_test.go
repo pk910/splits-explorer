@@ -356,7 +356,7 @@ func TestFSLeavesNoTempFiles(t *testing.T) {
 }
 
 // The proxy caches by the Cache-Control the indexer sets, so every PUT must
-// carry the value it was given (indexer-v1.md 8).
+// carry the value it was given.
 func TestS3SetsCacheControl(t *testing.T) {
 	fake, srv := newFakeS3(t)
 	st := newTestS3(t, srv, nil)
@@ -692,7 +692,7 @@ func TestOpen(t *testing.T) {
 }
 
 // Objects browsers read are written with the public-read ACL, journals
-// without any ACL (architecture.md 8.3).
+// without any ACL.
 func TestS3PublicACL(t *testing.T) {
 	fake, srv := newFakeS3(t)
 	st := newTestS3(t, srv, nil)

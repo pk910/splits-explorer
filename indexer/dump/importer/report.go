@@ -24,7 +24,7 @@ const (
 	KindOther         = "other"
 )
 
-// kindOfKey classifies a store key by its shape (architecture.md 5.5).
+// kindOfKey classifies a store key by its shape.
 func kindOfKey(key string) string {
 	parts := strings.Split(key, "/")
 

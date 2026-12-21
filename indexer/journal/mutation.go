@@ -2,7 +2,7 @@
 //
 // A batch is a list of mutations. Each mutation either appends frames to an
 // object or replaces an object, and both are safe to repeat, which is what
-// makes a batch recoverable after a crash (architecture.md 6.1).
+// makes a batch recoverable after a crash.
 package journal
 
 import (

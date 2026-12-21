@@ -1,5 +1,5 @@
 // Package feed is the activity feed of a chain: the newest events of all
-// contract accounts, as references (architecture.md 5.7). The Explore page
+// contract accounts, as references. The Explore page
 // reads it; the events themselves are in the account objects.
 //
 // A feed is a head object with the newest entries and sealed chunks of 1,000

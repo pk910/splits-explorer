@@ -23,7 +23,7 @@ import (
 // Transfer and WETH Deposit and Withdrawal the transaction emitted, from any
 // contract.
 //
-// It is not part of Txn, whose definition is frozen. A Txn that does not
+// It is optional and therefore not part of Txn. A Txn that does not
 // implement it makes those handlers fail with ErrNoTransactionLogs.
 type TransactionLogReader interface {
 	// TransactionLogs returns the logs of the transaction's receipt, in

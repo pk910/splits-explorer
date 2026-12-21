@@ -14,8 +14,7 @@ import (
 	"github.com/pk910/splits-explorer/indexer/store"
 )
 
-// The configuration example of indexer-v1.md step 8 (without the trace
-// setting, which decision D10 removed) must load.
+// A configuration with every setting the indexer has must load.
 const planConfig = `
 store:
   type: s3
@@ -70,7 +69,7 @@ func TestLoadConfig(t *testing.T) {
 	assert.InDelta(t, 2, cfg.Chains["mainnet"].RPC.RequestsPerSecond, 0)
 	assert.Equal(t, uint64(10000), cfg.Chains["mainnet"].Fetcher.MaxLogRange)
 
-	// No section "events": the planned policy.
+	// No section "events": the default policy.
 	policy, err := cfg.Events.Policy()
 	require.NoError(t, err)
 	assert.Len(t, policy.Drop, 2)

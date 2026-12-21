@@ -34,7 +34,7 @@ func (e Endpoint) GoString() string { return redacted }
 func (e Endpoint) MarshalText() ([]byte, error) { return []byte(redacted), nil }
 
 // Config configures the client of one chain. The YAML names follow the
-// chain section of the indexer configuration (indexer-v1.md 8).
+// chain section of the indexer configuration.
 type Config struct {
 	// Endpoints are tried in this order; the first is preferred.
 	Endpoints []Endpoint `yaml:"rpc"`

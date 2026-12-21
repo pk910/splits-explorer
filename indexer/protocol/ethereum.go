@@ -21,7 +21,7 @@ import (
 // emitted it (createSplit, updateSplit, updateAndDistributeETH,
 // updateAndDistributeERC20, distributeETH, distributeERC20, withdraw) does
 // the rest: the split and its recipients, the accounting. The indexer has no
-// call traces (decision D10). Each handler here does both halves when the
+// call traces: the providers in use do not offer them. Each handler here does both halves when the
 // event arrives, and takes what the call handler read from the call's inputs
 // from elsewhere: the recipients through the ladder of
 // ethereum_recipients.go, the rest from the event and the transaction.
@@ -59,8 +59,7 @@ import (
 
 const abiEthereumSplitMain = "ethereum.SplitMain"
 
-// ethereumRoutes returns the dispatch rows of ethereum.mapping.ts
-// (indexer-v1.md 7.8). They replace the rows of polygon.mapping.ts on chains
+// ethereumRoutes returns the dispatch rows of ethereum.mapping.ts. They replace the rows of polygon.mapping.ts on chains
 // with chain.FeatureEthereum.
 func ethereumRoutes() []route {
 	row := func(signature string, apply applyFunc) route {

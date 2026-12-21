@@ -14,7 +14,7 @@ import (
 )
 
 // FetcherConfig tunes the log fetcher of one chain. The YAML names follow
-// the chain section of the indexer configuration (indexer-v1.md 8).
+// the chain section of the indexer configuration.
 type FetcherConfig struct {
 	// MaxLogRange is the largest number of blocks asked for in one
 	// eth_getLogs query. Zero means 10,000.
@@ -22,7 +22,7 @@ type FetcherConfig struct {
 	// MaxAddressesPerQuery is the largest number of addresses in one
 	// query. Zero means 500, which is also the upper bound.
 	MaxAddressesPerQuery int `yaml:"maxAddressesPerQuery"`
-	// Queries is the plan. Nil means DefaultQueries.
+	// Queries is the query plan. Nil means DefaultQueries.
 	Queries []Query `yaml:"-"`
 }
 
@@ -332,7 +332,7 @@ func (f *fetcher) discover(found []rpc.Log, followed *overlay) error {
 	return nil
 }
 
-// run performs one query of the plan over a range.
+// run performs one query of the query plan over a range.
 func (f *fetcher) run(ctx context.Context, query *Query, from, to uint64, followed *overlay) ([]rpc.Log, error) {
 	if query.Since != "" {
 		_, startBlock, ok := f.contracts.Address(query.Since)

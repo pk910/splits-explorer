@@ -20,7 +20,7 @@ const (
 )
 
 // Query is one line of the fetcher's plan: which logs to ask for and how.
-// The plan is data, so a kind of contract or an event can be added without
+// The query plan is data, so a kind of contract or an event can be added without
 // touching the fetcher.
 type Query struct {
 	// Name appears in log lines and errors.
@@ -106,15 +106,15 @@ var SplitWalletV2Events = []string{
 	"SplitUpdated((address[],uint256[],uint256,uint16))",
 }
 
-// DefaultQueries is the plan of indexer-v1.md 5.4, completed from the
-// subgraph manifest where 5.4 is silent:
+// DefaultQueries is the default query plan. It covers every data source and
+// template of the Splits subgraph manifest:
 //
 //   - pass 1: every fixed contract of the chain, by address, and
 //     CreateLiquidSplit from any contract (the manifest's data source
 //     LiquidSplit has no address and starts with the liquid split factory);
 //   - pass 2: every kind with a small population by address (liquid splits,
 //     swappers, pass-through wallets, oracles, and the vesting and waterfall
-//     modules, which 5.4 does not name but which emit events of their own),
+//     modules),
 //     and the events of v2 split wallets by signature.
 func DefaultQueries(contracts interface{ Sources() []Source }) []Query {
 	return []Query{
@@ -150,9 +150,8 @@ func DefaultQueries(contracts interface{ Sources() []Source }) []Query {
 	}
 }
 
-// WalletQueriesByAddress returns the plan with the v2 split wallets asked
-// for by address instead of by signature: the fallback of indexer-v1.md 11
-// for providers that refuse eth_getLogs without an address. It is slow on
+// WalletQueriesByAddress returns the query plan with the v2 split wallets
+// asked for by address instead of by signature: the fallback for providers that refuse eth_getLogs without an address. It is slow on
 // chains with many wallets.
 func WalletQueriesByAddress(queries []Query) []Query {
 	out := make([]Query, 0, len(queries))

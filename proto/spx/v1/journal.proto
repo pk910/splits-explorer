@@ -20,8 +20,7 @@ message JournalHeader {
   uint32 mutations = 5;
 }
 
-// CacheClass selects the Cache-Control value an object is written with
-// (architecture.md 8.3).
+// CacheClass selects the Cache-Control value an object is written with.
 enum CacheClass {
   CACHE_CLASS_UNSPECIFIED = 0;
   // Written once: sealed chunks, large state objects, journals.

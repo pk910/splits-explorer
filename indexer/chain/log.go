@@ -5,9 +5,8 @@ import (
 	"errors"
 )
 
-// This file is a frozen contract between the chain access code (rpc, abi,
-// log fetcher), the engine (indexer, journal) and the handlers (protocol).
-// Change it only through the lead of the build; see ai_plans/indexer-v1.md.
+// The types in this file are what the chain access code (rpc, abi, log
+// fetcher), the engine and the handlers (protocol) have in common.
 
 // Log is one event log as the fetcher delivers it and the handlers see it.
 type Log struct {
@@ -144,7 +143,8 @@ type NewContract struct {
 
 // Discoverer tells which contracts a log of a fixed contract creates. The
 // fetcher uses it to follow contracts that are created and used within the
-// same block range (indexer-v1.md 5.4, the two-pass rule).
+// same block range: it fetches the factories first and then everything
+// else, the new contracts included.
 type Discoverer interface {
 	Discover(log *Log) ([]NewContract, error)
 }

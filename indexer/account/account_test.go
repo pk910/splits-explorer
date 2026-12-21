@@ -128,7 +128,7 @@ func keysOf(t *testing.T, st store.Store) []string {
 }
 
 // An account driven to 5,000 events yields 5 sealed chunks and a head under
-// the target size, and reads back identical (indexer-v1.md 3.4). The same
+// the target size, and reads back identical. The same
 // must hold whether the events arrive at once or over many batches.
 func TestEventThresholds(t *testing.T) {
 	tests := []struct {

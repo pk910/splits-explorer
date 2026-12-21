@@ -2,11 +2,11 @@
 // an address on one chain, the relations and events it appends, and the rules
 // that turn those into object writes (append, seal, compact).
 //
-// The object layout is described in docs/format.md and architecture.md 5.
+// The object layout is described in docs/format.md.
 package account
 
-// Limits are the size thresholds of account objects (decision D8). All of
-// them are tunables; DefaultLimits holds the planned values.
+// Limits are the size thresholds of account objects. All of them are
+// tunables; DefaultLimits holds the defaults.
 type Limits struct {
 	// HeadTargetBytes is the size a head should stay under. A head that is
 	// larger after a commit is rewritten, sealing its events early.
@@ -32,7 +32,12 @@ type Limits struct {
 	TombstoneWarn int `yaml:"tombstoneWarn"`
 }
 
-// DefaultLimits returns the thresholds of architecture.md 5.4.
+// DefaultLimits returns the default thresholds. A head stays small enough to
+// be rewritten on every change (target 64 KiB, limit 256 KiB); events are
+// sealed in chunks of 1,000 and relations in chunks of 2,000, so that a page
+// of a list costs one immutable object; a head with more than 32 frames or
+// more than 16 KiB of state frames is folded; a folded state above 48 KiB
+// moves into its own object.
 func DefaultLimits() Limits {
 	return Limits{
 		HeadTargetBytes:   64 << 10,

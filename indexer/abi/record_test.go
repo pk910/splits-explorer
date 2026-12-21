@@ -94,8 +94,8 @@ func back(chain, abiName, address string, block uint64, queries int, events ...s
 	}
 }
 
-// Targets without an address are queries by event signature alone: the
-// open point of indexer-v1.md 11.
+// Targets without an address are queries by event signature alone, which
+// not every provider accepts.
 var recordTargets = []recordTarget{
 	back("mainnet", "ethereum.SplitMain", splitMain, mainnetResume, 10,
 		"CreateSplit(address)", "UpdateSplit(address)", "DistributeETH(address,uint256,address)",

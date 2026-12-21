@@ -67,7 +67,7 @@ func TestEmbeddedSignatures(t *testing.T) {
 		{"ERC20", "transfer(address,uint256)", true, "a9059cbb"},
 		{"ERC20", "symbol()", true, "95d89b41"},
 		{"ERC20", "decimals()", true, "313ce567"},
-		// The four SplitMain selectors of indexer-v1.md 7.8.
+		// The four SplitMain functions that create or update a split.
 		{"ethereum.SplitMain", "createSplit(address[],uint32[],uint32,address)", true, "7601f782"},
 		{"ethereum.SplitMain", "updateSplit(address,address[],uint32[],uint32)", true, "ecef0ace"},
 		{"ethereum.SplitMain", "updateAndDistributeETH(address,address[],uint32[],uint32,address)", true,

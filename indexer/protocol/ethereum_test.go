@@ -1384,7 +1384,7 @@ func TestEthereumRoutes(t *testing.T) {
 		assert.Nil(t, routing.lookup(other, from, log), signature)
 	}
 
-	// The selectors the plan names.
+	// The selectors of the four functions that create or update a split.
 	functions := ethFunctions(t)
 	for selector, function := range map[string]*abi.Function{
 		"7601f782": functions.createSplit, "ecef0ace": functions.updateSplit,

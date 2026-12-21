@@ -6,7 +6,7 @@ import (
 	"github.com/pk910/splits-explorer/indexer/spxpb"
 )
 
-// EventPolicy says which event types are stored and how (decision D14). The
+// EventPolicy says which event types are stored and how. The
 // importer and the handlers follow the same policy, so that a store built
 // from the dump and one built from the chain hold the same events.
 type EventPolicy struct {
@@ -17,7 +17,7 @@ type EventPolicy struct {
 	EmbedOnly []spxpb.AccountEventType
 }
 
-// DefaultEventPolicy returns the planned policy: the two warehouse transfer
+// DefaultEventPolicy returns the default policy: the two warehouse transfer
 // event types, which the old server never showed, are dropped, and token
 // withdrawals live inside their withdrawal event.
 func DefaultEventPolicy() EventPolicy {

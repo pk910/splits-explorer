@@ -15,8 +15,8 @@ import (
 
 // The per-chain configurations in configs/ are generated from the Splits
 // subgraph's config/<network>.json and checked against the deployment files
-// of 0xSplits/protocol. Both repositories are expected next to this one
-// (indexer-v1.md 0.2); pass other places with -subgraph and -protocol.
+// of 0xSplits/protocol. Both repositories are expected next to this one;
+// pass other places with -subgraph and -protocol.
 //
 //go:generate go run ./gen -subgraph ../../splits-subgraph-multichain -protocol ../../protocol -out configs
 

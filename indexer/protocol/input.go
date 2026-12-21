@@ -14,7 +14,7 @@ import (
 // read event.transaction.from and the inputs of calls, and the indexer
 // recovers the latter from the transaction's input.
 //
-// It is not part of Txn, whose definition is frozen. A Txn that does not
+// It is optional and therefore not part of Txn. A Txn that does not
 // implement it makes those handlers fail with ErrNoTransactionInput.
 type TransactionInputReader interface {
 	// TransactionInput returns the transaction with the given hash. The

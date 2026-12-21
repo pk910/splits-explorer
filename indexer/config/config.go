@@ -22,10 +22,10 @@ import (
 type Shared struct {
 	Store store.Config `yaml:"store"`
 
-	// Format holds the object size thresholds (decision D8).
+	// Format holds the object size thresholds.
 	Format account.Limits `yaml:"format"`
-	// Events says which event types are stored and how (decision D14). Left
-	// out, the planned policy applies.
+	// Events says which event types are stored and how. Left out, the
+	// default policy applies.
 	Events *account.EventPolicyConfig `yaml:"events"`
 
 	// WritesPerSecond bounds the write rate against an s3 store. It is the

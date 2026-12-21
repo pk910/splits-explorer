@@ -109,7 +109,7 @@ func buildDump() *dump {
 			split1, ct, "2", tx(4), n),
 		r("xdai", "[130,)", "tu-"+ct+"-"+user2, "toUserControlTransferEvent", user2, "1700000130",
 			split1, ct, "2", tx(4), n),
-		// Dropped by decision D14, with their derived event.
+		// Dropped by the default event policy, with their derived event.
 		r("xdai", "[140,)", wte, "warehouseTransferEvent", user1, "1700000140", n, n, "1", tx(5),
 			`{"caller":"`+user1+`","amount":"5"}`),
 		r("xdai", "[140,)", "wrte-"+tx(5)+"-1", "warehouseReceivedTransferEvent", user2, "1700000140",
@@ -408,7 +408,7 @@ func TestImportThenVerify(t *testing.T) {
 		limits account.Limits
 		policy account.EventPolicy
 	}{
-		{name: "planned limits and policy", limits: account.DefaultLimits(),
+		{name: "default limits and policy", limits: account.DefaultLimits(),
 			policy: account.DefaultEventPolicy()},
 		{name: "tiny chunks", limits: account.Limits{EventsPerChunk: 3, RelationsPerChunk: 2,
 			LargeStateBytes: 200, HeadTargetBytes: 600}, policy: account.DefaultEventPolicy()},
@@ -473,7 +473,7 @@ func TestImportReport(t *testing.T) {
 	assert.Equal(t, uint64(100), xdai.ChainID)
 	assert.False(t, xdai.Frozen)
 
-	assert.Equal(t, map[string]int64{"event type is not stored (decision D14)": 2},
+	assert.Equal(t, map[string]int64{"event type is not stored (event policy)": 2},
 		xdai.RowsSkipped["account_events"])
 	assert.Equal(t, map[string]int64{
 		"closed block_range (row was replaced or removed)": 1,

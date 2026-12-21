@@ -23,7 +23,7 @@ var (
 )
 
 // Cache-Control values the indexer sets on what it writes. The caching proxy
-// in front of the bucket caches by them (architecture.md 8.3).
+// in front of the bucket caches by them.
 const (
 	// CacheImmutable is for objects that are written once: sealed chunks,
 	// large state objects, journals.
@@ -41,8 +41,8 @@ type PutOptions struct {
 	CacheControl string
 	// Public makes the object readable without credentials. The s3 backend
 	// sends the canned ACL "public-read" for it; OVHcloud Object Storage has
-	// no bucket policies, so public access is granted per object
-	// (architecture.md 8.3). Everything browsers read is public: heads,
+	// no bucket policies, so public access is granted per object.
+	// Everything browsers read is public: heads,
 	// sealed chunks, large state objects, registries, cursor and manifest.
 	// Journals are not.
 	Public bool

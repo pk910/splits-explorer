@@ -299,7 +299,7 @@ func checkLogs(logs []chain.Log, from, to uint64) error {
 	return nil
 }
 
-// pass does one round of the loop (indexer-v1.md 6.4). ctx carries the stop
+// pass does one round of the loop. ctx carries the stop
 // signal and the stall deadline; stopCtx is the stop signal alone, from
 // which the commit context is derived.
 func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {

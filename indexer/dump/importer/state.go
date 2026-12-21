@@ -913,7 +913,7 @@ const (
 	// 341) files them under the recipient entity's id,
 	// "{split}-{recipient}-{idx}", instead of the recipient's address, so no
 	// query of the old explorer ever returned them. What nobody could read
-	// is not ported (architecture.md, principle 5).
+	// is not ported.
 	reasonRecipientID = "account is a recipient id, not an address (subgraph bug; never readable)"
 )
 

@@ -12,7 +12,7 @@ import (
 	"github.com/pk910/splits-explorer/indexer/store"
 )
 
-// Config is the configuration file of splits-indexer (indexer-v1.md step 8).
+// Config is the configuration file of splits-indexer.
 // Secrets are not part of it: the store section and rpcEnvFile name files
 // that hold them. It has no settings of the dump tooling; that has its own
 // binary and configuration.

@@ -61,7 +61,7 @@ type Config struct {
 }
 
 // Default request rates of the s3 backend. OVHcloud allows 300 PUT/s and
-// 900 GET/s per bucket (architecture.md 8.4).
+// 900 GET/s per bucket.
 const (
 	DefaultWritesPerSecond = 200
 	DefaultReadsPerSecond  = 600

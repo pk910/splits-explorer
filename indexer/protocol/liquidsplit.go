@@ -48,8 +48,7 @@ var (
 	chaosLastToken = big.NewInt(999)
 )
 
-// liquidSplitRoutes returns the dispatch rows of liquid-split.mapping.ts
-// (indexer-v1.md 7.6).
+// liquidSplitRoutes returns the dispatch rows of liquid-split.mapping.ts.
 func liquidSplitRoutes() []route {
 	template := func(signature string, apply applyFunc) route {
 		return route{
@@ -618,7 +617,7 @@ func (r *logRun) moveFactoryOwnership(
 // This value is NOT a constant: it is the holder's balance over the supply.
 // The subgraph read it at the block of the transfer, the indexer reads it at
 // the latest block. When the indexer follows the chain head the two agree up
-// to the distance to the head (finalized blocks only, D13). When it replays
+// to the distance to the head (the indexer reads finalized blocks only). When it replays
 // history they differ in between: every transfer stores the holder's share
 // of today, not of then. The end is the same in the usual case, because the
 // last event that touches a holder stores its final share in both: a share

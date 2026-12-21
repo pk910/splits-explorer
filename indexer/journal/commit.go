@@ -212,7 +212,7 @@ func finish(ctx context.Context, st store.Store, b *Batch, opts Options) (Positi
 	return pos, nil
 }
 
-// Commit makes a batch durable and applies it (architecture.md 6.1):
+// Commit makes a batch durable and applies it:
 //
 //  1. PUT the journal object. This single write is the commit point. Journals
 //     are private: they are written without the public flag.

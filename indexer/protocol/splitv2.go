@@ -307,7 +307,7 @@ func handleSplitDistributed(ctx context.Context, r *logRun, args abi.Args) error
 		// the SplitRecipient entity's id, "{split}-{recipient}-{idx}", not
 		// an account, so these rows hang on an account that does not exist
 		// and nothing in the old explorer could read them. They are not
-		// stored (architecture.md, principle 5); the importer skips the
+		// stored; the importer skips the
 		// same rows of the dump. In the pull flow the earnings follow from
 		// the warehouse's Transfer events.
 	}

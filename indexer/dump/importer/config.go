@@ -1,6 +1,6 @@
 // Package importer turns the Splits Postgres dump into a store: it reads the
 // COPY text that pg_restore writes and produces account heads, sealed chunks,
-// registries, cursors and the manifest (indexer-v1.md step 4).
+// registries, cursors and the manifest.
 package importer
 
 import (
@@ -37,12 +37,12 @@ type Config struct {
 	// chunk.
 	RegistryRecordsPerChunk int `yaml:"registryRecordsPerChunk"`
 	// Frozen overrides, per chain name, whether the chain is marked frozen
-	// in its cursor (decision D6). Chains not listed keep their default.
+	// in its cursor. Chains not listed keep their default.
 	Frozen map[string]bool `yaml:"frozen"`
 
-	// Limits are the object size thresholds (decision D8).
+	// Limits are the object size thresholds.
 	Limits account.Limits `yaml:"-"`
-	// Events says which event types are stored and how (decision D14).
+	// Events says which event types are stored and how.
 	Events account.EventPolicy `yaml:"-"`
 }
 

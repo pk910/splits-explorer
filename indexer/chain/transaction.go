@@ -23,7 +23,7 @@ type Transaction struct {
 // transaction. The handlers of Ethereum mainnet's SplitMain need them: its
 // CreateSplit and UpdateSplit events carry no recipients, which the subgraph
 // took from call traces and the indexer recovers from the transaction's
-// input (indexer-v1.md 7.8).
+// input.
 type TransactionReader interface {
 	// Transaction returns a mined transaction. Its fields never change.
 	Transaction(ctx context.Context, txHash []byte) (*Transaction, error)

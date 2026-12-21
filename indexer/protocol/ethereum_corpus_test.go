@@ -15,7 +15,7 @@ import (
 	"github.com/pk910/splits-explorer/indexer/spxpb"
 )
 
-// The corpus of indexer-v1.md 7.8: every transaction of Ethereum mainnet in
+// The corpus: every transaction of Ethereum mainnet in
 // 2025 and 2026 that created or updated a Splits v1 split, up to the Postgres
 // dump of 2026-12-15 (215 transactions, 235 events). The file's description
 // says what it holds. Nothing was sampled.
@@ -200,8 +200,7 @@ type corpusResult struct {
 	byRung     map[recoveryRung]int
 	byRule     map[string]int
 	unverified int
-	// byCall counts the transactions the way architecture.md 7.3 does: by
-	// how SplitMain was called.
+	// byCall counts the transactions by how SplitMain was called.
 	byCall map[string]int
 }
 
@@ -394,9 +393,8 @@ func TestEthereumCorpus(t *testing.T) {
 	require.Len(t, corpus.Transactions, 215)
 	require.Equal(t, 235, events)
 
-	// What each rung recovers. The transactions fall into the three groups
-	// architecture.md 7.3 counted: 107 direct, 20 embedded, 88 built by a
-	// contract.
+	// What each rung recovers. The transactions fall into three groups: 107
+	// direct, 20 embedded, 88 built by a contract.
 	byCall := map[string]int{"direct": 107, "embedded": 20, "contract-built": 88}
 	byRung := map[recoveryRung]int{rungDirect: 107, rungEmbedded: 20, rungFactory: 49, rungArrays: 59}
 	byRule := map[string]int{

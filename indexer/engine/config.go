@@ -1,7 +1,6 @@
 // Package engine is the engine of the indexer: one loop per chain that
 // fetches the logs of a block range, runs the handlers over a batch-scoped
-// view of the store and commits the result through the journal
-// (architecture.md 6, indexer-v1.md 6).
+// view of the store and commits the result through the journal.
 package engine
 
 import (
@@ -37,7 +36,7 @@ type Config struct {
 	UntilBlock map[string]uint64 `yaml:"untilBlock"`
 }
 
-// DefaultConfig returns the planned values (indexer-v1.md 8).
+// DefaultConfig returns the default values.
 func DefaultConfig() Config {
 	return Config{
 		PollInterval:     60 * time.Second,

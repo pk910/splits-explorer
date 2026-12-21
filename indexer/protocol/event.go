@@ -174,7 +174,7 @@ func embeddedCopy(e *pendingEvent, asUpstream bool) (*spxpb.Event, error) {
 }
 
 // flush links the collected events and appends them to their accounts'
-// files, following the event policy (decision D14): dropped types are
+// files, following the event policy: dropped types are
 // neither emitted nor embedded, embedded-only types appear only as children
 // of their upstream event. An embedded-only event whose upstream event is
 // not stored becomes an entry of its own, as in the importer.

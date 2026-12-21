@@ -9,7 +9,7 @@ import (
 
 var errNotBuilt = errors.New("not built yet")
 
-// newVerifyStoresCommand compares two stores (indexer-v1.md 9.2, 9.3).
+// newVerifyStoresCommand compares two stores.
 func newVerifyStoresCommand(_ *logrus.Logger) *cobra.Command {
 	return &cobra.Command{
 		Use:   "stores",

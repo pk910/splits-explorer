@@ -5,8 +5,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// newVerifyChainCommand compares samples of a store with the chain
-// (indexer-v1.md 9.4).
+// newVerifyChainCommand compares samples of a store with the chain.
 func newVerifyChainCommand(_ *logrus.Logger) *cobra.Command {
 	return &cobra.Command{
 		Use:   "chain",

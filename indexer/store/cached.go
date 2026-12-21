@@ -17,7 +17,7 @@ import (
 // The indexer is the only writer of its store, so what it wrote last is what
 // the store holds; that is why serving reads from the cache is correct. After
 // a crash between a Put to the store and the cache update the cache may be
-// one write behind; the journal re-applies that write (architecture.md 6.1).
+// one write behind; the journal re-applies that write.
 type Cached struct {
 	backing Store
 	disk    *FS

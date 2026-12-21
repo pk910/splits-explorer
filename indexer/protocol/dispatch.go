@@ -351,8 +351,6 @@ func emitterOf(txn Txn, log *chain.Log) (emitter, bool) {
 //
 // If a handler fails, the files of the batch may hold part of its changes;
 // the batch must not be committed.
-//
-// The signature is frozen (see txn.go).
 func Dispatch(ctx context.Context, txn Txn, log *chain.Log) (handled bool, err error) {
 	routing, err := defaultTable()
 	if err != nil {
@@ -499,8 +497,6 @@ func takeKept(txn Txn, block uint64, address []byte) []*chain.Log {
 
 // NewDiscoverer returns the chain.Discoverer of this protocol: it tells the
 // log fetcher which contracts a factory log creates.
-//
-// The signature is frozen (see txn.go).
 func NewDiscoverer(contracts chain.Contracts) chain.Discoverer {
 	return &discoverer{contracts: contracts}
 }

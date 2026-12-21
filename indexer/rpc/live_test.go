@@ -16,8 +16,7 @@ import (
 	"github.com/pk910/splits-explorer/indexer/abi"
 )
 
-// TestLiveEndpoints measures what real endpoints do, for the open points of
-// indexer-v1.md 11: finality tags, block timestamps in logs, queries by
+// TestLiveEndpoints measures what real endpoints do: finality tags, block timestamps in logs, queries by
 // event signature without an address, and the wording of range limits. It
 // needs the network and is skipped unless SPX_RPC_ENV_FILE names a file with
 // RPC_<CHAIN>=url[,url] lines:

@@ -1,6 +1,3 @@
-# planning documents stay local
-ai_plans/
-
 # importer work directory, filesystem stores, local caches
 .work/
 

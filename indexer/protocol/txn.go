@@ -1,11 +1,10 @@
 // Package protocol holds the handlers: the port of the Splits subgraph
 // mappings. A handler turns one event log into changes of account files.
 //
-// This file is a frozen contract between the handlers and the engine (package
-// indexer, which implements Txn). Change it only through the lead of the
-// build. The plan calls the batch view "indexer.Txn" (here engine.Txn); the interface lives
-// here, on the consumer's side, because the engine imports this package for
-// Dispatch and Go does not allow the import to go both ways.
+// This file is what the handlers and the engine (which implements Txn) have
+// in common. The interface lives here, on the consumer's side, because the
+// engine imports this package for Dispatch and Go does not allow the import
+// to go both ways.
 package protocol
 
 import (
@@ -18,14 +17,14 @@ import (
 
 // Txn is the view of the store that handlers work on while one batch is
 // processed. Nothing a handler does through it is written before the batch
-// commits (architecture.md 6.1).
+// commits.
 //
 // A Txn is used by one goroutine at a time: logs are dispatched in order.
 type Txn interface {
 	// Chain returns the fixed contracts and feature switches of the chain.
 	Chain() chain.Contracts
 
-	// Policy returns the event policy the handlers must follow (D14).
+	// Policy returns the event policy the handlers must follow.
 	Policy() account.EventPolicy
 
 	// Account returns the batch's file of an address, loading its head on

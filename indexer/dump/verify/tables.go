@@ -1,5 +1,5 @@
 // Package verify checks a store against the Splits dump it was imported
-// from (indexer-v1.md 9.1). It is part of the one-time dump tooling.
+// from. It is part of the one-time dump tooling.
 package verify
 
 import rows "github.com/pk910/splits-explorer/indexer/verify"
@@ -22,8 +22,7 @@ var (
 )
 
 // columns lists, per table, the columns that the store keeps, in the order
-// rows are compared in. Everything else is dropped by design
-// (architecture.md 5.6): vid, _gs_gid, _gs_chain (the chain is in the key),
+// rows are compared in. Everything else is dropped by design: vid, _gs_gid, _gs_chain (the chain is in the key),
 // block_range (rows with a closed range are not imported; the lower bound of
 // an event's range is its block), and the block column of tokens.
 var columns = map[string][]string{
@@ -100,7 +99,7 @@ var columns = map[string][]string{
 const (
 	ClassTableNotImported = "table is not imported"
 	ClassClosedRange      = "closed block_range (row was replaced or removed)"
-	ClassEventDropped     = "event type is not stored (decision D14)"
+	ClassEventDropped     = "event type is not stored (event policy)"
 	// ClassOrphan is for child rows whose parent row the dump itself does
 	// not have (as an open row): recipients of a split without a splits row,
 	// tranches of a waterfall without a waterfall_modules row. The store
@@ -111,7 +110,7 @@ const (
 // ClassRecipientID is for earnings and withdrawals that the subgraph filed
 // under a recipient entity's id, "{split}-{recipient}-{idx}", instead of an
 // address. No query of the old explorer could return them, so they are not
-// ported (architecture.md, principle 5).
+// ported.
 const ClassRecipientID = "account is a recipient id, not an address (never readable)"
 
 // parentRef names the row a child row belongs to.

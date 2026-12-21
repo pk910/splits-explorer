@@ -156,7 +156,7 @@ func TestFetchTwoPasses(t *testing.T) {
 }
 
 // Without the second pass the logs of a contract created in the range are
-// lost: this is the plan's reason for it, shown with a plan that has none.
+// lost: that is why there is one, shown with a query plan that has none.
 func TestFetchSinglePassMissesNewContracts(t *testing.T) {
 	fix := newFixture(t)
 
@@ -371,8 +371,8 @@ func TestFetchFailover(t *testing.T) {
 	assert.Equal(t, 1, broken.Requests())
 }
 
-// The default plan covers what indexer-v1.md 5.4 does not name: vesting and
-// waterfall modules, and liquid splits that announce themselves with
+// The default query plan also covers vesting and waterfall modules, and
+// liquid splits that announce themselves with
 // CreateLiquidSplit whoever created them.
 func TestFetchModulesAndLiquidSplits(t *testing.T) {
 	fix := newFixture(t)
@@ -419,7 +419,7 @@ func TestFetchModulesAndLiquidSplits(t *testing.T) {
 		assert.NotZero(t, query.addresses)
 	}
 
-	// The plan is data: a query can be added without touching the fetcher.
+	// The query plan is data: a query can be added without touching the fetcher.
 	plan := append(DefaultQueries(fix.contracts), Query{
 		Name: "an event of any contract", Pass: 2, Mode: QueryBySignature, Events: []string{"SomethingElse(uint256)"},
 	})
@@ -447,8 +447,7 @@ func (d emitterDiscoverer) Discover(log *Log) ([]NewContract, error) {
 	return []NewContract{{Address: log.Address, Kind: d.kind}}, nil
 }
 
-// The fallback of indexer-v1.md 11 for providers that refuse eth_getLogs
-// without an address.
+// The fallback for providers that refuse eth_getLogs without an address.
 func TestFetchWalletsByAddress(t *testing.T) {
 	fix := newFixture(t)
 	fix.chain.withTimestamps = true
@@ -644,7 +643,7 @@ func TestCheckChainID(t *testing.T) {
 	require.ErrorContains(t, CheckChainID(context.Background(), fix.client, other), "serves chain 8453")
 }
 
-// The chain section of the indexer configuration (indexer-v1.md 8) holds the
+// The chain section of the indexer configuration holds the
 // settings of the RPC client and of the fetcher side by side.
 func TestChainSectionOfIndexerConfig(t *testing.T) {
 	type section struct {
