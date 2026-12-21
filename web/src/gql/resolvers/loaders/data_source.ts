@@ -178,9 +178,10 @@ export class BalanceDataSource {
   byChainAndAccountLoader = new KeyLoader(this.loadByChainAndAccount)
 }
 
-// The liquid split a split belongs to. The store has no relation for it and
-// does not need one: a liquid split is the controller of its split, and the
-// split's parent entity type says that it has one.
+// The liquid split a split belongs to. A liquid split is the controller of
+// its split, and the split's parent kind says that it has one, so the
+// answer is in the split's own record. The liquid split's object is not
+// read: what is asked of it here is its address.
 export class UpstreamLiquidSplitDataSource {
   // keys are of the format chainId-splitId
   private loadByChainAndSplit = async (key: string): Promise<unknown> => {
@@ -190,14 +191,15 @@ export class UpstreamLiquidSplitDataSource {
       return undefined
     }
 
-    const liquid = await loadByChainName(
-      split.chain,
-      address(record.controller),
-    )
-    const liquidRecord = liquid?.file.state.liquidSplit
-    if (!liquid || !liquidRecord) return undefined
-    if (address(liquidRecord.split) !== split.id) return undefined
-    return joinedAccountRow(liquid.chain, liquid.id, liquid.file.state)
+    const id = address(record.controller)
+    return {
+      id,
+      _gsChain: split.chain,
+      _gsGid: '',
+      type: 'liquidSplit',
+      account: id,
+      split: split.id,
+    }
   }
 
   byChainAndSplitLoader = new KeyLoader(this.loadByChainAndSplit)
