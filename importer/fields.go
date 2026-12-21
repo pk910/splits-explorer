@@ -268,6 +268,20 @@ func (f *fields) optAmount(column string) []byte {
 	return out
 }
 
+// signedAmount reads an integer column that may be negative.
+func (f *fields) signedAmount(column string) (amount []byte, negative bool) {
+	text := f.text(column)
+
+	digits, negative := strings.CutPrefix(text, "-")
+
+	out, err := parseAmount(digits)
+	if err != nil || (negative && len(out) == 0) {
+		f.fail(column)
+	}
+
+	return out, negative
+}
+
 func (f *fields) uint(column string) uint64 {
 	out, err := parseUint(f.text(column))
 	if err != nil {

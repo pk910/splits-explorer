@@ -290,11 +290,12 @@ func (f *File) SetSplit(split *spxpb.Split) {
 	f.Set(&spxpb.StateRecord{Record: &spxpb.StateRecord_Split{Split: split}})
 }
 
-// SetAmount sets one token amount.
+// SetAmount sets one token amount. The amount may be negative.
 func (f *File) SetAmount(kind spxpb.TokenAmountKind, contract, token []byte, amount *big.Int) {
 	f.Set(&spxpb.StateRecord{Record: &spxpb.StateRecord_TokenAmount{
 		TokenAmount: &spxpb.TokenAmount{
 			Kind: kind, Contract: contract, Token: token, Amount: AmountBytes(amount),
+			Negative: amount != nil && amount.Sign() < 0,
 		},
 	}})
 }

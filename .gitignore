@@ -8,3 +8,6 @@ ai_plans/
 /bin/
 *.test
 *.out
+
+# agent worktrees and local tool state
+.claude/

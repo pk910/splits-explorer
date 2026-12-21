@@ -622,6 +622,52 @@ func TestCommitEdgeCases(t *testing.T) {
 	assert.Empty(t, AmountBytes(nil))
 	assert.Empty(t, AmountBytes(big.NewInt(0)))
 	assert.Equal(t, []byte{1, 0}, AmountBytes(big.NewInt(256)))
+	assert.Equal(t, []byte{1, 0}, AmountBytes(big.NewInt(-256)), "the sign is stored separately")
+}
+
+// The subgraph lets balances go below zero, and files some amounts under an
+// account string that is not an address. Both must survive the fold.
+func TestSignedAndRawAccountAmounts(t *testing.T) {
+	st := newStore(t)
+	contract, token := addr(1), addr(2)
+	kind := spxpb.TokenAmountKind_TOKEN_AMOUNT_KIND_BALANCE
+
+	file := load(t, st, DefaultLimits())
+	assert.Equal(t, big.NewInt(-3), file.AddAmount(kind, contract, token, big.NewInt(-3)))
+	assert.Equal(t, big.NewInt(-8), file.AddAmount(kind, contract, token, big.NewInt(-5)))
+
+	file.Set(&spxpb.StateRecord{Record: &spxpb.StateRecord_TokenAmount{
+		TokenAmount: &spxpb.TokenAmount{
+			Kind: kind, Contract: contract, Token: token, Amount: []byte{9},
+			RawAccount: "0xsplit-0xrecipient-0",
+		},
+	}})
+	commit(t, st, file, 1)
+
+	state := read(t, st).State
+	amount, ok := state.Amount(kind, contract, token)
+	require.True(t, ok)
+	assert.Equal(t, big.NewInt(-8), amount)
+
+	amounts := state.Amounts()
+	require.Len(t, amounts, 2, "a raw-account record does not merge with the proper one")
+	assert.True(t, amounts[0].GetNegative())
+	assert.Equal(t, big.NewInt(-8), SignedAmount(amounts[0]))
+	assert.Equal(t, "0xsplit-0xrecipient-0", amounts[1].GetRawAccount())
+
+	// Back above zero, and the raw-account record deleted by its own key.
+	file = load(t, st, DefaultLimits())
+	assert.Equal(t, big.NewInt(2), file.AddAmount(kind, contract, token, big.NewInt(10)))
+	file.Delete(&spxpb.StateKey{
+		Record: recTokenAmount, Kind: kind, Contract: contract, Token: token,
+		RawAccount: "0xsplit-0xrecipient-0",
+	})
+	commit(t, st, file, 2)
+
+	amounts = read(t, st).State.Amounts()
+	require.Len(t, amounts, 1)
+	assert.False(t, amounts[0].GetNegative())
+	assert.Equal(t, []byte{2}, amounts[0].GetAmount())
 }
 
 // A rewrite by this version keeps frames of streams it does not know.
