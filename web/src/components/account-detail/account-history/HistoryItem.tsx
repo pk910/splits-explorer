@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useContext, useEffect, useRef, useState } from 'react'
 
 import {
   ArrowTopRightOnSquareIcon,
@@ -9,8 +9,10 @@ import {
 
 import AddressLink from '~/components/AddressLink'
 import Link from '~/components/Link'
+import LoadingSpinner from '~/components/LoadingSpinner'
 import SplitsAvatar from '~/components/SplitsAvatar'
 import Tooltip from '~/components/Tooltip'
+import { ActivityDetailContext } from '~/components/account-detail/account-history/detail'
 import { CHAIN_INFO, SupportedChainId } from '~/constants/chains'
 import { useAppSelector } from '~/hooks/redux'
 import useParseTokens from '~/hooks/useParseTokens'
@@ -82,6 +84,11 @@ export const HistoryRowItem = ({
   const [subrowsOpen, setSubrowsOpen] = useState(false)
   const explorerLink = chain && getExplorerTransactionLink(transactionId, chain)
   const myRef = useRef<HTMLDivElement>(null)
+  const { onOpen, isLoading } = useContext(ActivityDetailContext)
+
+  useEffect(() => {
+    if (subrowsOpen) onOpen()
+  }, [subrowsOpen, onOpen])
 
   useEffect(() => {
     if (
@@ -156,7 +163,9 @@ export const HistoryRowItem = ({
         )}
       </div>
       {subrowsOpen && subrows && (
-        <div className={'mt-2 w-full space-y-2 pl-5'}>{subrows}</div>
+        <div className={'mt-2 w-full space-y-2 pl-5'}>
+          {isLoading ? <LoadingSpinner size="md" /> : subrows}
+        </div>
       )}
     </>
   )

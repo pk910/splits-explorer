@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   BanknotesIcon,
@@ -11,8 +11,10 @@ import {
   UsersIcon,
 } from '@heroicons/react/20/solid'
 import { CSVLink } from 'react-csv'
+import { toast } from 'sonner'
 
 import AddressLink from '~/components/AddressLink'
+import LoadMore from '~/components/LoadMore'
 import LoadingSpinner from '~/components/LoadingSpinner'
 import SplitsAvatar from '~/components/SplitsAvatar'
 import Token from '~/components/Token'
@@ -57,14 +59,16 @@ import {
   HistoryEventCreateWaterfall,
   HistoryEventWaterfallRecipientAdded,
 } from '~/components/account-detail/account-history/Waterfall'
+import { ActivityDetailContext } from '~/components/account-detail/account-history/detail'
 import Button from '~/components/ui/button'
+import { forEachLimited } from '~/data/pool'
+import { ActivityLine } from '~/data/types'
 import { useAppSelector } from '~/hooks/redux'
+import { useAccountActivity } from '~/hooks/useAccountActivity'
+import { usePagedList } from '~/hooks/usePagedList'
 import useParseTokens from '~/hooks/useParseTokens'
 import { useTokenMetadata } from '~/hooks/useTokens'
-import {
-  selectAccountEvents,
-  selectWeb3PublicClient,
-} from '~/store/splitsSlice'
+import { selectWeb3PublicClient } from '~/store/splitsSlice'
 import {
   IAccount,
   IAccountEvent,
@@ -85,66 +89,146 @@ import {
 } from '~/types'
 import { CSV_HEADERS, getCsvFormattedHistory } from '~/utils/account'
 import { displayBigNumber } from '~/utils/display'
+import { captureException } from '~/utils/errors'
 import { getPercentFromBigNumbers } from '~/utils/numbers'
 import { displayUsd, displayUsdSuffix, displayUsdTotal } from '~/utils/pricing'
+// How many detail files the CSV export reads at a time.
+const EXPORT_CONCURRENCY = 6
+
+type CsvLinkRef = CSVLink & HTMLAnchorElement & { link: HTMLAnchorElement }
+
 const AccountHistory = ({ account }: { account: IAccount }): JSX.Element => {
   const { address, chainId } = account
   const publicClient = useAppSelector(selectWeb3PublicClient)
-  const [csvData, setCsvData] = useState<IAccountEventCsv[]>([])
-  const accountEvents = useAppSelector((state) =>
-    selectAccountEvents(state, address, chainId),
+  const view = useAccountActivity(account)
+  const { rows, total, hasMore, isLoading, loadMore, loadAll } = usePagedList(
+    view?.activity,
   )
+  const loadDetail = view?.loadDetail
+
+  const [csvData, setCsvData] = useState<IAccountEventCsv[]>()
+  const [exportProgress, setExportProgress] = useState<string>()
+  const csvLink = useRef<CsvLinkRef>(null)
+
+  // The export needs every line and every detail. They are read when the
+  // visitor asks for the file, not before.
+  const exportCsv = useCallback(async () => {
+    if (!loadDetail || !publicClient || exportProgress) return
+    setExportProgress('Preparing...')
+    try {
+      const lines = await loadAll()
+      const events: IAccountEvent[] = lines.map((line) => line.event)
+      const wanted = lines
+        .map((line, index) => ({ line, index }))
+        .filter(({ line }) => line.hasDetail)
+      await forEachLimited(
+        wanted,
+        EXPORT_CONCURRENCY,
+        async ({ line, index }) => {
+          events[index] = (await loadDetail(line)).event
+        },
+        (done) => {
+          if (done % 10 === 0 || done === wanted.length)
+            setExportProgress(`Preparing ${done} of ${wanted.length}...`)
+        },
+      )
+      setCsvData(await getCsvFormattedHistory(chainId, publicClient, events))
+    } catch (error) {
+      captureException(error)
+      toast.error('The activity could not be loaded completely. Try again.')
+    } finally {
+      setExportProgress(undefined)
+    }
+  }, [chainId, exportProgress, loadAll, loadDetail, publicClient])
 
   useEffect(() => {
-    const fetchData = async () => {
-      if (!accountEvents || !publicClient) return
-      const csvEvents = await getCsvFormattedHistory(
-        chainId,
-        publicClient,
-        accountEvents,
-      )
-      setCsvData(csvEvents)
-    }
-    fetchData()
-  }, [chainId, accountEvents, publicClient])
+    if (csvData) csvLink.current?.link.click()
+  }, [csvData])
 
   return (
     <div className="w-full space-y-4">
       <div className="flex items-center space-x-4">
         <div className="text-2xl font-medium">Activity</div>
-        {accountEvents ? (
+        {view && total > 0 ? (
           <div className="flex items-center space-x-2">
-            {accountEvents && csvData && csvData.length > 0 ? (
+            <Button
+              size={'xs'}
+              variant={'secondary'}
+              isDisabled={!!exportProgress}
+              onClick={exportCsv}
+            >
+              {exportProgress ?? 'Download CSV'}
+            </Button>
+            {csvData && (
               <CSVLink
+                ref={csvLink}
+                className="hidden"
                 data={csvData}
                 headers={CSV_HEADERS}
                 filename={`0xSplits--export--${address}--network_${chainId}--${new Date().toISOString()}.csv`}
                 target={'_blank'}
-              >
-                <Button size={'xs'} variant={'secondary'}>
-                  Download CSV
-                </Button>
-              </CSVLink>
-            ) : (
-              <></>
+              />
             )}
           </div>
         ) : undefined}
       </div>
       <div className="space-y-3.5">
-        {accountEvents ? (
-          accountEvents.map((accountEvent, index) => (
-            <HistoryItem
-              key={`history-item-${index}`}
-              index={index}
-              event={accountEvent}
+        {view && loadDetail ? (
+          <>
+            {rows.map((line, index) => (
+              <HistoryLine
+                key={`history-item-${line.seq}`}
+                index={index}
+                line={line}
+                loadDetail={loadDetail}
+              />
+            ))}
+            <LoadMore
+              shown={rows.length}
+              total={total}
+              hasMore={hasMore}
+              isLoading={isLoading}
+              loadMore={loadMore}
+              loadAll={() => void loadAll()}
             />
-          ))
+          </>
         ) : (
           <LoadingSpinner />
         )}
       </div>
     </div>
+  )
+}
+
+// One line of the list. It shows its summary; the lists behind it are
+// loaded the first time the line is opened.
+const HistoryLine = ({
+  line,
+  index,
+  loadDetail,
+}: {
+  line: ActivityLine
+  index: number
+  loadDetail: (line: ActivityLine) => Promise<ActivityLine>
+}) => {
+  const [detailed, setDetailed] = useState<ActivityLine>()
+  const [isLoading, setIsLoading] = useState(false)
+
+  const onOpen = useCallback(() => {
+    if (!line.hasDetail || detailed || isLoading) return
+    setIsLoading(true)
+    loadDetail(line)
+      .then(setDetailed)
+      .catch(captureException)
+      .finally(() => setIsLoading(false))
+  }, [detailed, isLoading, line, loadDetail])
+
+  const context = useMemo(() => ({ onOpen, isLoading }), [onOpen, isLoading])
+
+  return (
+    <ActivityDetailContext.Provider value={context}>
+      <HistoryItem event={(detailed ?? line).event} index={index} />
+    </ActivityDetailContext.Provider>
   )
 }
 
