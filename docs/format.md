@@ -1,357 +1,306 @@
-# The SPX store format, version 1
+# Storage format
 
-This is the format of the object store that `splits-indexer` writes and the Splits
-Explorer reads. It is meant to be read by other programs too. Everything here is
-stable within version 1: new record fields, new streams and new codecs may be added,
-nothing is ever changed or reused.
+The store is a set of files in an object store. A page of the explorer reads the files
+of the address it shows and nothing else: no file per related address, no list per
+chain. The schema of the files is `proto/splits/v1/files.proto`; this document says
+which files exist, what is in them and how they change.
 
-The schema of the records is `proto/spx/v1/records.proto` (and `journal.proto` for
-journals). This document describes what is around the records: the container, the
-streams, how to fold them, and the keys.
+## 1. Rules
 
-## 1. Objects and keys
+1. The first screen of an address is one file, its head.
+2. Every list has its first rows in the head and the rest in numbered files that are
+   read on scroll or click.
+3. A line in a list is a summary. What a click reveals is in a file of its own.
+4. An event writes only to files of the addresses it involves.
+5. Every file is self-contained: it has a table of the tokens it mentions.
+6. A file that is served as never-changing is never written again.
+7. No file a browser reads is larger than 256 KiB as stored; a head is at most 64 KiB.
 
-The store is a flat key space. Each chain has its own prefix.
+## 2. Files
+
+All keys start with `v1/`, the version of the format. `{chain}` is the chain id in
+decimal, `{addr}` an address as 40 lower-case hex digits, `{n}` and `{seq}` decimal
+numbers without padding.
+
+| Key | Kind | Message | Changes | Cache |
+|---|---|---|---|---|
+| `v1/status` | | JSON, section 8 | after a commit, at most every 10 s | 10 s |
+| `v1/feed` | 8 | `Feed` | at most every 30 s | 30 s |
+| `v1/{chain}/feed` | 8 | `Feed` | on events of contracts | 30 s |
+| `v1/{chain}/feed/{n}` | 9 | `FeedChunk` | until it is full | 30 s, then never-changing |
+| `v1/{chain}/a/{addr}` | 1 | `Head` | on every event of the address | 30 s |
+| `v1/{chain}/a/{addr}/e/{n}` | 2 | `ActivityChunk` | until it is full | 30 s, then never-changing |
+| `v1/{chain}/a/{addr}/ei` | 3 | `ActivityIndex` | when a chunk is started | 30 s |
+| `v1/{chain}/a/{addr}/d/{seq}` | 4 | `Detail` | never | never-changing |
+| `v1/{chain}/a/{addr}/m/{n}` | 5 | `MembersPage` | when members or what they earned change | 30 s |
+| `v1/{chain}/a/{addr}/r/{n}` | 6 | `RelationsChunk` | when a relation in it is added, ends or changes its share | 30 s |
+| `v1/{chain}/a/{addr}/t/{n}` | 7 | `TotalsPage` | when a total in it changes | 30 s |
+| `v1/{chain}/x/...` | | the indexer's own state, section 9 | | not readable without credentials |
+
+An address that has no head answers 403 to a browser: there is nothing about it.
+
+### Encoding
+
+Every file except `v1/status` is
 
 ```
-v1/manifest                              JSON: format version, chains
-v1/{chainId}/cursor                      JSON: last indexed block, last batch, time, frozen
-v1/{chainId}/a/{address}                 account head            (address: 40 hex digits, lower case)
-v1/{chainId}/a/{address}/e/{seq}         sealed event chunk      (seq: 6 digits, from 000000)
-v1/{chainId}/a/{address}/r/{seq}         sealed relation chunk
-v1/{chainId}/a/{address}/s/{gen}         large state object      (gen: 6 digits, from 000000)
-v1/{chainId}/reg/contracts[/{seq}]       tracked contracts: address, type, created block
-v1/{chainId}/reg/tokens[/{seq}]          tokens: address, symbol, decimals
-v1/{chainId}/feed                        activity feed head: newest events of all contract accounts
-v1/{chainId}/feed/{seq}                  sealed feed chunk       (seq: 6 digits, from 000000)
-v1/{chainId}/j/{batch}                   journal of one batch    (batch: 10 digits)
+byte 0-1   magic "SX" (0x53 0x58)
+byte 2     kind, as in the table
+byte 3     version of the format, 1
+byte 4-    one Protocol Buffers message, compressed with raw deflate (RFC 1951)
 ```
 
-A reader never lists the store. It derives every key from an address and from what the
-head says.
+A file is read whole and written whole. The same content always gives the same bytes.
 
-- An address without any Splits activity has no head. Depending on the store that is
-  a 404 or, for an anonymous request to OVHcloud Object Storage, a 403. Treat both as
-  "empty account".
-- A **head** is small and is rewritten when the account changes. Everything else under
-  an account is written once and never changes, so it can be cached forever. An object
-  served as immutable is never rewritten under the same key: if the content of sealed
-  objects ever has to change, the store moves to a new version prefix (`v2/`).
-- `manifest` and `cursor` are JSON, not SPX containers: they are the two objects an
-  operator or a browser may want to read without a decoder.
+Conventions of the messages: addresses are 20 bytes and hashes 32 bytes; amounts are
+big-endian bytes without leading zeros, empty for zero; where an amount can be below
+zero a flag next to it says so; block numbers and event numbers count from 0; times are
+Unix seconds; enum value 0 means "unspecified".
+
+### Tokens
+
+Every file has a table `tokens` with the address, symbol and decimals of each token it
+mentions. Everywhere else in the file a token is the position of its entry in that
+table, from 0. Positions mean nothing outside the file. Symbol and decimals are absent
+where the token contract does not answer.
+
+### Order
+
+Within every file, rows that have an age are listed the newest first: activity lines,
+relations, feed lines. Numbered files of these lists count from the oldest: file 0
+holds the oldest rows. Reading the head and then the files from the highest number
+down gives the whole list, the newest first, by concatenation.
+
+## 3. The head
+
+`Head` has these parts. A part is absent if the address has nothing of it.
+
+| Part | Content | In the head |
+|---|---|---|
+| `account` | account type, parent kind, block of creation | |
+| contract settings | one of `split`, `liquid_split`, `waterfall`, `vesting`, `swapper`, `pass_through_wallet`, `oracle` (section 4) | all of it |
+| `tokens` | the token table of the file | |
+| `totals` | sums per token | the 50 most recently changed |
+| `members` | recipients of a split, holders of a liquid split | the 10 with the largest shares |
+| `relations` | roles of the address in contracts | the newest 25 |
+| `activity` | the log of the address | the newest 25 to 64 lines |
+
+Every list part says how many rows there are in all and how many numbered files hold
+them, so a reader never asks for a file that does not exist.
+
+An address has an `account` part if the protocol knows it as an account: a contract of
+the protocol, or a user that took part in its accounting. An address that only holds a
+role or only has log lines has a head without it. An oracle has the account type
+`ORACLE`.
+
+### Totals
+
+A `Total` is, for one token: what the address earned from contracts, what it withdrew,
+what it holds inside SplitMain and inside the warehouse, and, for a contract, what it
+distributed. `changed_block` is the block of the last change of any of them. A liquid
+split carries as `distributed` what the split behind it distributed.
+
+The head has the 50 most recently changed totals, ties ordered by token address. If
+there are more than 50, the `t/` files hold all of them, the head's included, ordered
+by token address, 500 to a file; `totals.pages` is the number of files.
+
+### Members
+
+A `Member` is a recipient of a split or a holder of a liquid split: address, account
+type, share, position in the contract's list, and what the address earned from the
+contract per token. For a liquid split, earned is what the address earned from the
+split behind it. The share is the number the contract holds, not a percentage: the
+allocation of a recipient, the holding of a holder.
+
+An address that is no longer a member but earned from the contract stays in the list
+with `former` set and no share. `members.count` counts current members,
+`members.entries` all rows.
+
+Rows are ordered: current members before former ones, the largest share first, then by
+address and position. The head has the first 10 rows, with earned amounts only in the
+tokens of the head's totals. If that leaves anything out (more than 10 rows, or an
+earned amount in another token), the `m/` files hold all rows with all amounts, in the
+same order; a file is closed at 250 rows or 48 KiB of encoded rows. `members.pages` is
+the number of files; with 0 the head has everything.
+
+### Relations
+
+A `Relation` is one period in which the address held a role in a contract: the
+contract, its account type and parent kind, the role, the position in the contract's
+list, for recipients and holders the share and the total it is a part of, and the block
+in which the role began. When the role ends the relation is marked `ended` where it
+stands; it is not removed. An address that gets the same role again gets a new
+relation.
+
+Nothing in a relation changes while the contract is used. A change of the shares of a
+split or liquid split updates `share` and `share_total` of its members' relations; fee,
+pause state and balances are in the contract's own head.
+
+The roles a contract gives:
+
+| Contract | Roles |
+|---|---|
+| split | controller, pending controller (not the zero address); each recipient |
+| liquid split | each holder |
+| waterfall | recipient of other tokens (not the zero address); the recipient of each tranche |
+| vesting | beneficiary |
+| swapper | owner (not the zero address), beneficiary |
+| pass-through wallet | owner (not the zero address), pass-through account |
+
+Relations are numbered from 0 in the order they began; relations that began in the same
+block are ordered by contract address, role and position. The head has the newest 25.
+Relation number `k` below those is in file `r/{k / 500}`, so a relation never moves
+from one file to another. `relations.count` is the number of relations, ended ones
+included, and `relations.chunks` the number of files.
+
+### Activity
+
+Each address has one log. Events are numbered from 0 in the order they happened; a
+number is never reused or changed. `activity.next` is the number of events.
+
+A `Line` is the summary of one event: its number, kind, block, time, transaction hash
+and log index, and what the kind shows. The comment of each `EventKind` in the schema
+says in whose log the line stands and which fields it fills. `contract` is set on lines
+in the log of an address other than the contract the event belongs to; `party` is the
+other address of the event. Account types on a line are those at the time it was
+written.
+
+Lines of one address are ordered by block and log index; the lines one log gives an
+address are ordered by kind, position and content.
+
+If `detail` is set, file `d/{seq}` holds what a click on the line reveals:
+
+| Kind | Detail |
+|---|---|
+| split created or updated | `SplitChange`: members added, with share and position, and removed |
+| distribution | `Distribution`: each recipient and amount |
+| withdrawal, pass-through funds | `Amounts`: all tokens and amounts, when there are more than four |
+| diversifier funds swapped | `Swaps`: each swap |
+| wallet calls executed | `Calls`: each call |
+
+A line holds up to four token amounts itself. A detail file is written once, together
+with its line, and only if there is something to list.
+
+Transfers between accounts inside the warehouse have no line.
+
+**Chunks.** The head holds the newest lines. When it holds more than 64 lines, or more
+than 8 KiB of encoded lines, the oldest are moved to the open chunk until 25 remain. A
+chunk is full at 250 lines or 32 KiB of encoded lines; the next line that is moved
+starts a new chunk. The rules are applied line by line, so the files of a log depend on
+its events alone. Sizes of lines are measured on the encoded message without token
+positions, before compression.
+
+A chunk that is full is written one last time and from then on served as
+never-changing. `activity.chunks` is the number of chunks; all but the last are full.
+
+**Index.** `ei` has one entry per chunk: the number and time of its oldest event. To
+show event number `s`, or the events of a date, a reader finds the chunk there.
+
+## 4. Contract settings
+
+| Type | Fields |
+|---|---|
+| split | controller (v1) or owner (v2), pending controller, distributor fee, paused, push or pull, creator, total allocation, the liquid split it pays out for, whether its recipients are unknown |
+| liquid split | the split behind it, distributor fee, created by the factory or not |
+| waterfall | token, total claimed, recipient of other tokens, tranches (start, size, claimed, recipient and its type) |
+| vesting | beneficiary and its type, period, streams (id, token, total, start, claimed) |
+| swapper | owner, beneficiary, output token, oracle, default offer factor, pair overrides, paused, swap totals |
+| pass-through wallet | owner, pass-through account and its type, paused, swap totals |
+| oracle | kind, owner, paused, default period or sequencer feed, pairs with their settings |
+
+The members of a split or liquid split and their number are in the `members` part. The
+recipients of a split are unknown where they could not be recovered from the chain; such
+a split has no members.
+
+All settings of a contract are in its head. A contract whose settings do not fit the
+head's limit cannot be stored; the importer and the indexer fail and name it.
+
+## 5. Feeds
+
+`v1/{chain}/feed` holds the newest lines of the logs of contracts on the chain. A
+`FeedLine` is the line as it stands in the contract's log, with the contract's address
+and account type; its `seq` is the event number there, so the detail of a feed line is
+`a/{contract}/d/{seq}`. Lines are ordered by block, log index, contract and event
+number.
+
+When the feed holds more than 100 lines, the oldest are moved to the open chunk until
+50 remain. Chunks fill and are numbered like those of an address's log; `chunks` is
+their number.
+
+`v1/feed` holds the newest 50 lines of all chains, each with its chain id, ordered by
+time, then chain id. It has no chunks.
+
+## 6. Size limits
+
+Sizes are those of the stored file. Writing a file above the hard limit fails with its
+key and size.
+
+| File | Aimed at | Hard limit |
+|---|---|---|
+| head | 32 KiB | 64 KiB |
+| activity chunk, feed chunk, relations chunk | 32 KiB | 256 KiB |
+| members page, totals page | 64 KiB | 256 KiB |
+| detail, activity index, feed | | 256 KiB |
+
+## 7. What an event writes
+
+| Event | Files written |
+|---|---|
+| event of a contract with no other party | the contract's head; when lines move, its open chunk and, for a new chunk, `ei` |
+| distribution to N recipients | the split's head, one detail file, its `m/` files if it has any, each recipient's head |
+| split update | the split's head, one detail file, its `m/` files, the head or `r/` file of each address added, removed or changed in share |
+| an address gains a role | its head; with more than 25 relations, also its newest `r/` file |
+| a user address becomes a contract | the files that show its type: those of the contracts it has a role in. Once per address. |
+
+## 8. Status
+
+`v1/status` is JSON:
 
 ```json
-{"formatVersion":1,"chains":[{"id":1,"name":"mainnet","frozen":false}]}
-{"block":26637819,"blockTime":1797369563,"batch":0,"time":"2026-12-21T17:25:00Z","frozen":false}
+{"version":1,"chains":[
+  {"id":1,"name":"mainnet","block":21000000,"blockTime":1730000000,"commitTime":1730000100,"frozen":false}
+]}
 ```
 
-`blockTime` is the Unix time, in seconds, of the block the cursor stands at: the age of
-the data. `time` is when the cursor was last written (the last commit). `batch` is 0 right after the import of the Splits dump; then `blockTime` is the time of the
-chain's latest activity in the dump. `frozen` marks a chain that is
-not indexed any further.
+One entry per chain, ordered by id. `block` is the last block the files reflect,
+`blockTime` its time, `commitTime` when the store last took in a batch of the chain.
+A frozen chain is in the store but no longer followed.
 
-## 2. The container
+## 9. The indexer's own state
 
-Every other object is an SPX container: a 16-byte header followed by frames. All
-integers are little endian.
+Keys under `v1/{chain}/x/` are written without the public-read grant. The schema is
+`proto/splits/v1/state.proto`.
 
-```
-file    := header frame*
-header  := magic "SPX1"        4 bytes
-           kind      u8        1 head, 2 sealed chunk or large state object, 3 journal, 4 registry head
-           version   u8        format version: 1
-           flags     u16       reserved, 0
-           lastBatch u64       number of the last batch applied to this object
-frame   := length    u32       number of bytes that follow in this frame (6 + payload)
-           stream    u8        which logical stream the frame belongs to
-           codec     u8        0 none, 1 raw deflate, 2 zstd (reserved, never written in version 1)
-           crc       u32       CRC-32 (IEEE) of the payload as stored
-           payload   bytes
-```
+| Key | Kind | Content |
+|---|---|---|
+| `x/cursor` | | JSON: last block and its time, number and time of the last batch, frozen flag, number of catalog chunks |
+| `x/contracts/{n}` | 16 | followed contracts: address, account type, block of creation, oracle kind |
+| `x/tokens/{n}` | 17 | what is known about tokens: symbol and decimals |
+| `x/j/{batch}` | 18 | journal of a batch: every file it writes or removes |
 
-After decompression a payload is a sequence of records. Each record is a Protocol
-Buffers message prefixed by its length as an unsigned varint.
+The two catalog lists only grow; 5,000 entries to a chunk, the last one rewritten when
+entries are added, a later entry for an address replacing an earlier one.
 
-Rules for readers:
+**Writing.** A batch is the events of a range of blocks. Its files are computed, the
+journal is written, the files are written, then the cursor. Every entry of a journal
+replaces a whole file, so applying a journal twice gives the same store. A batch that
+was interrupted is applied again from its journal.
 
-- Check the CRC of a frame before decoding it.
-- Skip frames of streams you do not know. Skip fields you do not know (Protocol Buffers
-  does that for you). An object written by a later version of the format is still an
-  `SPX1` object.
-- Codec 1 is raw deflate (RFC 1951) without a zlib or gzip wrapper. In a browser:
-  `new DecompressionStream('deflate-raw')`.
-- Frames can be concatenated. That is how the indexer adds to a head: it appends new
-  frames and updates `lastBatch`, without decoding what is there.
+Files a browser reads are written with the `public-read` grant and the cache lifetime
+of the table in section 2.
 
-Writers store payloads under 96 bytes uncompressed, and also larger ones that deflate
-does not make smaller.
+## 10. Reading
 
-## 3. Streams
-
-| Id | Stream | Record message | Found in |
-|---|---|---|---|
-| 0 | dir | `Directory` | heads |
-| 1 | state | `StateRecord` | account heads, large state objects |
-| 2 | rel | `Relation` | account heads, relation chunks |
-| 3 | evt | `Event` | account heads, event chunks |
-| 4 | contracts | `Contract` | contract registry (contract accounts, and oracles by `oracle`) |
-| 5 | tokens | `Token` | token registry |
-| 6 | journal | `JournalHeader`, `JournalMutation` | journals |
-| 7 | feed | `FeedEntry` | feed heads, feed chunks |
-
-### 3.1 dir
-
-The last `Directory` record of a head wins. It says how much of the account lives
-outside the head:
-
-- per stream: the number of sealed chunks (numbered `000000` to count-1) and the number
-  of records in them;
-- `large_state`: if not zero, the state lives in the object `s/{large_state - 1}`.
-
-A head without a `Directory` record has no sealed chunks and no large state object.
-
-### 3.2 state
-
-The state stream is folded by key; the last record per key wins and a `Delete` record
-removes a key.
-
-- The key of a record is its kind (which field of `StateRecord` is set): `account`,
-  `split`, `waterfall`, `vesting`, `liquid_split`, `swapper`, `pass_through_wallet`,
-  `univ3_oracle`, `chainlink_oracle`, `unknown_oracle`, `withdraw_config`,
-  `basic_contract`.
-- `token_amount` records are keyed by (kind, contract, token).
-- `recipient_amount` records are keyed by (recipient, token).
-- Order: the records of the large state object first (if the directory names one), then
-  the state frames of the head in order.
-
-A contract record carries its child rows: a `Split` its recipients, a `Waterfall` its
-tranches, a `Vesting` its streams, a `LiquidSplit` its holders, and so on.
-
-Token amounts are what the Splits subgraph kept per (account, token): `BALANCE` inside a
-contract such as SplitMain or the warehouse, `EARNINGS`, `WITHDRAWN`, `DEPOSITED`, and
-`DISTRIBUTED` (by the account itself, without contract). An amount can be negative, as
-the subgraph had it: `negative` is set and `amount` is the absolute value.
-
-#### Copies of other accounts' data
-
-A page reads the objects of the address it shows and the chain's registries, and
-nothing per related address. So an account carries copies of what its page lists
-about others. The writer keeps every copy current in the batch that changes the
-original, and `verify` checks that every copy equals its original.
-
-In the state of a contract account:
-
-- **Account types.** Next to every address a contract record names there is that
-  address's account type: `Recipient.account_type`, `Holder.account_type`,
-  `Tranche.recipient_type`, `Vesting.beneficiary_type`, `Split.controller_type`,
-  `Split.pending_controller_type`, `Waterfall.non_waterfall_recipient_type`,
-  `Swapper.owner_type`, `Swapper.beneficiary_type`, `PassThroughWallet.owner_type`,
-  `PassThroughWallet.pass_through_account_type`. The type is unspecified for an
-  address without an account record. When an address turns from a user into a
-  contract, the records that name it are rewritten; that happens at most once per
-  address. Nothing else about a named address is copied. In particular the number
-  of recipients of a named split is not: a reader that needs it opens that split.
-- **Recipient amounts.** In a split, one `RecipientAmount` per (recipient, token):
-  what that address has earned from the split and withdrawn from it, copied from the
-  address's own `EARNINGS` and `WITHDRAWN` token amounts whose contract is the split.
-  A liquid split carries the same records for the split behind it. They are state
-  records, so with many recipients they move into the large state object with the
-  rest of the state. v2 push splits have none: the subgraph never recorded their
-  recipients' earnings under the recipient's address.
-- **A split's liquid split.** `Split.liquid_split` names the liquid split a split is
-  the payout split of.
-- **A liquid split's distributions.** `LiquidSplit.split_distributions`: what the
-  split behind it has distributed, per token.
-
-A swapper carries the address of its oracle and nothing about it: the oracle's type and
-the token pairs it knows are in the oracle's own object (`v1/{chain}/a/{oracle}`).
-
-`changed_block` on a contract record is the block in which the contract's own row last
-changed; `since_block` on a recipient, holder or tranche is the block in which that
-entry last changed. For a split, vesting module, liquid split, swapper and pass-through
-wallet these move with the configuration only, and the relations of section 3.3 take
-their `since_block` from them. A waterfall's row holds the total claimed and a tranche
-the amount claimed from it, so there they move with every payout, and a waterfall's
-relations do not carry them.
-
-### 3.3 rel
-
-Relations are the reverse index: the contracts in which this address has a role. They
-are keyed by (role, contract, idx). A later record replaces an earlier one; a record with
-`removed` set deletes the key.
-
-Every relation follows from the contract's own records: the contract's page and the
-related address's list say the same thing. A relation carries copies of the contract's
-facts, so that a list of an address's contracts needs no other object:
-
-| Field | Copy of |
+| Page | Files on first load |
 |---|---|
-| `contract_type`, `parent` | the contract's account type and parent kind |
-| `paused` | whether a split, swapper or pass-through wallet is paused |
-| `ownership`, `total_ownership` | for a recipient its allocation and the sum of the split's allocations; for a holder its holding and the sum of all holdings |
-| `distributor_fee`, `direction` | a split's distributor fee and push or pull; a liquid split's distributor fee |
-| `split` | for a holder: the split behind the liquid split |
-| `since_block` | the block in which the entry (for recipients and holders) or the contract's settings (for controllers, owners, beneficiaries and pass-through accounts) last changed; 0 for the two roles of a waterfall, `TRANCHE_RECIPIENT` and `NON_WATERFALL_RECIPIENT` |
+| account page, any type | head, status |
+| swapper | also its oracle's head |
+| diversifier | the wallet, its split, that split's swappers and their oracles |
+| hover preview | the hovered address's head |
+| explore | the feed over all chains, status; one chain selected: that chain's feed |
+| home with a wallet | the wallet's head on each selected chain, status |
+| search | one head per chain |
 
-A relation carries only values that change with the contract's configuration. It says
-nothing about the contract's activity: when the contract last did something is in the
-contract's own account record.
-
-The rule behind this, for every copy: a copy in another address's object is only
-updated by an event that already writes to that object. An ordinary event of a contract
-writes to the contract's object and to the objects of the addresses it files events
-under, and nowhere else. Only rare changes of configuration rewrite objects they would
-not otherwise touch: a contract's pause, fee, owner or controller, recipients, holders or
-parent kind rewrite the relations of the related addresses; an address that turns from a user
-into a contract rewrites the records that name it. A change of an oracle writes to the
-oracle's object only.
-
-Not copied: the contract's balances and distribution totals.
-
-There is no relation from an oracle to the swappers that use it; a swapper names its
-oracle in `Swapper.oracle`.
-
-### 3.4 evt
-
-Events are append-only, oldest first: sealed event chunks in order, then the evt frames
-of the head. Within an account they are ordered by (timestamp, log index, id). To show
-the newest activity first, read the head backwards and then the chunks from the highest
-number down.
-
-An event's original string id is
-
-```
-{id_prefix}-0x{tx_hash}-{log_index}{id_suffix}
-```
-
-for example `rec-de-0x…-12-0x…`; ids that do not have this shape are in `raw_id`.
-`data` holds the key/value pairs the subgraph stored as a JSON object, in order;
-`raw_data` holds that string verbatim where it is not a flat object of strings.
-
-Events that derive from one another are stored together, so that no lookup across
-accounts is needed:
-
-- `upstream_event` is a copy of the event this one derives from;
-- `children` are copies of the events that derive from this one.
-
-Copies carry `account` (the address whose event it is) and have no `upstream_event` and
-no `children` of their own. 
-
-A derived event also says what a line about it needs without another account's object:
-
-| Event | What it carries |
-|---|---|
-| any derived event | `upstream_account` and `upstream_account_type`: for a receive or distribute-distribution event that is the distributing split and which kind of split it is |
-| `fromUserControlTransferEvent`, `toUserControlTransferEvent` | `counterparty`: the new controller on the event filed under the old one, and the reverse |
-| `nftAddedEvent`, `nftRemovedEvent` | `counterparty`: the sender on an added event, the receiver on a removed one (absent for a mint or burn) |
-| `receiveWaterfallFundsEvent` | the token in `data` |
-| `receivePassThroughFundsEvent` | tokens and amounts in `upstream_event.balances` |
-| `receiveOwnerSwappedDiversifierFundsEvent` | the swapped amount in `swap_balances`; the owner's event is `osdfe-0x{tx_hash}-{log_index}` in the object of `upstream_account`, with the same transaction |
- An event type that is stored only inside its upstream event
-(`tokenWithdrawalEvent`) appears only as a child.
-
-### 3.5 feed
-
-Each chain has one activity feed: the newest events of all its contract accounts, for
-pages that show activity across accounts. The head (`v1/{chainId}/feed`, container kind
-1) holds the newest entries, sealed chunks (`feed/{seq}`, kind 2) hold 1,000 older ones
-each. The head's `Directory` record gives the number of sealed chunks and of the entries
-in them under stream 7; a head without one has no chunks.
-
-A `FeedEntry` is a reference, not a copy: the contract's address, its account type, and
-the event's id, timestamp and log index. The id is in the same parts as in `Event`
-(`id_prefix`, `tx_hash`, `log_index`, `id_suffix`, or `raw_id`). The event itself is in the
-account object of `contract`; find it there by timestamp and id.
-
-- Listed: events filed under an account of type split, splitV2, splitV2o1, splitV2o2,
-  vesting, waterfall, liquidSplit, swapper or passThroughWallet. Events filed under
-  users are not listed, and neither are `warehouseTransferEvent`,
-  `warehouseReceivedTransferEvent` and `tokenWithdrawalEvent`.
-- Order: oldest first, by (timestamp, log index, event id, contract). Read the head
-  backwards, then the chunks from the highest number down. A feed spans chains only in
-  the reader, which merges the feeds of the chains it shows by time.
-- The dump import seeds a feed with the chain's newest 5,000 entries; older history is
-  reachable through the account objects. The indexer appends to it in the batch that
-  writes the events.
-- `account_type` is the type at the time the entry was written.
-
-## 4. Sizes
-
-The writer keeps heads small (target 64 KiB, limit 256 KiB):
-
-- events are sealed in chunks of 1,000; a head whose events are large is sealed earlier;
-- relations are sealed in chunks of 2,000;
-- a head with more than 32 frames, or more than 16 KiB of state frames, is rewritten
-  with one frame per stream;
-- a folded state larger than 48 KiB moves into a large state object.
-
-These are settings of the writer, not of the format. A reader must not assume a chunk
-size: the directory gives the counts.
-
-## 5. A worked example
-
-The head of account `0x00000000000000000000000000000000000000aa` on chain 100, key
-`v1/100/a/00000000000000000000000000000000000000aa`, 190 bytes. The account is a user,
-is recipient 0 of split `0x…bb` with all 1,000,000 shares, and has one event.
-
-<!-- example:begin -->
-```
-53505831 01 01 0000 0000000000000000
-15000000 01 00 550fdfc2
-  0e 0a0c08011064186420e4e2cfaa06
-26000000 02 00 da989173
-  1f 0801121400000000000000000000000000000000000000bb186432030f4240
-67000000 03 01 cf2aa255
-  dac1c8c1249022f1e4d1f9556c4a0a82048006ab117b624a8a6e7171aa95aeae
-  41850151203151d7c04b840113ec8e12e1e2cc2fcf4b2d2acec82c10623784a8
-  8f92e2e22fc92f49cc71ccc9c94f4e2cc9cccf43c871703167a65408311a0006
-  00
-```
-<!-- example:end -->
-
-Line by line:
-
-| Bytes | Meaning |
-|---|---|
-| `53505831` | magic `SPX1` |
-| `01` | kind 1: head |
-| `01` | format version 1 |
-| `0000` | flags |
-| `0000000000000000` | last batch 0: written by the dump import |
-| `15000000` | frame of 21 bytes |
-| `01 00` | stream 1 (state), codec 0 (stored) |
-| `550fdfc2` | CRC-32 of the 15 payload bytes |
-| `0e` | one record of 14 bytes |
-| `0a0c 0801 1064 1864 20e4e2cfaa06` | `StateRecord{account: {type: USER, created_block: 100, latest_block: 100, latest_activity: 1700000100}}` |
-| `26000000` | frame of 38 bytes |
-| `02 00` | stream 2 (rel), codec 0 |
-| `da989173` | CRC-32 |
-| `1f` | one record of 31 bytes |
-| `0801 1214…bb 1864 32030f4240` | `Relation{role: RECIPIENT, contract: 0x…bb, since_block: 100, ownership: 0x0f4240}`; `idx` is 0 and therefore absent |
-| `67000000` | frame of 103 bytes |
-| `03 01` | stream 3 (evt), codec 1 (raw deflate) |
-| `cf2aa255` | CRC-32 of the 97 compressed bytes |
-| the rest | 97 bytes that inflate to 186: one record of 184 bytes |
-
-The event record decodes to:
-
-```
-type            RECIPIENT_ADDED
-block           100
-timestamp       1700000100
-tx_hash         0x1111111111111111111111111111111111111111111111111111111111111111
-log_index       5
-id_prefix       "add-sse"
-id_suffix       "-0x00000000000000000000000000000000000000aa-0"
-upstream_account 0x00000000000000000000000000000000000000bb
-data            ownership=1000000, totalAllocation=1000000, idx=0
-```
-
-so its id is
-`add-sse-0x1111111111111111111111111111111111111111111111111111111111111111-5-0x00000000000000000000000000000000000000aa-0`
-and its data string is `{"ownership":"1000000","totalAllocation":"1000000","idx":"0"}`.
-In a real store this event would also carry `upstream_event`, the copy of the
-`setSplitEvent` it derives from.
-
-`splits-indexer inspect --config c.yaml <chain> <address> --raw` prints any account in
-this decoded form.
+Scrolling a log reads chunk `chunks - 1`, then `chunks - 2`, and so on. A list of all
+members replaces the head's rows by the `m/` files from 0 up; a list of all totals by
+the `t/` files.
