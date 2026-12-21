@@ -311,6 +311,10 @@ func (a *Account) headMembers(shown map[uint32]bool) (rows []*splitspb.Member, p
 	return rows, partial
 }
 
+// tokenEntryBytes is what an entry of a token table weighs, about: the
+// address, a short symbol, the decimals and the framing.
+const tokenEntryBytes = 36
+
 // memberSize is the encoded size of an entry without its token positions,
 // which differ from file to file.
 func memberSize(member *splitspb.Member) int {
@@ -338,7 +342,16 @@ func (a *Account) membersFiles(ctx context.Context, source TokenSource, partial 
 		size := 0
 
 		for start < len(rows) && len(page.Rows) < MembersPerPage {
+			// A row costs its own bytes and an entry in the page's token
+			// table for every token the page does not name yet.
 			entry := memberSize(rows[start])
+
+			for _, amount := range rows[start].GetEarned() {
+				if _, named := table.positions[amount.GetToken()]; !named {
+					entry += tokenEntryBytes
+				}
+			}
+
 			if len(page.Rows) > 0 && size+entry > MembersPageBytes {
 				break
 			}

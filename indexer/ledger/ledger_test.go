@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/pk910/splits-explorer/indexer/files"
 	"github.com/pk910/splits-explorer/indexer/splitspb"
@@ -696,4 +697,40 @@ func TestAmounts(t *testing.T) {
 	assert.Positive(t, compareAmounts(amount(256), amount(255)))
 	assert.Zero(t, compareAmounts(nil, []byte{0}))
 	assert.True(t, bytes.Equal(amount(0), nil))
+}
+
+// Members that earned in many tokens fill a page through its token table
+// too: the table counts when a page is cut.
+func TestMembersPagesCountTheirTokens(t *testing.T) {
+	ctx := context.Background()
+	store := newMemory()
+	account := load(t, store)
+
+	current := make([]*splitspb.Member, 0, 40)
+	for n := uint32(0); n < 40; n++ {
+		current = append(current, member(100+n, int64(n+1)))
+	}
+
+	require.NoError(t, account.SetMembers(ctx, current))
+
+	// Every member earned in 150 tokens of its own.
+	for n := uint32(0); n < 40; n++ {
+		for k := uint32(0); k < 150; k++ {
+			require.NoError(t, account.AddEarned(ctx, addr(100+n), addr(10_000+n*150+k),
+				splitspb.AccountType_ACCOUNT_TYPE_USER, big.NewInt(int64(k+1))))
+		}
+	}
+
+	save(t, store, account)
+
+	pages := readHead(t, store).GetMembers().GetPages()
+	require.Greater(t, pages, uint32(3))
+
+	for n := uint32(0); n < pages; n++ {
+		var page splitspb.MembersPage
+
+		file := store.objects[files.MembersPageKey(testChain, addr(1), n)]
+		require.NoError(t, files.Decode(files.KindMembersPage, file, &page))
+		assert.LessOrEqual(t, proto.Size(&page), MembersPageBytes+8*files.KiB, "page %d", n)
+	}
 }
