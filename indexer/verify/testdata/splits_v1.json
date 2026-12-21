@@ -1,0 +1,244 @@
+[
+  {
+    "chain": "xdai",
+    "address": "0xfc9d3e4f1a01589f29bfe6e047c3b62fb3de7095",
+    "type": "ACCOUNT_TYPE_SPLIT",
+    "distributorFee": "0",
+    "recipients": [
+      {
+        "account": "0x0e5fa85ae7f399a21943ac116b8f824679973902",
+        "allocation": "900000"
+      },
+      {
+        "account": "0x181ebdb03cb4b54f4020622f1b0eacd67a8c63ac",
+        "allocation": "100000"
+      }
+    ],
+    "hash": "0x6926a4120e253419917a225f244d79999b2721541b5378c70a462f4496c7e8aa"
+  },
+  {
+    "chain": "xdai",
+    "address": "0x42acfd8f410f5c19f24e3cf703acc7f637390be9",
+    "type": "ACCOUNT_TYPE_SPLIT",
+    "distributorFee": "10000",
+    "recipients": [
+      {
+        "account": "0x25ed37d355df14013d24d75508cb7344abb59814",
+        "allocation": "999000"
+      },
+      {
+        "account": "0x39883c6e81e273f381bffe5a8c26c3a866ff57ca",
+        "allocation": "1000"
+      }
+    ],
+    "hash": "0xe0063ad3075708e4ed2ec2f22e5cff8fa150d8a6fd80f199039c73333464251c"
+  },
+  {
+    "chain": "mainnet",
+    "address": "0x2346f3430044fff01eeeba36c1124954f65de88e",
+    "type": "ACCOUNT_TYPE_SPLIT",
+    "distributorFee": "5739",
+    "recipients": [
+      {
+        "account": "0x9315c366ab66206a97112174027b93ea131fd7ef",
+        "allocation": "200000"
+      },
+      {
+        "account": "0xa9c5b41605f51f3ba6aeb62258b0df9b9384d8a1",
+        "allocation": "800000"
+      }
+    ],
+    "hash": "0x1ac86aff0f2d9e9da2ff57d3518a92ffed86cca95901fe7df9aaf199a0d7c08f"
+  },
+  {
+    "chain": "mainnet",
+    "address": "0x8f0f7df2bec28daae9c67d17eddf720ebc816461",
+    "type": "ACCOUNT_TYPE_SPLIT",
+    "distributorFee": "11007",
+    "recipients": [
+      {
+        "account": "0x078b0b48afca88a54aff387da0b4647f0207f93b",
+        "allocation": "100000"
+      },
+      {
+        "account": "0x1d60c34f508bbbd7f1cb50b375c4cdd25e718d1c",
+        "allocation": "100000"
+      },
+      {
+        "account": "0x2160404dfb0fe854c48ffc1a9252436870c9ac94",
+        "allocation": "100000"
+      },
+      {
+        "account": "0x399e0ae23663f27181ebb4e66ec504b3aab25541",
+        "allocation": "100000"
+      },
+      {
+        "account": "0x43ef6f0ab64be24a05d8126088cf4358e70012b5",
+        "allocation": "100000"
+      },
+      {
+        "account": "0x6a6c79d8da4d3b1c8963073529cd026b36817eb6",
+        "allocation": "100000"
+      },
+      {
+        "account": "0x9872ff1f5c6e94083880a400f53a22b4c7495611",
+        "allocation": "100000"
+      },
+      {
+        "account": "0xac843d2a0d41c20e6b4bfe44744ac098745decf7",
+        "allocation": "100000"
+      },
+      {
+        "account": "0xdeb38993bb38422fd4e8f8546be459fe268f69cd",
+        "allocation": "100000"
+      },
+      {
+        "account": "0xfbf27f7c45c9858cf3065c8d8f575c4c2bd940b0",
+        "allocation": "100000"
+      }
+    ],
+    "hash": "0xae831a331a8df1eec6d6dce95a03e92f4b658006422943873fda9b961e0a45be"
+  },
+  {
+    "chain": "mainnet",
+    "address": "0x5ec2ac94800c529cad195cada1edabe0667a2a96",
+    "type": "ACCOUNT_TYPE_SPLIT",
+    "distributorFee": "0",
+    "recipients": [
+      {
+        "account": "0x7a99f98d44a3aef69e9bdd888022e267e71d98ca",
+        "allocation": "500000"
+      },
+      {
+        "account": "0xed4c7fc9411edbfd9aa32bccf0a4c3871244c855",
+        "allocation": "500000"
+      }
+    ],
+    "hash": "0x9d330777107f9b82e4e52f03c6c7b687a7f508b01b878ea68b81d6aa56954519"
+  },
+  {
+    "chain": "base",
+    "address": "0x5be293cc835b696fd3c945a243758107bc5cfd33",
+    "type": "ACCOUNT_TYPE_SPLIT",
+    "distributorFee": "5000",
+    "recipients": [
+      {
+        "account": "0x5a6fd0c361a2ed387fe6c8346b1ced733ebd2c4e",
+        "allocation": "600000"
+      },
+      {
+        "account": "0x735a2ea69997e668dd0f4b2a30ffa9f01e045072",
+        "allocation": "400000"
+      }
+    ],
+    "hash": "0x877741ee3bf40181a40527ea0f15c17ab871665a89644e6f9a25e34214dc1724"
+  },
+  {
+    "chain": "base",
+    "address": "0xb3a0a1c1c753bc69f5399e7e72857dac65ab9404",
+    "type": "ACCOUNT_TYPE_SPLIT",
+    "distributorFee": "0",
+    "recipients": [
+      {
+        "account": "0x2624201d94b2800d8f2c8ea60ade0ee9814e89ae",
+        "allocation": "500000"
+      },
+      {
+        "account": "0x512b55b00d744fc2edb8474f223a7498c3e5a7ce",
+        "allocation": "500000"
+      }
+    ],
+    "hash": "0xf03070182fb5721270f24636629a769c8fe07e0de3cb80c817020a8724a97229"
+  },
+  {
+    "chain": "optimism",
+    "address": "0xa456436f76d4365c49fae96fea195fb419294077",
+    "type": "ACCOUNT_TYPE_SPLIT",
+    "distributorFee": "0",
+    "recipients": [
+      {
+        "account": "0xc3af8efe3c865b8363a79b13b27db530eb5d24af",
+        "allocation": "500000"
+      },
+      {
+        "account": "0xf180f7c066c9af638b73ceef139d5adde0d4265f",
+        "allocation": "500000"
+      }
+    ],
+    "hash": "0x9f27aa288fca12585bce15b25c4fe426da424f3d1ada8111cb68282bb9aad450"
+  },
+  {
+    "chain": "optimism",
+    "address": "0xc62317c8fc39a002568a8b50ef2699095e16f37c",
+    "type": "ACCOUNT_TYPE_SPLIT",
+    "distributorFee": "5000",
+    "recipients": [
+      {
+        "account": "0x32d7bc54704b0814a63c636f6656abd5bbe74829",
+        "allocation": "600000"
+      },
+      {
+        "account": "0x965c2da8965ec0d0103557760567fc37cab74e2f",
+        "allocation": "200000"
+      },
+      {
+        "account": "0xbfa535720ae2e08860597d4e4bd8d0f72a4337c8",
+        "allocation": "200000"
+      }
+    ],
+    "hash": "0x6580986aa2aa3d93f6107d77789ca462fcced49443b743b4e1280410ae2cb7ec"
+  },
+  {
+    "chain": "optimism",
+    "address": "0xbb4a79cb535f779606ce5dd5a545338f11d9642f",
+    "type": "ACCOUNT_TYPE_SPLIT",
+    "distributorFee": "0",
+    "recipients": [
+      {
+        "account": "0x0c2d4739970f1c7f7a958bd9c7f1944a4562315b",
+        "allocation": "15000"
+      },
+      {
+        "account": "0x0eeb959854fad24ab8f8911758e994170a7dcc64",
+        "allocation": "40000"
+      },
+      {
+        "account": "0x11f81bf5ad3f7e373adcacfc59940b1eb4e6f3da",
+        "allocation": "10000"
+      },
+      {
+        "account": "0x522825bcc2459cfbb82b2ef47b08801e2c6ae5a3",
+        "allocation": "40000"
+      },
+      {
+        "account": "0x57ab1bb893577b2e3f91f979855ec6d913d643ef",
+        "allocation": "750000"
+      },
+      {
+        "account": "0x58258d61d4ae4c2fdc83d7125490fb804f917a28",
+        "allocation": "40000"
+      },
+      {
+        "account": "0x8370dbd2b2c8946040c6be0b0e038280801fa898",
+        "allocation": "15000"
+      },
+      {
+        "account": "0x8b4eb5775944b752b74f1e4a0590bad8f5c7f26a",
+        "allocation": "40000"
+      },
+      {
+        "account": "0xb15a11842955e9f891b59c0c1ed6e44ca25fa518",
+        "allocation": "10000"
+      },
+      {
+        "account": "0xb4d502361a3c6f823eeb9a99af09e110382206ee",
+        "allocation": "10000"
+      },
+      {
+        "account": "0xb6c15ecb7f7db63adc20e8ee924b63d99724a858",
+        "allocation": "30000"
+      }
+    ],
+    "hash": "0x334ddad457bb96b623c37b5fa6414b96b57f9ee7c621bc0065a4f4af27c00e12"
+  }
+]

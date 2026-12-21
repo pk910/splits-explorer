@@ -176,14 +176,15 @@ func selectRunChains(cfg *Config, wanted []string) ([]string, error) {
 	return names, nil
 }
 
-// buildChain connects one chain: its RPC client, log fetcher, head reader
-// and caller.
-func buildChain(ctx context.Context, log logrus.FieldLogger, cfg *Config, name string) (*engine.Chain, rpc.Client, error) {
-	info, err := chain.ByName(name)
-	if err != nil {
-		return nil, nil, err
-	}
-
+// connectChain loads the fixed contracts of one chain and starts its RPC
+// client, after checking that the endpoints serve that chain. The caller
+// stops the client.
+func connectChain(
+	ctx context.Context,
+	log logrus.FieldLogger,
+	cfg *Config,
+	name string,
+) (*chain.Config, rpc.Client, error) {
 	// Only the chains with a subgraph configuration can be indexed; the
 	// others are imported once and stay frozen.
 	contracts, err := chain.LoadConfig(name)
@@ -192,20 +193,15 @@ func buildChain(ctx context.Context, log logrus.FieldLogger, cfg *Config, name s
 	}
 
 	rpcCfg := rpc.Config{}
-	fetcherCfg := chain.FetcherConfig{}
-
 	if entry := cfg.Chains[name]; entry != nil {
 		rpcCfg = entry.RPC
-		fetcherCfg = entry.Fetcher
 	}
 
 	if rpcCfg.Endpoints, err = cfg.endpoints(name); err != nil {
 		return nil, nil, err
 	}
 
-	chainLog := log.WithField("chain", name)
-
-	client, err := rpc.NewClient(chainLog, &rpcCfg)
+	client, err := rpc.NewClient(log, &rpcCfg)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -217,6 +213,29 @@ func buildChain(ctx context.Context, log logrus.FieldLogger, cfg *Config, name s
 	if err := chain.CheckChainID(ctx, client, contracts); err != nil {
 		_ = client.Stop()
 
+		return nil, nil, err
+	}
+
+	return contracts, client, nil
+}
+
+// buildChain connects one chain: its RPC client, log fetcher, head reader
+// and caller.
+func buildChain(ctx context.Context, log logrus.FieldLogger, cfg *Config, name string) (*engine.Chain, rpc.Client, error) {
+	info, err := chain.ByName(name)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	fetcherCfg := chain.FetcherConfig{}
+	if entry := cfg.Chains[name]; entry != nil {
+		fetcherCfg = entry.Fetcher
+	}
+
+	chainLog := log.WithField("chain", name)
+
+	contracts, client, err := connectChain(ctx, chainLog, cfg, name)
+	if err != nil {
 		return nil, nil, err
 	}
 

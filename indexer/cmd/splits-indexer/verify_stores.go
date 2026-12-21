@@ -18,8 +18,6 @@ import (
 	"github.com/pk910/splits-explorer/indexer/verify"
 )
 
-var errNotBuilt = errors.New("not built yet")
-
 // errStoresDiffer makes the process exit non-zero after the result was
 // printed.
 var errStoresDiffer = errors.New("the stores differ")
