@@ -74,13 +74,14 @@ const canonical = (values: JsonValue[]): string[] =>
 
 // The folded state as the records `inspect` prints, in no particular order.
 const stateRecords = (state: State): JsonValue[] => {
-  const { amounts, ...single } = state
+  const { amounts, recipientAmounts, ...single } = state
   const records = [
     ...Object.entries(single).map(([recordCase, value]) => ({
       case: recordCase,
       value,
     })),
     ...amounts.map((value) => ({ case: 'tokenAmount', value })),
+    ...recipientAmounts.map((value) => ({ case: 'recipientAmount', value })),
   ]
   return records.map((record) =>
     toJson(

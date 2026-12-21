@@ -22,6 +22,7 @@ import type {
   Event,
   OracleBase,
   PassThroughSwapBalance,
+  Relation,
   Token,
 } from '~/spx/records/spx/v1/records_pb'
 
@@ -179,6 +180,14 @@ export const contractRow = (chain: string, id: string, state: State) => {
         distributeDirection: directionName(split.direction),
         creator: address(split.creator),
         salt: optional(split.salt, address),
+        // Copies of what other accounts are, kept in this record so that
+        // showing them needs no other object.
+        controllerType: accountTypeName(split.controllerType),
+        newPotentialControllerType: accountTypeName(
+          split.pendingControllerType,
+        ),
+        liquidSplit:
+          split.liquidSplit.length > 0 ? address(split.liquidSplit) : null,
         // Not a column of the Splits database: set for a mainnet v1 split
         // whose recipients could not be recovered. SplitMain on Ethereum
         // does not emit them; the indexer takes them from the transaction
@@ -195,6 +204,9 @@ export const contractRow = (chain: string, id: string, state: State) => {
         token: address(waterfall.token),
         totalClaimedAmount: decimal(waterfall.totalClaimed),
         nonWaterfallRecipient: address(waterfall.nonWaterfallRecipient),
+        nonWaterfallRecipientType: accountTypeName(
+          waterfall.nonWaterfallRecipientType,
+        ),
       }
     }
     case AccountType.VESTING: {
@@ -205,6 +217,7 @@ export const contractRow = (chain: string, id: string, state: State) => {
         parentEntityType: parentName(vesting.parent),
         vestingPeriod: decimal(vesting.period),
         beneficiary: address(vesting.beneficiary),
+        beneficiaryType: accountTypeName(vesting.beneficiaryType),
       }
     }
     case AccountType.LIQUID_SPLIT: {
@@ -216,6 +229,11 @@ export const contractRow = (chain: string, id: string, state: State) => {
         distributorFee: decimal(liquid.distributorFee),
         split: address(liquid.split),
         isFactoryGenerated: liquid.factoryGenerated,
+        // What the split behind the liquid split has distributed.
+        splitDistributions: liquid.splitDistributions.map((value) => ({
+          token: address(value.token),
+          amount: decimal(value.amount),
+        })),
       }
     }
     case AccountType.SWAPPER: {
@@ -230,6 +248,8 @@ export const contractRow = (chain: string, id: string, state: State) => {
         tokenToBeneficiary: address(swapper.tokenToBeneficiary),
         defaultScaledOfferFactor: decimal(swapper.defaultScaledOfferFactor),
         oracle: address(swapper.oracle),
+        ownerType: accountTypeName(swapper.ownerType),
+        beneficiaryType: accountTypeName(swapper.beneficiaryType),
       }
     }
     case AccountType.PASS_THROUGH_WALLET: {
@@ -241,6 +261,8 @@ export const contractRow = (chain: string, id: string, state: State) => {
         owner: address(wallet.owner),
         paused: wallet.paused,
         passThroughAccount: address(wallet.passThroughAccount),
+        ownerType: accountTypeName(wallet.ownerType),
+        passThroughAccountType: accountTypeName(wallet.passThroughAccountType),
       }
     }
     default:
@@ -257,7 +279,13 @@ export const joinedAccountRow = (chain: string, id: string, state: State) => {
   if (!account) return undefined
   if (state.account?.type === AccountType.USER) return account
   const contract = contractRow(chain, id, state)
-  return contract ? { ...contract, ...account } : undefined
+  if (!contract) return undefined
+  return {
+    ...contract,
+    ...account,
+    // Per-recipient amounts, for the list of recipients or holders.
+    recipientAmounts: recipientAmountRows(chain, id, state),
+  }
 }
 
 const compareBigInt = (a: bigint, b: bigint): number =>
@@ -279,6 +307,7 @@ export const splitRecipientRows = (chain: string, id: string, state: State) =>
         account,
         ownership: decimal(recipient.ownership),
         idx: recipient.idx,
+        accountType: accountTypeName(recipient.accountType),
       }
     })
 
@@ -297,6 +326,7 @@ export const waterfallTrancheRows = (chain: string, id: string, state: State) =>
       size: optional(tranche.size, decimal),
       claimedAmount: decimal(tranche.claimedAmount),
       recipient: address(tranche.recipient),
+      recipientType: accountTypeName(tranche.recipientType),
     }))
 
 // vesting_streams, by stream id.
@@ -329,8 +359,106 @@ export const holderRows = (chain: string, id: string, state: State) =>
         liquidSplit: id,
         account,
         ownership: decimal(holder.ownership),
+        accountType: accountTypeName(holder.accountType),
       }
     })
+
+const signed = (amount: Uint8Array, negative: boolean): string =>
+  `${negative && amount.length > 0 ? '-' : ''}${decimal(amount)}`
+
+// What each recipient earned from this split and withdrew from it, per
+// token. In a liquid split: the same for the split behind it.
+export const recipientAmountRows = (chain: string, id: string, state: State) =>
+  state.recipientAmounts.map((amount) => {
+    const recipient = address(amount.recipient)
+    const token = address(amount.token)
+    return {
+      ...base(chain, `${id}-${recipient}-${token}`),
+      recipient,
+      token,
+      earned: signed(amount.earned, amount.earnedNegative),
+      withdrawn: signed(amount.withdrawn, amount.withdrawnNegative),
+    }
+  })
+
+const ROLE_NAMES = [
+  '',
+  'recipient',
+  'controller',
+  'pendingController',
+  'owner',
+  'beneficiary',
+  'passThrough',
+  'holder',
+  'trancheRecipient',
+  'nonWaterfallRecipient',
+  'oracle',
+]
+
+// A relation of an address: a contract it has a role in, with what a list
+// of such contracts shows about the contract. `account` is the address
+// whose relation it is.
+export const relationRow = (
+  chain: string,
+  account: string,
+  relation: Relation,
+) => {
+  const contract = address(relation.contract)
+  const role = nameOf(ROLE_NAMES, relation.role)
+  return {
+    ...base(chain, `${account}-${role}-${contract}-${relation.idx}`),
+    role,
+    contract,
+    contractType: accountTypeName(relation.contractType),
+    parentEntityType: parentName(relation.parent),
+    idx: relation.idx,
+    ownership: decimal(relation.ownership),
+    totalOwnership: decimal(relation.totalOwnership),
+    distributorFee: decimal(relation.distributorFee),
+    distributeDirection: directionName(relation.direction),
+    paused: relation.paused,
+    // For a holder: the split behind the liquid split.
+    split: relation.split.length > 0 ? address(relation.split) : null,
+    latestActivity: Number(relation.latestActivity),
+    sinceBlock: Number(relation.sinceBlock),
+  }
+}
+
+// Every address a contract's own records name, with its account type:
+// what the object says about others, for answering "what is this address"
+// without reading that address. An address without an account record has
+// the type null.
+export const referencedAccountTypes = (
+  state: State,
+): { address: string; type: string | null }[] => {
+  const out: { address: string; type: string | null }[] = []
+  const add = (
+    bytes: Uint8Array | undefined,
+    type: AccountType | undefined,
+  ) => {
+    if (bytes && bytes.length > 0 && type !== undefined) {
+      out.push({ address: address(bytes), type: accountTypeName(type) })
+    }
+  }
+  state.split?.recipients.forEach((r) => add(r.account, r.accountType))
+  add(state.split?.controller, state.split?.controllerType)
+  add(state.split?.pendingController, state.split?.pendingControllerType)
+  state.liquidSplit?.holders.forEach((h) => add(h.account, h.accountType))
+  state.waterfall?.tranches.forEach((t) => add(t.recipient, t.recipientType))
+  add(
+    state.waterfall?.nonWaterfallRecipient,
+    state.waterfall?.nonWaterfallRecipientType,
+  )
+  add(state.vesting?.beneficiary, state.vesting?.beneficiaryType)
+  add(state.swapper?.owner, state.swapper?.ownerType)
+  add(state.swapper?.beneficiary, state.swapper?.beneficiaryType)
+  add(state.passThroughWallet?.owner, state.passThroughWallet?.ownerType)
+  add(
+    state.passThroughWallet?.passThroughAccount,
+    state.passThroughWallet?.passThroughAccountType,
+  )
+  return out
+}
 
 export const swapBalanceRows = (chain: string, id: string, state: State) =>
   (state.swapper?.swapBalances ?? []).map((balance) => {
@@ -626,6 +754,12 @@ export const eventRow = (
   timestamp: Number(event.timestamp),
   upstreamAccount:
     event.upstreamAccount.length > 0 ? address(event.upstreamAccount) : null,
+  // What kind of account the upstream account is, for example which kind
+  // of split a distribution came from.
+  upstreamAccountType: accountTypeName(event.upstreamAccountType),
+  // The other side of a control transfer or an NFT transfer.
+  counterparty:
+    event.counterparty.length > 0 ? address(event.counterparty) : null,
   upstreamEventId: upstreamId,
   logIndex: Number(event.logIndex),
   transaction: eventTransaction(event),

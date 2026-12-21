@@ -44,6 +44,7 @@ import type {
   Event,
   LiquidSplit,
   PassThroughWallet,
+  RecipientAmount,
   Relation,
   Role,
   Split,
@@ -69,6 +70,8 @@ const toHex = (bytes: Uint8Array): string => {
 // Field number of StateRecord's token_amount. A Delete names the key it
 // removes by field number.
 const RECORD_TOKEN_AMOUNT = 11
+// Field number of recipient_amount, keyed by (recipient, token).
+const RECORD_RECIPIENT_AMOUNT = 15
 
 const FIELD_OF_CASE: { [recordCase: string]: number } = {
   account: 1,
@@ -92,6 +95,9 @@ const amountKey = (
   token: Uint8Array,
 ): string => `${RECORD_TOKEN_AMOUNT}:${kind}:${toHex(contract)}:${toHex(token)}`
 
+const recipientAmountKey = (recipient: Uint8Array, token: Uint8Array): string =>
+  `${RECORD_RECIPIENT_AMOUNT}:${toHex(recipient)}:${toHex(token)}`
+
 // The folded state stream: the last record per key.
 export type State = {
   account?: Account
@@ -108,6 +114,10 @@ export type State = {
   basicContract?: BasicContract
   // In key order: (kind, contract, token).
   amounts: TokenAmount[]
+  // What each recipient of this split (or of the split behind this liquid
+  // split) earned from it and withdrew, per token: copies of the recipients'
+  // own amounts, so that the list of recipients needs no other object.
+  recipientAmounts: RecipientAmount[]
 }
 
 export const foldState = (records: StateRecord[]): State => {
@@ -121,22 +131,28 @@ export const foldState = (records: StateRecord[]): State => {
       folded.delete(
         key.record === RECORD_TOKEN_AMOUNT
           ? amountKey(key.kind, key.contract, key.token)
-          : `${key.record}`,
+          : key.record === RECORD_RECIPIENT_AMOUNT
+            ? recipientAmountKey(key.recipient, key.token)
+            : `${key.record}`,
       )
     } else if (recordCase === 'tokenAmount') {
       folded.set(amountKey(value.kind, value.contract, value.token), record)
+    } else if (recordCase === 'recipientAmount') {
+      folded.set(recipientAmountKey(value.recipient, value.token), record)
     } else if (recordCase !== undefined) {
       // A kind this version does not know has no case and is skipped.
       folded.set(`${FIELD_OF_CASE[recordCase]}`, record)
     }
   })
 
-  const state: State = { amounts: [] }
+  const state: State = { amounts: [], recipientAmounts: [] }
   const keys = [...folded.keys()].sort()
   keys.forEach((key) => {
     const record = folded.get(key)!.record
     if (record.case === 'tokenAmount') state.amounts.push(record.value)
-    else if (record.case !== undefined && record.case !== 'delete') {
+    else if (record.case === 'recipientAmount') {
+      state.recipientAmounts.push(record.value)
+    } else if (record.case !== undefined && record.case !== 'delete') {
       // Each case name is the State field of the same name and type.
       ;(state as { [field: string]: unknown })[record.case] = record.value
     }

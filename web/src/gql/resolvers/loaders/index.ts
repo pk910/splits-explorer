@@ -11,6 +11,7 @@ import {
   knownSwapBalance,
   knownSwapBalances,
   loadByChainName,
+  noteAccountType,
 } from '~/gql/resolvers/loaders/store'
 import { loadCursor, loadManifest } from '~/spx/account'
 import { AccountType, Role } from '~/spx/records/spx/v1/records_pb'
@@ -20,6 +21,7 @@ import {
   chainlinkPairDetailRows,
   holderRows,
   joinedAccountRow,
+  relationRow,
   swapBalanceRows,
   swapperPairOverrideRows,
   uniswapPairDetailRows,
@@ -216,6 +218,39 @@ export const fetchRelatedAccounts = async ({
       AccountType.PASS_THROUGH_WALLET,
     ]),
   }
+}
+
+// The contracts an address has a role in, newest first, at most `limit` per
+// role, with what the relation itself says about each contract. Nothing but
+// the address's own object is read. The relations of an oracle to the
+// swappers that use it are left out: no page of an account lists them.
+export const fetchRelations = async ({
+  chainName,
+  accountId,
+  limit,
+}: {
+  chainName: string
+  accountId: string
+  limit: number
+}) => {
+  const account = await loadByChainName(chainName, accountId)
+  if (!account) return []
+
+  const perRole = new Map<Role, number>()
+  const relations = await account.file.relations(
+    (relation) => {
+      if (relation.role === Role.ORACLE) return false
+      const count = perRole.get(relation.role) ?? 0
+      perRole.set(relation.role, count + 1)
+      return count < limit
+    },
+    () => false,
+  )
+  return relations.map((relation) => {
+    const row = relationRow(account.chain, account.id, relation)
+    noteAccountType(account.chain, row.contract, row.contractType)
+    return row
+  })
 }
 
 export type SplitsFilterWhereClause = {

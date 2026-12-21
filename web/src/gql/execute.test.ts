@@ -1,6 +1,7 @@
 import { create, toBinary } from '@bufbuild/protobuf'
 import { parse } from 'graphql'
 import assert from 'node:assert/strict'
+import { readFileSync, readdirSync } from 'node:fs'
 import { beforeEach, test } from 'node:test'
 
 import { run } from '~/gql/execute'
@@ -507,4 +508,49 @@ test('queries the store cannot answer say so', async () => {
     ),
     { accountEvents: [] },
   )
+})
+
+// The client's documents must be valid against the schema: a field added
+// here with a type that differs from the same-named field of another event
+// type makes the whole activity query invalid, and the page shows nothing.
+test("the client's documents are valid against the schema", async () => {
+  const literals = new Map<string, string>()
+  readdirSync('src/subgraph')
+    .filter((file) => file.endsWith('.ts'))
+    .forEach((file) => {
+      const source = readFileSync(`src/subgraph/${file}`, 'utf8')
+      for (const match of source.matchAll(/const (\w+) = gql`([\s\S]*?)`/g)) {
+        literals.set(match[1], match[2])
+      }
+    })
+  const expand = (name: string): string =>
+    literals.get(name)!.replace(/\$\{(\w+)\}/g, (_, inner) => expand(inner))
+
+  const queries = [...literals.keys()].filter(
+    (name) => name.endsWith('_QUERY') || name.endsWith('_QUERY_V2'),
+  )
+  assert.ok(queries.length >= 9)
+  for (const name of queries) {
+    const document = parse(expand(name))
+    const seen = new Set<string>()
+    const deduped = {
+      ...document,
+      definitions: document.definitions.filter((definition) => {
+        if (definition.kind !== 'FragmentDefinition') return true
+        if (seen.has(definition.name.value)) return false
+        seen.add(definition.name.value)
+        return true
+      }),
+    }
+    // Missing variables fail later than validation, which is what is tested.
+    const result = await run(deduped, {})
+    const invalid = (result.errors ?? []).filter(
+      (error) => !/Variable "\$\w+" of required type/.test(error.message),
+    )
+    assert.deepEqual(
+      invalid.map((error) => error.message),
+      [],
+      name,
+    )
+  }
 })

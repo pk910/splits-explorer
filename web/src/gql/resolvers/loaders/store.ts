@@ -12,10 +12,12 @@ import { CHAIN_NAME_TO_ID } from '~/gql/constants'
 import { AccountFile, loadAccount } from '~/spx/account'
 import { addressKey } from '~/spx/keys'
 import {
+  accountTypeName,
   address,
   eventId,
   eventRow,
   fundsBalanceRows,
+  referencedAccountTypes,
   swapDiversifierBalanceRows,
   upstreamEventId,
 } from '~/spx/rows'
@@ -44,8 +46,47 @@ export const loadByChainName = async (
   const key = addressKey(id)
   if (chainId === undefined || key === undefined) return null
   const file = await loadAccount(chainId, key)
-  return file && { file, id: `0x${key}`, chain }
+  if (!file) return null
+  noteAccountTypes(chain, `0x${key}`, file)
+  return { file, id: `0x${key}`, chain }
 }
+
+// The account types of addresses, as far as the objects read so far say:
+// an account's own type, and the types its records give for the addresses
+// they name (recipients, holders, controller, owner, beneficiary, ...).
+// With these, a reference to an account that is asked only what it is can
+// be answered without reading that account. null: the address has no
+// account record.
+const accountTypes = new Map<string, string | null>()
+const notedFiles = new WeakSet<AccountFile>()
+
+const typeKey = (chain: string, id: string) => `${chain}|${id.toLowerCase()}`
+
+export const noteAccountType = (
+  chain: string,
+  id: string,
+  type: string | null,
+): void => remember(accountTypes, typeKey(chain, id), type)
+
+const noteAccountTypes = (chain: string, id: string, file: AccountFile) => {
+  if (notedFiles.has(file)) return
+  notedFiles.add(file)
+  referencedAccountTypes(file.state).forEach((reference) =>
+    noteAccountType(chain, reference.address, reference.type),
+  )
+  // What the account says about itself counts for more than a copy.
+  noteAccountType(
+    chain,
+    id,
+    file.state.account ? accountTypeName(file.state.account.type) : null,
+  )
+}
+
+// undefined: not known. null: known to have no account record.
+export const knownAccountType = (
+  chain: string,
+  id: string,
+): string | null | undefined => accountTypes.get(typeKey(chain, id))
 
 type Known = {
   row: EventRow
@@ -73,10 +114,6 @@ const children = new Map<string, EventRow[]>()
 const fundsBalances = new Map<string, FundsBalanceRow[]>()
 const swapBalancesByEvent = new Map<string, SwapBalanceRow[]>()
 const swapBalancesById = new Map<string, SwapBalanceRow>()
-// Where an event that is referred to by id, but not carried as a copy, can
-// be read: the account it belongs to and its time.
-const eventLocations = new Map<string, { account: string; timestamp: bigint }>()
-
 const eventKey = (chain: string, id: string) => `${chain}|${id.toLowerCase()}`
 const childKey = (chain: string, type: string, upstreamId: string) =>
   `${chain}|${type}|${upstreamId.toLowerCase()}`
@@ -84,7 +121,22 @@ const childKey = (chain: string, type: string, upstreamId: string) =>
 const rememberCopy = (chain: string, row: EventRow, event: Event) => {
   const key = eventKey(chain, row.id)
   // A copy never replaces the event itself.
-  if (!events.get(key)?.full) remember(events, key, { row, event, full: false })
+  if (events.get(key)?.full) return
+  remember(events, key, { row, event, full: false })
+  // A copy carries the token amounts of a pass-through.
+  if (event.balances.length > 0) {
+    remember(fundsBalances, key, fundsBalanceRows(chain, event))
+  }
+}
+
+// Two events derive from one transfer: one for each side. An event names
+// the other side as its counterparty, which stands in for the sibling event
+// without reading the upstream account, where both are listed.
+const SIBLING_TYPE: { [eventType: string]: string } = {
+  fromUserControlTransferEvent: 'toUserControlTransferEvent',
+  toUserControlTransferEvent: 'fromUserControlTransferEvent',
+  nftAddedEvent: 'nftRemovedEvent',
+  nftRemovedEvent: 'nftAddedEvent',
 }
 
 const OWNER_SWAP_EVENT = 'ownerSwapDiversifierFundsEvent'
@@ -109,11 +161,33 @@ export const registerEvent = (
 ): EventRow => {
   const upstreamId = upstreamEventId(event)
   const row = eventRow(chain, owner, event, upstreamId)
+  if (row.upstreamAccount && event.upstreamAccountType !== 0) {
+    noteAccountType(chain, row.upstreamAccount, row.upstreamAccountType)
+  }
   const key = eventKey(chain, row.id)
   if (events.get(key)?.full) return events.get(key)!.row
   remember(events, key, { row, event, full: true })
 
   const upstream = event.upstreamEvent
+  const siblingType = SIBLING_TYPE[row.eventType ?? '']
+  if (upstream && siblingType && upstreamId) {
+    // No counterparty: a mint or a burn, or the other side has no event.
+    const sibling: EventRow[] = row.counterparty
+      ? [
+          {
+            ...row,
+            id: `${siblingType}-of-${upstreamId}`,
+            eventType: siblingType,
+            account: row.counterparty,
+            counterparty: owner,
+          },
+        ]
+      : []
+    const siblingKey = childKey(chain, siblingType, upstreamId)
+    if (!children.has(siblingKey)) remember(children, siblingKey, sibling)
+    // The upstream event's entry for this event is this event.
+    remember(children, childKey(chain, row.eventType ?? '', upstreamId), [row])
+  }
   if (upstream) {
     rememberCopy(
       chain,
@@ -158,10 +232,27 @@ export const registerEvent = (
       remember(swapBalancesById, eventKey(chain, balance.id), balance),
     )
     if (!isOwnerEvent && ownerEventId && row.upstreamAccount) {
-      remember(eventLocations, eventKey(chain, ownerEventId), {
-        account: row.upstreamAccount,
-        timestamp: event.timestamp,
-      })
+      // The owner's event is an event of the upstream account in the same
+      // transaction. What is asked of it from here is whose it is and in
+      // which transaction, and both are known.
+      const ownerKey = eventKey(chain, ownerEventId)
+      if (!events.has(ownerKey)) {
+        remember(events, ownerKey, {
+          row: {
+            ...row,
+            id: ownerEventId,
+            eventType: OWNER_SWAP_EVENT,
+            account: row.upstreamAccount,
+            upstreamAccount: null,
+            upstreamAccountType: null,
+            upstreamEventId: null,
+            counterparty: null,
+            data: null,
+          },
+          event,
+          full: false,
+        })
+      }
     }
   }
 
@@ -185,24 +276,11 @@ const completeEvent = async (chain: string, id: string): Promise<boolean> => {
   return true
 }
 
-// An event by id: one the loaders have handed out or seen a copy of, or one
-// whose place an event has named.
+// An event by id: one the loaders have handed out, or a copy of one.
 export const knownEvent = async (
   chain: string,
   id: string,
-): Promise<EventRow | undefined> => {
-  const key = eventKey(chain, id)
-  const known = events.get(key)
-  if (known) return known.row
-
-  const location = eventLocations.get(key)
-  const owner = location && (await loadByChainName(chain, location.account))
-  const event = await owner?.file.findEvent(
-    location!.timestamp,
-    (candidate) => eventId(candidate).toLowerCase() === id.toLowerCase(),
-  )
-  return owner && event ? registerEvent(chain, owner.id, event) : undefined
-}
+): Promise<EventRow | undefined> => events.get(eventKey(chain, id))?.row
 
 // The events of one type that derive from the event with this id.
 export const childEvents = async (
@@ -210,6 +288,10 @@ export const childEvents = async (
   type: string,
   upstreamId: string,
 ): Promise<EventRow[] | undefined> => {
+  // Known from the events themselves: children of a full event, and the
+  // sibling of a transfer.
+  const known = children.get(childKey(chain, type, upstreamId))
+  if (known) return known
   if (!(await completeEvent(chain, upstreamId))) return undefined
   return children.get(childKey(chain, type, upstreamId))
 }
@@ -218,6 +300,8 @@ export const knownFundsBalances = async (
   chain: string,
   id: string,
 ): Promise<FundsBalanceRow[]> => {
+  const known = fundsBalances.get(eventKey(chain, id))
+  if (known) return known
   await completeEvent(chain, id)
   return fundsBalances.get(eventKey(chain, id)) ?? []
 }

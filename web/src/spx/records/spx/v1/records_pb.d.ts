@@ -94,7 +94,7 @@ export declare const Directory_StreamInfoSchema: GenMessage<Directory_StreamInfo
  * StateRecord is one record of the state stream. Records are folded by key:
  * the last record per key wins and Delete removes a key. The key of a record
  * is its oneof case; TokenAmount records are additionally keyed by
- * (kind, contract, token).
+ * (kind, contract, token) and RecipientAmount records by (recipient, token).
  *
  * @generated from message spx.v1.StateRecord
  */
@@ -186,6 +186,12 @@ export declare type StateRecord = Message<"spx.v1.StateRecord"> & {
      */
     value: Delete;
     case: "delete";
+  } | {
+    /**
+     * @generated from field: spx.v1.RecipientAmount recipient_amount = 15;
+     */
+    value: RecipientAmount;
+    case: "recipientAmount";
   } | { case: undefined; value?: undefined };
 };
 
@@ -221,9 +227,18 @@ export declare type StateKey = Message<"spx.v1.StateKey"> & {
   contract: Uint8Array;
 
   /**
+   * For token amounts and recipient amounts.
+   *
    * @generated from field: bytes token = 4;
    */
   token: Uint8Array;
+
+  /**
+   * Only for recipient amounts.
+   *
+   * @generated from field: bytes recipient = 5;
+   */
+  recipient: Uint8Array;
 };
 
 /**
@@ -301,6 +316,28 @@ export declare type Recipient = Message<"spx.v1.Recipient"> & {
    * @generated from field: bytes ownership = 3;
    */
   ownership: Uint8Array;
+
+  /**
+   * Account type of the recipient when this record was written, kept current when the
+   * address changes type. Unspecified if the address has no account record.
+   *
+   * @generated from field: spx.v1.AccountType account_type = 4;
+   */
+  accountType: AccountType;
+
+  /**
+   * Number of recipients of that address if it is a split.
+   *
+   * @generated from field: uint32 recipient_count = 5;
+   */
+  recipientCount: number;
+
+  /**
+   * Block in which this recipient's entry last changed.
+   *
+   * @generated from field: uint64 since_block = 6;
+   */
+  sinceBlock: bigint;
 };
 
 /**
@@ -374,6 +411,34 @@ export declare type Split = Message<"spx.v1.Split"> & {
    * @generated from field: repeated spx.v1.Recipient recipients = 11;
    */
   recipients: Recipient[];
+
+  /**
+   * Account types of the controller and the pending controller, kept
+   * current like Recipient.account_type.
+   *
+   * @generated from field: spx.v1.AccountType controller_type = 12;
+   */
+  controllerType: AccountType;
+
+  /**
+   * @generated from field: spx.v1.AccountType pending_controller_type = 13;
+   */
+  pendingControllerType: AccountType;
+
+  /**
+   * The liquid split this split is the payout split of, if any.
+   *
+   * @generated from field: bytes liquid_split = 14;
+   */
+  liquidSplit: Uint8Array;
+
+  /**
+   * Block in which the split's own settings (everything but its recipients)
+   * last changed.
+   *
+   * @generated from field: uint64 changed_block = 15;
+   */
+  changedBlock: bigint;
 };
 
 /**
@@ -412,6 +477,26 @@ export declare type Tranche = Message<"spx.v1.Tranche"> & {
    * @generated from field: bytes recipient = 5;
    */
   recipient: Uint8Array;
+
+  /**
+   * Account type of the recipient when this record was written, kept current when the
+   * address changes type. Unspecified if the address has no account record.
+   *
+   * @generated from field: spx.v1.AccountType recipient_type = 6;
+   */
+  recipientType: AccountType;
+
+  /**
+   * @generated from field: uint32 recipient_count = 7;
+   */
+  recipientCount: number;
+
+  /**
+   * Block in which this tranche last changed.
+   *
+   * @generated from field: uint64 since_block = 8;
+   */
+  sinceBlock: bigint;
 };
 
 /**
@@ -448,6 +533,18 @@ export declare type Waterfall = Message<"spx.v1.Waterfall"> & {
    * @generated from field: repeated spx.v1.Tranche tranches = 5;
    */
   tranches: Tranche[];
+
+  /**
+   * @generated from field: spx.v1.AccountType non_waterfall_recipient_type = 6;
+   */
+  nonWaterfallRecipientType: AccountType;
+
+  /**
+   * Block in which the module's own settings last changed.
+   *
+   * @generated from field: uint64 changed_block = 7;
+   */
+  changedBlock: bigint;
 };
 
 /**
@@ -515,6 +612,21 @@ export declare type Vesting = Message<"spx.v1.Vesting"> & {
    * @generated from field: repeated spx.v1.VestingStream streams = 4;
    */
   streams: VestingStream[];
+
+  /**
+   * @generated from field: spx.v1.AccountType beneficiary_type = 5;
+   */
+  beneficiaryType: AccountType;
+
+  /**
+   * @generated from field: uint32 beneficiary_recipient_count = 6;
+   */
+  beneficiaryRecipientCount: number;
+
+  /**
+   * @generated from field: uint64 changed_block = 7;
+   */
+  changedBlock: bigint;
 };
 
 /**
@@ -536,6 +648,26 @@ export declare type Holder = Message<"spx.v1.Holder"> & {
    * @generated from field: bytes ownership = 2;
    */
   ownership: Uint8Array;
+
+  /**
+   * Account type of the holder when this record was written, kept current when the
+   * address changes type. Unspecified if the address has no account record.
+   *
+   * @generated from field: spx.v1.AccountType account_type = 3;
+   */
+  accountType: AccountType;
+
+  /**
+   * @generated from field: uint32 recipient_count = 4;
+   */
+  recipientCount: number;
+
+  /**
+   * Block in which this holder's entry last changed.
+   *
+   * @generated from field: uint64 since_block = 5;
+   */
+  sinceBlock: bigint;
 };
 
 /**
@@ -572,6 +704,19 @@ export declare type LiquidSplit = Message<"spx.v1.LiquidSplit"> & {
    * @generated from field: repeated spx.v1.Holder holders = 5;
    */
   holders: Holder[];
+
+  /**
+   * @generated from field: uint64 changed_block = 6;
+   */
+  changedBlock: bigint;
+
+  /**
+   * What the payout split has distributed, per token: a copy of that
+   * split's DISTRIBUTED token amounts.
+   *
+   * @generated from field: repeated spx.v1.TokenValue split_distributions = 7;
+   */
+  splitDistributions: TokenValue[];
 };
 
 /**
@@ -685,6 +830,34 @@ export declare type Swapper = Message<"spx.v1.Swapper"> & {
    * @generated from field: repeated spx.v1.SwapBalance swap_balances = 9;
    */
   swapBalances: SwapBalance[];
+
+  /**
+   * @generated from field: spx.v1.AccountType owner_type = 10;
+   */
+  ownerType: AccountType;
+
+  /**
+   * @generated from field: spx.v1.AccountType beneficiary_type = 11;
+   */
+  beneficiaryType: AccountType;
+
+  /**
+   * The oracle's type and the token pairs it knows: a copy from the
+   * oracle's own record.
+   *
+   * @generated from field: spx.v1.OracleType oracle_type = 12;
+   */
+  oracleType: OracleType;
+
+  /**
+   * @generated from field: repeated spx.v1.TokenPair oracle_pairs = 13;
+   */
+  oraclePairs: TokenPair[];
+
+  /**
+   * @generated from field: uint64 changed_block = 14;
+   */
+  changedBlock: bigint;
 };
 
 /**
@@ -692,6 +865,27 @@ export declare type Swapper = Message<"spx.v1.Swapper"> & {
  * Use `create(SwapperSchema)` to create a new message.
  */
 export declare const SwapperSchema: GenMessage<Swapper>;
+
+/**
+ * @generated from message spx.v1.TokenPair
+ */
+export declare type TokenPair = Message<"spx.v1.TokenPair"> & {
+  /**
+   * @generated from field: bytes base = 1;
+   */
+  base: Uint8Array;
+
+  /**
+   * @generated from field: bytes quote = 2;
+   */
+  quote: Uint8Array;
+};
+
+/**
+ * Describes the message spx.v1.TokenPair.
+ * Use `create(TokenPairSchema)` to create a new message.
+ */
+export declare const TokenPairSchema: GenMessage<TokenPair>;
 
 /**
  * @generated from message spx.v1.TokenValue
@@ -768,6 +962,21 @@ export declare type PassThroughWallet = Message<"spx.v1.PassThroughWallet"> & {
    * @generated from field: repeated spx.v1.PassThroughSwapBalance swap_balances = 5;
    */
   swapBalances: PassThroughSwapBalance[];
+
+  /**
+   * @generated from field: spx.v1.AccountType owner_type = 6;
+   */
+  ownerType: AccountType;
+
+  /**
+   * @generated from field: spx.v1.AccountType pass_through_account_type = 7;
+   */
+  passThroughAccountType: AccountType;
+
+  /**
+   * @generated from field: uint64 changed_block = 8;
+   */
+  changedBlock: bigint;
 };
 
 /**
@@ -1028,6 +1237,56 @@ export declare type TokenAmount = Message<"spx.v1.TokenAmount"> & {
 export declare const TokenAmountSchema: GenMessage<TokenAmount>;
 
 /**
+ * RecipientAmount is, in the state of a contract account, what one address
+ * has earned from that contract and withdrawn from it in one token: a copy of
+ * the address's own EARNINGS and WITHDRAWN token amounts whose contract is
+ * this account. It is keyed by (recipient, token) and kept current in the
+ * batch that changes the original, so that the contract's page lists its
+ * recipients' amounts without reading their objects.
+ *
+ * @generated from message spx.v1.RecipientAmount
+ */
+export declare type RecipientAmount = Message<"spx.v1.RecipientAmount"> & {
+  /**
+   * @generated from field: bytes recipient = 1;
+   */
+  recipient: Uint8Array;
+
+  /**
+   * @generated from field: bytes token = 2;
+   */
+  token: Uint8Array;
+
+  /**
+   * Absolute values; the flags say which of them are negative.
+   *
+   * @generated from field: bytes earned = 3;
+   */
+  earned: Uint8Array;
+
+  /**
+   * @generated from field: bytes withdrawn = 4;
+   */
+  withdrawn: Uint8Array;
+
+  /**
+   * @generated from field: bool earned_negative = 5;
+   */
+  earnedNegative: boolean;
+
+  /**
+   * @generated from field: bool withdrawn_negative = 6;
+   */
+  withdrawnNegative: boolean;
+};
+
+/**
+ * Describes the message spx.v1.RecipientAmount.
+ * Use `create(RecipientAmountSchema)` to create a new message.
+ */
+export declare const RecipientAmountSchema: GenMessage<RecipientAmount>;
+
+/**
  * @generated from message spx.v1.WithdrawConfig
  */
 export declare type WithdrawConfig = Message<"spx.v1.WithdrawConfig"> & {
@@ -1105,6 +1364,63 @@ export declare type Relation = Message<"spx.v1.Relation"> & {
    * @generated from field: bytes ownership = 6;
    */
   ownership: Uint8Array;
+
+  /**
+   * Copies of what the contract's own records say, so that a list of an
+   * address's contracts needs no other object. They are kept current in the
+   * batch that changes the contract.
+   *
+   * The contract's account type and parent kind.
+   *
+   * @generated from field: spx.v1.AccountType contract_type = 7;
+   */
+  contractType: AccountType;
+
+  /**
+   * @generated from field: spx.v1.ParentEntityType parent = 8;
+   */
+  parent: ParentEntityType;
+
+  /**
+   * For recipients and holders: the total that ownership is a share of (the
+   * sum of the split's allocations or of the liquid split's holdings).
+   *
+   * @generated from field: bytes total_ownership = 9;
+   */
+  totalOwnership: Uint8Array;
+
+  /**
+   * Unix time of the contract's latest activity.
+   *
+   * @generated from field: uint64 latest_activity = 10;
+   */
+  latestActivity: bigint;
+
+  /**
+   * Whether the contract is paused (splits, swappers, pass-through wallets).
+   *
+   * @generated from field: bool paused = 11;
+   */
+  paused: boolean;
+
+  /**
+   * For a split: its distributor fee and whether it pushes or is pulled from.
+   *
+   * @generated from field: bytes distributor_fee = 12;
+   */
+  distributorFee: Uint8Array;
+
+  /**
+   * @generated from field: spx.v1.DistributeDirection direction = 13;
+   */
+  direction: DistributeDirection;
+
+  /**
+   * For a holder: the split behind the liquid split.
+   *
+   * @generated from field: bytes split = 14;
+   */
+  split: Uint8Array;
 };
 
 /**
@@ -1360,6 +1676,24 @@ export declare type Event = Message<"spx.v1.Event"> & {
    * @generated from field: bytes transaction_override = 20;
    */
   transactionOverride: Uint8Array;
+
+  /**
+   * On a derived event: the account type of upstream_account when the event
+   * happened, for example which kind of split distributed.
+   *
+   * @generated from field: spx.v1.AccountType upstream_account_type = 21;
+   */
+  upstreamAccountType: AccountType;
+
+  /**
+   * The other party of an event that has one and does not name it in its
+   * data: on a control transfer filed under the old controller the new one
+   * and the reverse; on an NFT added event the sender, on an NFT removed
+   * event the receiver.
+   *
+   * @generated from field: bytes counterparty = 22;
+   */
+  counterparty: Uint8Array;
 };
 
 /**
@@ -2024,6 +2358,15 @@ export enum Role {
    * @generated from enum value: ROLE_NON_WATERFALL_RECIPIENT = 9;
    */
   NON_WATERFALL_RECIPIENT = 9,
+
+  /**
+   * The address is the oracle a swapper uses. Oracles are not accounts;
+   * this relation is how a change of an oracle finds the swappers that
+   * carry a copy of its pairs.
+   *
+   * @generated from enum value: ROLE_ORACLE = 10;
+   */
+  ORACLE = 10,
 }
 
 /**

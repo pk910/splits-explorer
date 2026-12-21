@@ -122,7 +122,11 @@ export default defineConfig([
   {
     // The store reader parses a binary format and walks chunks one by one,
     // stopping early. Loops are the plain way to write that.
-    files: ['src/spx/**/*.ts', 'src/gql/resolvers/loaders/*.ts'],
+    files: [
+      'src/spx/**/*.ts',
+      'src/gql/resolvers/loaders/*.ts',
+      'src/**/*.test.ts',
+    ],
     rules: { 'no-loops/no-loops': 0 },
   },
   {

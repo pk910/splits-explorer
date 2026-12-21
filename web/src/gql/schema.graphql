@@ -68,6 +68,49 @@ type Query {
   ): [AccountEvent!]!
   "The last change the snapshot recorded on each chain."
   snapshot: [ChainSnapshot!]!
+  """
+  Not in the original schema. The contracts an address has a role in, newest
+  first, with what a list of them shows: answered from the address's own
+  object. `limit` applies to each role: 1 to 1000, default 1000.
+  """
+  relations(id: ID!, chainId: String!, limit: Int): [Relation!]!
+}
+
+type Relation {
+  id: ID!
+  "recipient, controller, pendingController, owner, beneficiary, passThrough, holder, trancheRecipient or nonWaterfallRecipient"
+  role: String!
+  contract: ID!
+  contractType: AccountType
+  parentEntityType: ParentEntityType
+  "Position in the contract's list: recipient or tranche index."
+  idx: Int!
+  "The address's share is ownership / totalOwnership."
+  ownership: String!
+  totalOwnership: String!
+  distributorFee: String!
+  distributeDirection: DistributeDirection
+  paused: Boolean!
+  "For a holder: the split behind the liquid split."
+  split: ID
+  "Unix time of the contract's latest activity."
+  latestActivity: Int!
+  sinceBlock: Int!
+}
+
+type RecipientAmount {
+  id: ID!
+  recipient: ID!
+  token: ID!
+  "Total earned from the split."
+  earned: String!
+  "Withdrawn from it. For Splits v1 this is recorded against SplitMain and is 0 here."
+  withdrawn: String!
+}
+
+type TokenValue {
+  token: ID!
+  amount: String!
 }
 
 """
@@ -170,6 +213,8 @@ type Split implements Account {
   and `recipients` is empty.
   """
   recipientsUnknown: Boolean
+  # Not in the original schema: copies kept in the account's own object.
+  recipientAmounts: [RecipientAmount!]
 }
 
 type SplitRecipient {
@@ -177,6 +222,8 @@ type SplitRecipient {
   account: Account!
   ownership: String!
   idx: String!
+  # Not in the original schema: copies kept in the account's own object.
+  accountType: AccountType
 }
 
 type Token {
@@ -290,6 +337,8 @@ type WaterfallTranche {
   size: String # optional because the residual has no size
   claimedAmount: String!
   recipient: Account!
+  # Not in the original schema: copies kept in the account's own object.
+  recipientType: AccountType
 }
 
 type LiquidSplit implements Account {
@@ -311,11 +360,17 @@ type LiquidSplit implements Account {
   holders: [Holder!]!
   split: Split!
   isFactoryGenerated: Boolean!
+  # Not in the original schema: copies kept in the account's own object.
+  recipientAmounts: [RecipientAmount!]
+  splitDistributions: [TokenValue!]
 }
 
 type Holder {
   id: ID! # ${splitId}-${accountId}
   ownership: String!
+  # Not in the original schema: copies kept in the account's own object.
+  account: ID
+  accountType: AccountType
 }
 
 type Transaction {
@@ -420,6 +475,7 @@ type Swapper implements Account {
   oracle: Oracle!
 
   swapBalances: [SwapBalance!]!
+
 }
 
 type PassThroughWalletSwapBalanceOutput {
@@ -581,6 +637,8 @@ type FromUserControlTransferEvent implements AccountEvent {
   logIndex: Int!
 
   controlTransferEvent: ControlTransferEvent!
+  # Not in the original schema: the other side of the transfer.
+  counterparty: ID
 }
 
 type ToUserControlTransferEvent implements AccountEvent {
@@ -590,6 +648,8 @@ type ToUserControlTransferEvent implements AccountEvent {
   logIndex: Int!
 
   controlTransferEvent: ControlTransferEvent!
+  # Not in the original schema: the other side of the transfer.
+  counterparty: ID
 }
 
 type CreateVestingModuleEvent implements AccountEvent {
@@ -672,6 +732,10 @@ type ReceiveWaterfallFundsEvent implements AccountEvent {
 
   amount: String!
   waterfallFundsEvent: WaterfallFundsEvent!
+  # Not in the original schema: the waterfall's token, from the event itself.
+  # Non-null like the token of every other event, or the documents that ask
+  # for several event types at once would not validate.
+  token: Token!
 }
 
 type RecoverNonWaterfallFundsEvent implements AccountEvent {
@@ -732,6 +796,8 @@ type LiquidSplitNFTAddedEvent implements AccountEvent {
   logIndex: Int!
 
   nftTransferEvent: LiquidSplitNFTTransferEvent!
+  # Not in the original schema: the other side of the transfer.
+  counterparty: ID
 }
 
 type LiquidSplitNFTRemovedEvent implements AccountEvent {
@@ -741,6 +807,8 @@ type LiquidSplitNFTRemovedEvent implements AccountEvent {
   logIndex: Int!
 
   nftTransferEvent: LiquidSplitNFTTransferEvent!
+  # Not in the original schema: the other side of the transfer.
+  counterparty: ID
 }
 
 type CreateSwapperEvent implements AccountEvent {
