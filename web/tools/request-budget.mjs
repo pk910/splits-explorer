@@ -1,6 +1,7 @@
 // Checks that an account page reads only its own objects from the data
-// store: at most BUDGET requests to /v1/, however many recipients or related
-// contracts the account has. Exits with 1 if a page goes over.
+// store: at most BUDGET requests to /v1/ before any click, however many
+// recipients or related contracts the account has, and that the preview
+// shown on hovering an address reads one object. Exits with 1 otherwise.
 //
 //   node tools/request-budget.mjs [--url http://127.0.0.1:4173] [--budget 10]
 //                                 [--seconds 12] [address ...]
@@ -12,12 +13,24 @@ import { parseArgs } from 'node:util'
 
 import { launch } from './lib/cdp.mjs'
 
-// A split with 173 recipients, and a vesting module whose beneficiary is a
-// recipient of about 170 contracts.
-const DEFAULT_ADDRESSES = [
-  '0xd982477216daDD4C258094B071b49D17b6271d66',
-  '0xfb00006fffa6397355d7eff95ec834242ae5f638',
+// The pages the budget is checked on, all on Ethereum. Each is the heavy
+// case of its kind.
+const DEFAULT_PAGES = [
+  ['split, 173 recipients', '0xd982477216daDD4C258094B071b49D17b6271d66'],
+  [
+    'user with about 170 relations',
+    '0x2e1a2823b6e65e6ac46bad6e0cc4096976fc265e',
+  ],
+  ['vesting module', '0xfb00006fffa6397355d7eff95ec834242ae5f638'],
+  ['liquid split', '0x8427e46826a520b1264B55f31fCB5DDFDc31E349'],
+  ['waterfall', '0x517560ec5241836e57eeedd7b7281121957d2878'],
+  ['swapper', '0xd0b37dd088896e971ea28446ef3b15bf9b7b4c6d'],
+  ['diversifier', '0xaba84a93ae659e37c04088d2a2ae8070818221c5'],
 ]
+
+// Hovering an address opens a preview of that account. It may read that
+// account's head and nothing else.
+const POPOVER_BUDGET = 1
 
 const { values: options, positionals } = parseArgs({
   allowPositionals: true,
@@ -30,9 +43,18 @@ const { values: options, positionals } = parseArgs({
 })
 
 const budget = Number(options.budget)
-const addresses = positionals.length > 0 ? positionals : DEFAULT_ADDRESSES
+const pages =
+  positionals.length > 0
+    ? positionals.map((address) => ['account', address])
+    : DEFAULT_PAGES
 
 const page = await launch(options.profile)
+await page.send('Emulation.setDeviceMetricsOverride', {
+  width: 1440,
+  height: 1200,
+  deviceScaleFactor: 1,
+  mobile: false,
+})
 let store = []
 let prefetches = 0
 page.on((message) => {
@@ -42,21 +64,57 @@ page.on((message) => {
   if (/^\/accounts\/[^/]+\/index\.txt$/.test(url.pathname)) prefetches++
 })
 
+// Moves the mouse onto the first link to another account and waits for the
+// preview. Returns the address hovered, or undefined if the page has none.
+const hoverAnAccountLink = async (ownAddress) => {
+  const target = await page.eval(`(() => {
+    const own = ${JSON.stringify(ownAddress.toLowerCase())}
+    const link = [...document.querySelectorAll('main a[href*="/accounts/0x"]')]
+      .find((a) => {
+        const box = a.getBoundingClientRect()
+        return !a.getAttribute('href').toLowerCase().includes(own) &&
+          box.width > 0 && box.top > 0 && box.bottom < window.innerHeight
+      })
+    if (!link) return null
+    const box = link.getBoundingClientRect()
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2,
+             address: link.getAttribute('href').match(/0x[0-9a-fA-F]{40}/)[0] }
+  })()`)
+  if (!target) return undefined
+  for (const offset of [8, 4, 0]) {
+    await page.send('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      x: target.x - offset,
+      y: target.y,
+    })
+    await page.sleep(80)
+  }
+  await page.sleep(4000)
+  return target.address
+}
+
 let failed = false
-for (const address of addresses) {
+for (const [label, address] of pages) {
   store = []
   prefetches = 0
   await page.goto(`${options.url}/accounts/${address}/`)
   await page.sleep(Number(options.seconds) * 1000)
 
-  const own = store.filter((path) =>
-    path.toLowerCase().includes(address.toLowerCase().slice(2)),
-  ).length
-  const over = store.length > budget
-  failed ||= over
+  const loaded = store.length
+  const over = loaded > budget
   console.log(
-    `${over ? 'OVER' : 'ok  '} ${address}: ${store.length} store requests (budget ${budget}; ${own} for the address itself), ${prefetches} link prefetches`,
+    `${over ? 'OVER' : 'ok  '} ${label} ${address}: ${loaded} store requests (budget ${budget}), ${prefetches} link prefetches`,
   )
+
+  store = []
+  const hovered = await hoverAnAccountLink(address)
+  const overPopover = store.length > POPOVER_BUDGET
+  if (hovered) {
+    console.log(
+      `${overPopover ? 'OVER' : 'ok  '}   hover over ${hovered}: ${store.length} store requests (budget ${POPOVER_BUDGET})`,
+    )
+  }
+  failed ||= over || (hovered !== undefined && overPopover)
 }
 page.close()
 if (failed) {
