@@ -72,7 +72,7 @@ func (c *Config) S3() (*S3Config, error) {
 	env := make(map[string]string, 5)
 
 	if c.EnvFile != "" {
-		loaded, err := readEnvFile(c.EnvFile)
+		loaded, err := ReadEnvFile(c.EnvFile)
 		if err != nil {
 			return nil, err
 		}
@@ -185,10 +185,10 @@ func readSecretFile(path string) (string, error) {
 	return strings.TrimSpace(string(data)), nil
 }
 
-// readEnvFile parses KEY=value lines. Blank lines and lines starting with #
+// ReadEnvFile parses KEY=value lines. Blank lines and lines starting with #
 // are skipped, an "export " prefix and one pair of surrounding quotes are
 // removed. Errors never quote file content.
-func readEnvFile(path string) (map[string]string, error) {
+func ReadEnvFile(path string) (map[string]string, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("store: open env file: %w", err)
