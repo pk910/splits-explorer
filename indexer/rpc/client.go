@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -78,6 +79,16 @@ const (
 	// maxWait bounds how long a request waits for a failed endpoint to be
 	// usable again before it tries it anyway.
 	maxWait = 15 * time.Second
+	// parkFor is how long an endpoint is left alone after it said that it
+	// does not serve the chain or the request at all: asking again soon
+	// gets the same answer.
+	parkFor = 15 * time.Minute
+	// logPatience is how long a log query waits for an endpoint that failed
+	// before it goes to one that is usable now. Endpoints differ by orders
+	// of magnitude in the block range they accept, and a rate limit is over
+	// within a second: waiting for the wide endpoint is cheaper than asking
+	// a narrow one for a fraction of the range.
+	logPatience = 5 * time.Second
 )
 
 // endpoint is one node with its own rate limit and health.
@@ -88,9 +99,102 @@ type endpoint struct {
 
 	mu sync.Mutex
 	// failures counts consecutive failures; until is when the endpoint may
-	// be used again.
+	// be used again. parked is set while the endpoint is left alone because
+	// it does not serve the request at all.
 	failures int
 	until    time.Time
+	parked   bool
+
+	// What this endpoint accepts as the block range of one eth_getLogs
+	// query. Providers and plans differ (10,000 blocks, 100, 10), so the
+	// range is learned and kept for each endpoint on its own.
+	//
+	// logWidth is the widest range the endpoint is asked for; zero means it
+	// never refused one. logGood is the widest range that worked since the
+	// last refusal and logTooWide the narrowest one it refused. A range
+	// limit is a fixed number, so the width closes in on it instead of
+	// running into it again and again.
+	logWidth   uint64
+	logGood    uint64
+	logTooWide uint64
+}
+
+// takesLogs reports whether the endpoint is asked for a log query over
+// asked blocks.
+func (e *endpoint) takesLogs(asked uint64) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	if e.logTooWide != 0 && asked >= e.logTooWide {
+		return false
+	}
+
+	return e.logWidth == 0 || asked <= e.logWidth
+}
+
+// logRange returns the widest range the endpoint is asked for, and whether
+// a limit is known at all.
+func (e *endpoint) logRange() (width uint64, known bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	if e.logTooWide == 1 {
+		return 0, true
+	}
+
+	return e.logWidth, e.logWidth != 0
+}
+
+// logsAccepted takes in that a log query over asked blocks worked: the
+// width grows by a quarter, but only half the way towards a width that is
+// known to be refused, and not at all once that is close.
+func (e *endpoint) logsAccepted(asked uint64) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	e.logGood = max(e.logGood, asked)
+
+	// No limit known, or a range narrower than the endpoint would take,
+	// which says nothing about wider ones.
+	if e.logWidth == 0 || asked < e.logWidth {
+		return
+	}
+
+	gap := e.logTooWide - min(e.logWidth, e.logTooWide)
+	if gap <= max(e.logWidth/8, 1) {
+		return
+	}
+
+	e.logWidth = min(e.logWidth+e.logWidth/4+1, e.logWidth+gap/2)
+}
+
+// logsRefused takes in that the endpoint refused a log query over asked
+// blocks for its width: to the limit it stated, if it stated one below the
+// range asked for, otherwise back to the widest range that worked, or to
+// half. It returns the new width.
+func (e *endpoint) logsRefused(asked, stated uint64) uint64 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	if stated != 0 && stated < asked {
+		e.logTooWide = stated + 1
+		e.logGood = min(e.logGood, stated)
+		e.logWidth = stated
+
+		return e.logWidth
+	}
+
+	if e.logTooWide == 0 || asked < e.logTooWide {
+		e.logTooWide = asked
+	}
+
+	if e.logGood >= asked {
+		e.logGood = 0
+	}
+
+	e.logWidth = max(asked/2, e.logGood, 1)
+
+	return e.logWidth
 }
 
 // wait returns how long the endpoint is still put aside.
@@ -107,6 +211,26 @@ func (e *endpoint) succeeded() {
 
 	e.failures = 0
 	e.until = time.Time{}
+	e.parked = false
+}
+
+// park puts the endpoint aside for parkFor.
+func (e *endpoint) park(now time.Time) time.Duration {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	e.failures++
+	e.until = now.Add(parkFor)
+	e.parked = true
+
+	return parkFor
+}
+
+func (e *endpoint) isParked(now time.Time) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	return e.parked && e.until.After(now)
 }
 
 // failed puts the endpoint aside for a while, longer after each failure in
@@ -133,8 +257,9 @@ type client struct {
 	cfg       Config
 	http      *http.Client
 	endpoints []*endpoint
-	// coolDown is coolDownBase; tests shorten it.
+	// coolDown is coolDownBase and patience logPatience; tests shorten them.
 	coolDown time.Duration
+	patience time.Duration
 
 	// requests counts the HTTP requests sent, calls the JSON-RPC calls in
 	// them, failures the requests no endpoint answered usably.
@@ -168,6 +293,7 @@ func NewClient(log logrus.FieldLogger, cfg *Config) (Client, error) {
 		},
 		endpoints: make([]*endpoint, 0, len(resolved.Endpoints)),
 		coolDown:  coolDownBase,
+		patience:  logPatience,
 	}
 
 	for i, configured := range resolved.Endpoints {
@@ -244,13 +370,6 @@ func (c *client) send(ctx context.Context, calls []*Call) error {
 
 			last = err
 
-			var retryAfter time.Duration
-
-			var transport *transportError
-			if errors.As(err, &transport) {
-				retryAfter = time.Duration(transport.retryAfter) * time.Second
-			}
-
 			// An endpoint that answered part of a batch made progress:
 			// only the rest is asked again, and the attempts start over.
 			var partial *partialError
@@ -259,15 +378,7 @@ func (c *client) send(ctx context.Context, calls []*Call) error {
 				attempt = -1
 			}
 
-			pause := target.failed(time.Now(), c.coolDown, retryAfter)
-
-			c.log.WithFields(logrus.Fields{
-				"endpoint": target.index,
-				"method":   calls[0].Method,
-				"calls":    len(calls),
-				"attempt":  attempt + 1,
-				"pause":    pause.String(),
-			}).WithError(err).Warn("rpc endpoint failed")
+			c.putAside(target, err, calls, attempt+1)
 
 			if partial != nil {
 				break
@@ -278,25 +389,50 @@ func (c *client) send(ctx context.Context, calls []*Call) error {
 	return fmt.Errorf("%w: %s after %d attempts: %w", ErrUnavailable, calls[0].Method, c.cfg.MaxAttempts, last)
 }
 
+// putAside records the failure of an endpoint: it is left alone for a
+// while, or parked if it said that it does not serve the request at all.
+func (c *client) putAside(target *endpoint, err error, calls []*Call, attempt int) {
+	var (
+		retryAfter time.Duration
+		pause      time.Duration
+		transport  *transportError
+	)
+
+	if errors.As(err, &transport) {
+		retryAfter = time.Duration(transport.retryAfter) * time.Second
+	}
+
+	if transport != nil && transport.disabled {
+		pause = target.park(time.Now())
+	} else {
+		pause = target.failed(time.Now(), c.coolDown, retryAfter)
+	}
+
+	c.log.WithFields(logrus.Fields{
+		"endpoint": target.index,
+		"method":   calls[0].Method,
+		"calls":    len(calls),
+		"attempt":  attempt,
+		"pause":    pause.String(),
+	}).WithError(err).Warn("rpc endpoint failed")
+}
+
 // candidates lists the endpoints to try now, preferred first, without
-// those that failed recently. If that leaves none, it returns all of them
-// and how long to wait before the first may be used again, with a little
-// extra so that parallel callers do not come back together.
+// those that failed recently. If that leaves none, it returns the ones that
+// merely failed, or all of them if every endpoint is parked, and how long
+// to wait before the first may be used again, with a little extra so that
+// parallel callers do not come back together.
 func (c *client) candidates() (targets []*endpoint, wait time.Duration) {
 	now := time.Now()
 	usable := make([]*endpoint, 0, len(c.endpoints))
-	shortest := time.Duration(-1)
+	failed := make([]*endpoint, 0, len(c.endpoints))
 
 	for _, candidate := range c.endpoints {
-		remaining := candidate.wait(now)
-		if remaining == 0 {
+		switch {
+		case candidate.wait(now) == 0:
 			usable = append(usable, candidate)
-
-			continue
-		}
-
-		if shortest < 0 || remaining < shortest {
-			shortest = remaining
+		case !candidate.isParked(now):
+			failed = append(failed, candidate)
 		}
 	}
 
@@ -304,9 +440,155 @@ func (c *client) candidates() (targets []*endpoint, wait time.Duration) {
 		return usable, 0
 	}
 
+	if len(failed) == 0 {
+		failed = c.endpoints
+	}
+
+	shortest := time.Duration(-1)
+
+	for _, candidate := range failed {
+		if remaining := candidate.wait(now); shortest < 0 || remaining < shortest {
+			shortest = remaining
+		}
+	}
+
 	shortest = min(shortest, maxWait)
 
-	return c.endpoints, shortest + time.Duration(rand.Int64N(int64(shortest)/4+1))
+	return failed, shortest + time.Duration(rand.Int64N(int64(shortest)/4+1))
+}
+
+// logCandidates lists the endpoints a log query may go to: those usable
+// now or within logPatience, and if there are none, the ones candidates
+// returns.
+func (c *client) logCandidates() []*endpoint {
+	now := time.Now()
+	near := make([]*endpoint, 0, len(c.endpoints))
+
+	for _, candidate := range c.endpoints {
+		if candidate.wait(now) <= c.patience {
+			near = append(near, candidate)
+		}
+	}
+
+	if len(near) > 0 {
+		return near
+	}
+
+	targets, _ := c.candidates()
+
+	return targets
+}
+
+// logs makes one eth_getLogs call over asked blocks. Each endpoint has its
+// own range limit: the call goes only to endpoints that take the range, a
+// refusal for the width narrows that endpoint alone and the next one is
+// asked, and endpoints that never refused a range come before those with a
+// known limit, wider before narrower.
+//
+// If no endpoint in reach takes the range, the outcome of the call is an
+// error matching ErrRangeTooLarge whose Accepted field is the widest range
+// one of them takes.
+func (c *client) logs(ctx context.Context, call *Call, asked uint64) error {
+	var (
+		last    error
+		refusal *Error
+	)
+
+	for attempt := 0; attempt < c.cfg.MaxAttempts; attempt++ {
+		targets := c.logCandidates()
+		able := make([]*endpoint, 0, len(targets))
+
+		var accepted uint64
+
+		for _, target := range targets {
+			if target.takesLogs(asked) {
+				able = append(able, target)
+
+				continue
+			}
+
+			width, _ := target.logRange()
+			accepted = max(accepted, width)
+		}
+
+		if len(able) == 0 {
+			if refusal == nil {
+				refusal = NewRangeError(asked, 0)
+			}
+
+			refusal.Accepted = accepted
+			call.Err = refusal
+
+			return nil
+		}
+
+		now := time.Now()
+
+		sort.SliceStable(able, func(i, j int) bool {
+			readyI, readyJ := able[i].wait(now) == 0, able[j].wait(now) == 0
+			if readyI != readyJ {
+				return readyI
+			}
+
+			widthI, knownI := able[i].logRange()
+			widthJ, knownJ := able[j].logRange()
+
+			if knownI != knownJ {
+				return !knownI
+			}
+
+			return widthI > widthJ
+		})
+
+		refused := false
+
+		for _, target := range able {
+			if pause := min(target.wait(time.Now()), maxWait); pause > 0 {
+				if err := sleep(ctx, pause); err != nil {
+					return err
+				}
+			}
+
+			err := c.exchange(ctx, target, []*Call{call})
+			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+
+				last = err
+
+				c.putAside(target, err, []*Call{call}, attempt+1)
+
+				continue
+			}
+
+			target.succeeded()
+
+			if !errors.As(call.Err, &refusal) || refusal.kind != kindRange {
+				if call.Err == nil {
+					target.logsAccepted(asked)
+				}
+
+				return nil
+			}
+
+			refused = true
+
+			c.log.WithFields(logrus.Fields{
+				"endpoint": target.index,
+				"asked":    asked,
+				"width":    target.logsRefused(asked, refusal.RangeLimit),
+			}).WithError(refusal).Debug("rpc endpoint refused the block range of a log query")
+		}
+
+		// A round that ended in refusals is no failed attempt: the endpoints
+		// that refused are out of the next one.
+		if refused {
+			attempt--
+		}
+	}
+
+	return fmt.Errorf("%w: %s after %d attempts: %w", ErrUnavailable, call.Method, c.cfg.MaxAttempts, last)
 }
 
 func sleep(ctx context.Context, pause time.Duration) error {
@@ -382,7 +664,7 @@ func (c *client) exchange(ctx context.Context, target *endpoint, calls []*Call) 
 		}
 
 		failure := newError(calls[i].Method, response.Error.Code, response.Error.Message, response.Error.Data)
-		if failure.kind == kindRetry {
+		if failure.kind == kindRetry || failure.kind == kindDisabled {
 			answered[i] = false
 			refusal = failure
 
@@ -427,6 +709,7 @@ func (c *client) exchange(ctx context.Context, target *endpoint, calls []*Call) 
 	}
 
 	failure := &transportError{endpoint: target.index, reason: reason}
+	failure.disabled = refusal != nil && refusal.kind == kindDisabled
 
 	// Nothing answered: the whole request goes to the next endpoint.
 	if len(remaining) == len(calls) {
@@ -527,6 +810,11 @@ func (c *client) post(ctx context.Context, target *endpoint, body []byte) ([]byt
 			status:     response.StatusCode,
 			reason:     http.StatusText(response.StatusCode),
 			retryAfter: max(retryAfter, 0),
+			// The key is wrong or the path does not exist: the same answer
+			// comes for every request.
+			disabled: response.StatusCode == http.StatusUnauthorized ||
+				response.StatusCode == http.StatusForbidden ||
+				response.StatusCode == http.StatusNotFound,
 		}
 	}
 

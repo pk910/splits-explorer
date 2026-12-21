@@ -67,6 +67,12 @@ type fetcher struct {
 	// width is the number of blocks asked for at once. It is narrowed when
 	// a provider refuses a range and grows back slowly; it is kept between
 	// calls of Fetch.
+	//
+	// A source that knows what each of its endpoints accepts says so with
+	// its refusal (rpc.Error.Accepted). Such a refusal narrows the next
+	// query only and is not remembered here: which endpoint answers changes
+	// from one query to the next, and the limit of a fallback must not
+	// become the width asked of the others.
 	width uint64
 	// good is the widest range that worked since the last refusal, and
 	// tooWide the narrowest one a provider refused for its width alone
@@ -154,10 +160,18 @@ func (f *fetcher) Fetch(ctx context.Context, from, to uint64, tracked Tracked) (
 	followed := newOverlay(tracked)
 	collected := make([]rpc.Log, 0, 256)
 
+	// once narrows a single query to what the source said it accepts.
+	var once uint64
+
 	for next := from; ; {
+		width := f.width
+		if once != 0 {
+			width, once = min(width, once), 0
+		}
+
 		end := to
-		if to-next >= f.width {
-			end = next + f.width - 1
+		if to-next >= width {
+			end = next + width - 1
 		}
 
 		logs, err := f.fetchRange(ctx, next, end, followed)
@@ -167,7 +181,11 @@ func (f *fetcher) Fetch(ctx context.Context, from, to uint64, tracked Tracked) (
 			collected = append(collected, logs...)
 			f.grow(end - next + 1)
 		case rpc.IsLimit(err) && end > next:
-			f.shrink(next, end, err)
+			if accepted := acceptedRange(err); accepted != 0 && accepted < end-next+1 {
+				once = accepted
+			} else {
+				f.shrink(next, end, err)
+			}
 
 			continue
 		default:
@@ -182,6 +200,17 @@ func (f *fetcher) Fetch(ctx context.Context, from, to uint64, tracked Tracked) (
 	}
 
 	return f.finish(ctx, collected)
+}
+
+// acceptedRange returns the block range a source said it accepts when it
+// refused a wider one, or zero.
+func acceptedRange(err error) uint64 {
+	var failure *rpc.Error
+	if errors.Is(err, rpc.ErrRangeTooLarge) && errors.As(err, &failure) {
+		return failure.Accepted
+	}
+
+	return 0
 }
 
 // grow widens the range after a query of asked blocks worked: by a quarter,

@@ -389,7 +389,7 @@ func (c *client) Logs(ctx context.Context, filter *LogFilter) ([]Log, error) {
 	logs := make([]Log, 0, 64)
 
 	call := &Call{Method: "eth_getLogs", Params: []any{filter.params()}, Result: &logs}
-	if err := c.Do(ctx, call); err != nil {
+	if err := c.logs(ctx, call, filter.ToBlock-filter.FromBlock+1); err != nil {
 		return nil, err
 	}
 

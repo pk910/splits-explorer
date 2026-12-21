@@ -38,6 +38,14 @@ type Error struct {
 	// it did.
 	SuggestedFrom, SuggestedTo uint64
 	HasSuggestion              bool
+	// RangeLimit is, on an error matching ErrRangeTooLarge, the number of
+	// blocks the node says it takes in one query; zero if it does not say.
+	RangeLimit uint64
+	// Accepted is, on an error matching ErrRangeTooLarge, the widest block
+	// range an endpoint in reach takes at the moment; zero if none is known.
+	// It holds for the next query only: a wider endpoint may be back by
+	// the one after.
+	Accepted uint64
 }
 
 func (e *Error) Error() string {
@@ -81,6 +89,17 @@ func (e *Error) Is(target error) bool {
 	}
 }
 
+// NewRangeError returns the error of a source that takes no log query over
+// asked blocks but one over accepted blocks; it matches ErrRangeTooLarge.
+func NewRangeError(asked, accepted uint64) *Error {
+	return &Error{
+		Method:   "eth_getLogs",
+		Message:  fmt.Sprintf("no endpoint in reach takes a range of %d blocks", asked),
+		kind:     kindRange,
+		Accepted: accepted,
+	}
+}
+
 // IsLimit reports whether err says that an eth_getLogs query was too wide
 // or matched too much, so that a narrower block range may succeed.
 func IsLimit(err error) bool {
@@ -99,6 +118,9 @@ const (
 	// kindRetry errors are the endpoint's trouble: rate limits, a node that
 	// lags behind, internal errors. Another endpoint or a later try helps.
 	kindRetry
+	// kindDisabled errors say that the endpoint does not serve the chain or
+	// the request at all. Another endpoint helps; a later try does not.
+	kindDisabled
 )
 
 // messagePattern maps the wording of a provider onto a kind.
@@ -133,8 +155,10 @@ var messagePatterns = []messagePattern{
 	{kindRange, "range is too large", "various", "logs"},
 	{kindRange, "range too large", "various", "logs"},
 	{kindRange, "limited to a", "QuickNode, 'eth_getLogs is limited to a 10,000 range'", "logs"},
-	{kindRange, "ranges over", "Alchemy free tier, 'ranges over 10 blocks are not supported'", "logs"},
-	{kindRange, "up to a", "Alchemy, 'you can make eth_getLogs requests with up to a 500 block range'", "logs"},
+	{kindRange, "ranges over", "measured: dRPC free plan, code 35 with HTTP status 400, " +
+		"'ranges over 100 blocks are not supported on free plan'", "logs"},
+	{kindRange, "up to a", "measured: Alchemy free tier, code -32600 with HTTP status 400, " +
+		"'you can make eth_getLogs requests with up to a 10 block range'", "logs"},
 	{kindRange, "requested too many blocks", "Erigon, Blast API", "logs"},
 	{kindRange, "too many blocks", "various", "logs"},
 	{kindRange, "blocks distance", "Nethermind-based (Gnosis)", "logs"},
@@ -164,6 +188,10 @@ var messagePatterns = []messagePattern{
 	{kindRevert, "vm execution error", "Nethermind, Erigon", "call"},
 	{kindRevert, "bad instruction", "OpenEthereum", "call"},
 	{kindRevert, "evm error", "reth", "call"},
+
+	// The endpoint does not serve this.
+	{kindDisabled, "not enabled for this app", "Alchemy, a network that is switched off for the key", ""},
+	{kindDisabled, "not enough providers", "dRPC, no provider of the plan serves the request", ""},
 
 	// The endpoint's own trouble.
 	{kindRetry, "specify an address", "measured: publicnode (Gnosis) refuses eth_getLogs without an address, " +
@@ -229,6 +257,29 @@ func classify(method string, code int, message string) errorKind {
 // (Infura) and "this block range should work: [0x1, 0xff]" (Alchemy).
 var suggestionPattern = regexp.MustCompile(`\[\s*(0x[0-9a-fA-F]+)\s*,\s*(0x[0-9a-fA-F]+)\s*\]`)
 
+// limitPattern finds the range limit in the wordings that state it right
+// after a fixed phrase: "exceeds limit of 10000" and "exceed maximum block
+// range 5000" (Infura), "exceed maximum block range: 50000" (publicnode),
+// "ranges over 100 blocks" (dRPC), "up to a 10 block range" (Alchemy),
+// "limited to a 10,000 range" (QuickNode).
+var limitPattern = regexp.MustCompile(
+	`(?i)(?:limit of|maximum block range:?|ranges over|up to a|limited to a) ([0-9][0-9,]*)`)
+
+// statedLimit returns the range limit a refusal states, or zero.
+func statedLimit(wording string) uint64 {
+	match := limitPattern.FindStringSubmatch(wording)
+	if match == nil {
+		return 0
+	}
+
+	limit, err := strconv.ParseUint(strings.ReplaceAll(match[1], ",", ""), 10, 64)
+	if err != nil {
+		return 0
+	}
+
+	return limit
+}
+
 // newError builds the error of an answer.
 func newError(method string, code int, message string, data json.RawMessage) *Error {
 	// What the error means is looked for in the message and in a textual
@@ -244,6 +295,10 @@ func newError(method string, code int, message string, data json.RawMessage) *Er
 		Message: message,
 		Data:    data,
 		kind:    classify(method, code, wording),
+	}
+
+	if failure.kind == kindRange {
+		failure.RangeLimit = statedLimit(wording)
 	}
 
 	if failure.kind != kindResults {
@@ -274,6 +329,9 @@ type transportError struct {
 	// retryAfter is the Retry-After header of a 429 or 503 answer, in
 	// seconds, or zero.
 	retryAfter int
+	// disabled is set when the endpoint said that it does not serve the
+	// request at all.
+	disabled bool
 }
 
 func (e *transportError) Error() string {
