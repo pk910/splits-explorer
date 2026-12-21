@@ -11,11 +11,12 @@ import {
 // What the pages are built from. These are the shapes the data layer hands
 // to components; how a file is encoded stays inside the data layer.
 
-// A token as the file that mentions it names it.
+// A token as the file that mentions it names it. Symbol and decimals are
+// missing where the token contract does not answer.
 export type TokenInfo = {
   address: IAddress
-  symbol: string
-  decimals: number
+  symbol?: string
+  decimals?: number
 }
 
 // One line of an address's activity. The event holds what the line shows.
@@ -47,7 +48,6 @@ export type RelationRole =
   | 'trancheRecipient'
   | 'nonWaterfallRecipient'
   | 'passThrough'
-  | 'creator'
 
 // A contract in which the address has a role. It carries nothing that
 // changes when the contract is used; the contract's own file has that.
@@ -79,6 +79,10 @@ export type TokenTotal = {
 export type Member = (IRecipient | IHolder) & {
   // The share exactly as the contract holds it.
   allocation: bigint
+  // The position in the contract's own list.
+  index: number
+  // No longer a member; listed for what it earned. Its share is zero.
+  former: boolean
   earned: { [token: string]: bigint }
 }
 

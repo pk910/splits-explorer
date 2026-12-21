@@ -2,25 +2,74 @@
 
 The Splits Explorer as a static site. It is the client of
 [0xSplits/explorer](https://github.com/0xSplits/explorer) (Apache-2.0, see
-[`NOTICE`](NOTICE)) with its data layer replaced: instead of asking a GraphQL
-server, the page reads an object store that `splits-indexer` (the Go program
-in this repository) keeps up to date, and runs the original
-server's GraphQL schema and resolvers itself. Live balances and transactions
-go from the browser to public RPC endpoints and the visitor's wallet.
+[`NOTICE`](NOTICE)) with its data layer replaced: instead of asking a
+server, the page reads the files of an object store that `splits-indexer`
+(the Go program in this repository) keeps up to date. Live balances and
+transactions go from the browser to public RPC endpoints and the visitor's
+wallet.
 
 This is an unofficial copy. It is not operated by Splits.
 
 ```
-components ── the client's GraphQL documents, unchanged
+components ── the app's own types (src/types)
                   │
-            src/gql/execute.ts      schema and resolvers of the original server
+            src/data/index.ts     accounts, lists, feeds, status
                   │
-            src/gql/resolvers/loaders   rewritten: rows from the store
+            src/data/account.ts, events.ts, relations.ts
+                                  a file's records as the app's types
                   │
-            src/spx                 reader for the store format (docs/format.md)
+            src/data/file.ts      one file: 4-byte header, raw deflate,
+                                  one message (docs/format.md)
                   │
             GET /v1/{chainId}/a/{address} ...
 ```
+
+### How pages read the store
+
+A page reads the files of the address it shows; `docs/format.md` describes
+them.
+
+- The first screen of an account is its one file. A swapper also reads the
+  file of its oracle; a diversifier reads its split and that split's
+  swappers.
+- Lists continue in further files: activity when its end scrolls into view
+  or on "Show more" / "Show all", recipients and holders on "Show all",
+  related contracts on "Show more", token totals on "Show all".
+- A line of activity is a summary. Opening it reads the file with its
+  recipients, members or amounts. "Download CSV" reads every line and
+  every such file when it is pressed.
+- Explore reads the feed over all chains, which is the newest 50 lines and
+  does not continue; with chains selected it reads those chains' feeds,
+  which do. A contract type filter shows the matching lines among them.
+- The home page with a wallet reads the wallet's file on each chain shown
+  and merges the activity, newest first.
+- Token symbols and decimals come from the table every file has of the
+  tokens it mentions, then from the app's built-in list, then from the
+  chain.
+- "Indexed through block ..." comes from `v1/status`.
+- The Splits SDK needs to know a contract's recipients or settings for a
+  few transactions. Its data client gets them from the contract's files
+  (`src/data/sdk.ts`); it never asks a server.
+
+Decisions worth knowing:
+
+- Activity kinds the app has no line for are not listed: changes of the
+  distributor fee, pausing, ownership transfers of v2 contracts, swapper
+  oracle and offer factor changes, wallet calls, and warehouse approvals
+  and settings.
+- The distributor's fee of a distribution is the distributed amount minus
+  what the recipients received, shown once the line is opened.
+- A related contract is listed from the role the address has in it: its
+  type, the share and the block the role began. Its fee and pause state
+  are read with the contract when it is opened. Its balance is read from
+  the chain for the ten tokens the address most recently had totals in.
+- Recipients are listed by share, largest first. Editing a split, copying
+  it and distributing a v1 or liquid split read every recipient first.
+- Shares of a liquid split's largest holders are shown against a supply of
+  1,000 until all holders are loaded; then against their sum.
+- An account's totals beyond the first 50 tokens show what was earned and
+  distributed; live balances are read for the tokens of the first screen.
+- An account page does not look for the address on other chains.
 
 ## Run it
 
@@ -127,8 +176,10 @@ the API cannot be reached, and on testnets, the app shows token amounts only.
 pnpm typecheck
 pnpm eslint
 pnpm prettier
-pnpm test         # the store reader and the loaders, on node
+pnpm test         # the file reader and the data layer, on node
+pnpm check:requests # store requests and bytes per account page before any
+                  # click (serve out/ first)
 pnpm check:wallet # the home page with a fake wallet connected: requests per host,
                   # 429s, whether the activity feed has events (serve out/ first)
-pnpm proto        # regenerates src/spx/records from ../proto (needs protoc)
+pnpm proto        # regenerates src/data/records from ../proto (needs protoc)
 ```

@@ -12,6 +12,7 @@ import SplitsAvatar from '~/components/SplitsAvatar'
 import Tooltip from '~/components/Tooltip'
 import { SupportedChainId } from '~/constants/chains'
 import { PERCENTAGE_SCALE, SPONSORSHIP_THRESHOLD } from '~/constants/splits'
+import { loadAccount } from '~/data'
 import { useAppDispatch, useAppSelector } from '~/hooks/redux'
 import useParseTokens from '~/hooks/useParseTokens'
 import {
@@ -19,7 +20,6 @@ import {
   selectWeb3ConnectedAddress,
   splitsActions,
 } from '~/store/splitsSlice'
-import { loadAccount } from '~/subgraph'
 import { IAddress } from '~/types'
 import { validateLiquidSplit, validateSplit } from '~/utils/account'
 import { copyToClipboard } from '~/utils/copyToClipboard'

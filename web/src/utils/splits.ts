@@ -35,6 +35,7 @@ import {
   IAccountType,
   SplitType,
 } from '~/types'
+import { getBigNumberFromPercent } from '~/utils/numbers'
 
 // Derived from the splits-sdk public surface (the `SplitV2Versions` union is not
 // re-exported directly). Avoids reaching into `splits-sdk/dist/**` internals,
@@ -143,6 +144,26 @@ export const hashSplitV1: (
       ['address[]', 'uint32[]', 'uint32'],
       [accounts, percentAllocations, distributorFee],
     ),
+  )
+}
+
+// The hash the contract keeps of a split's recipients and fee. It is over
+// every recipient in the contract's own order, so it is only right for a
+// split whose recipients are all loaded.
+export const splitHash = (split: ISplit): string => {
+  const recipients = sortBy(split.recipients, (r) => r.index ?? 0)
+  const [accounts, percentAllocations] =
+    getAccountsAndPercentAllocations(recipients)
+  if (split.type === 'split')
+    return hashSplitV1(accounts, percentAllocations, split.distributorFee)
+  const allocations = percentAllocations.map((value) =>
+    getBigNumberFromPercent(value, split.totalOwnership),
+  )
+  return hashSplitV2(
+    accounts,
+    allocations,
+    allocations.reduce((a, b) => a + b, 0n),
+    split.distributorFee,
   )
 }
 

@@ -63,9 +63,11 @@ const typeFilters: AccountEventsFilter[] = CONTRACT_TYPES.map(
   }),
 )
 
-// "Recent activity": the newest events of all contracts, newest first, read
-// from the per-chain feeds of the data store. Filters by contract type and
-// by chain; without a chain filter, every chain the app currently shows.
+// "Recent activity": the newest events of all contracts, newest first.
+// Without a chain filter it is the data store's feed over all chains, which
+// holds the newest lines only; with chains selected it is the feeds of
+// those chains, which continue as the visitor scrolls. A contract type
+// filter shows the lines of that type among them.
 const ExploreActivity = (): JSX.Element => {
   const chainIds = useAllChainIds()
   const allFilters = useMemo(
@@ -97,11 +99,11 @@ const ExploreActivity = (): JSX.Element => {
     return {
       // No account filters: the feed over all contracts.
       accountFilters: [],
-      chainIdFilters: chains.length > 0 ? chains : chainIds,
+      chainIdFilters: chains,
       accountTypeFilters: types,
       pageSize: PAGE_SIZE,
     }
-  }, [allFilters, chainIds, storedFilters])
+  }, [allFilters, storedFilters])
 
   return (
     <div className="flex flex-col gap-6">

@@ -1,6 +1,6 @@
 // Lets node run the TypeScript sources directly, for the unit tests: resolves the "~/" alias of tsconfig.json and import paths
-// written without an extension, compiles TypeScript with the compiler the
-// project already has, and loads schema.graphql as text like the bundler.
+// written without an extension, and compiles TypeScript with the compiler
+// the project already has.
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { dirname, resolve as resolvePath } from 'node:path'
@@ -38,14 +38,6 @@ registerHooks({
   },
 
   load(url, context, nextLoad) {
-    if (url.endsWith('.graphql')) {
-      const text = readFileSync(fileURLToPath(url), 'utf8')
-      return {
-        format: 'module',
-        shortCircuit: true,
-        source: `export default ${JSON.stringify(text)}`,
-      }
-    }
     if (/\.(ts|tsx|mts)$/.test(url) && !url.includes('/node_modules/')) {
       const fileName = fileURLToPath(url)
       const { outputText } = ts.transpileModule(

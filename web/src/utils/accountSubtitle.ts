@@ -1,7 +1,7 @@
 import { isEmpty } from 'lodash'
 
 import { SupportedChainId } from '~/constants/chains'
-import { loadAccount } from '~/subgraph'
+import { loadAccount } from '~/data'
 import { IAccountType } from '~/types'
 import { validateSplit, validateSwapper } from '~/utils/account'
 import { displayVestingPeriod } from '~/utils/display'

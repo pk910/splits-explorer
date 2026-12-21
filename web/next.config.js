@@ -65,9 +65,6 @@ const nextConfig = {
     // https://github.com/rainbow-me/rainbowkit/blob/main/examples/with-next-app/next.config.js
     // https://github.com/WalletConnect/walletconnect-monorepo/issues/1908
 
-    // The GraphQL schema is bundled as text (src/gql/execute.ts).
-    config.module.rules.push({ test: /\.graphql$/, type: 'asset/source' })
-
     config.resolve.fallback = { fs: false, net: false, tls: false }
     config.externals.push('pino-pretty', 'lokijs', 'encoding')
 

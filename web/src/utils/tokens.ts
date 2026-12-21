@@ -12,7 +12,7 @@ import {
 import { CHAIN_INFO, SupportedChainId } from '~/constants/chains'
 import SPLITS_ADDITIONAL_TOKENS from '~/constants/tokenList/SPLITS_ADDITIONAL_TOKEN_LIST.json'
 import UNISWAP_TOKENS from '~/constants/tokenList/UNISWAP_DEFAULT_TOKEN_LIST.json'
-import { loadTokens } from '~/spx/account'
+import { knownToken } from '~/data/convert'
 import { ITokenMetadata, tokensActions } from '~/store/tokensSlice'
 import { IAddress } from '~/types'
 import { fetchTokenData } from '~/utils/account'
@@ -47,8 +47,8 @@ SPLITS_ADDITIONAL_TOKENS.tokens.map((tokenData) => {
 })
 
 // Symbol and decimals of a token without asking the chain: from the app's
-// built-in token list, or from the token registry of the data store, which
-// has every token the indexed contracts ever handled.
+// built-in token list, or as a file read from the data store named it.
+// Every file names the tokens it mentions.
 export const getKnownTokenData = async (
   chainId: number,
   address: string,
@@ -57,12 +57,7 @@ export const getKnownTokenData = async (
     TOKENS_MAP[chainId]?.[address] ?? TOKENS_MAP[chainId]?.[getAddress(address)]
   if (listed) return listed
 
-  const registered = (await loadTokens(chainId)).get(
-    address.toLowerCase().replace(/^0x/, ''),
-  )
-  if (registered?.symbol !== undefined && registered.decimals !== undefined) {
-    return { symbol: registered.symbol, decimals: registered.decimals }
-  }
+  return knownToken(chainId, address)
 }
 
 export const getTokenList = (chainId: number): string[] => {

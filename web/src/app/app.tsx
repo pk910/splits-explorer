@@ -17,14 +17,11 @@ import LoadingIndicator from '~/components/LoadingIndicator'
 import LoadingSpinner from '~/components/LoadingSpinner'
 import SplitsProvider from '~/context/splitsContext'
 import WalletProvider from '~/context/walletContext'
-import { installLocalGraphql } from '~/gql/local-fetch'
+import { getStoreUnreachable, subscribeStoreUnreachable } from '~/data/file'
+import { answerSdkFromFiles } from '~/data/sdk'
 import { useAppSelector } from '~/hooks/redux'
 import { selectWeb3Chain } from '~/store/splitsSlice'
 import { store } from '~/store/store'
-import {
-  getGraphqlUnreachable,
-  subscribeGraphqlUnreachable,
-} from '~/subgraph/status'
 
 // Dynamic imports with ssr: false to prevent indexedDB errors during build
 // WalletConnect and other Web3 dependencies use indexedDB which is not available on the server
@@ -40,9 +37,9 @@ const RainbowProvider = dynamic(
 
 const queryClient = new QueryClient()
 
-// The Splits SDK's GraphQL requests are answered in the page. Installed when
-// this module loads, before anything can send one.
-installLocalGraphql()
+// What the Splits SDK needs to know about a contract comes from the
+// contract's files. Set up when this module loads, before the SDK is used.
+answerSdkFromFiles()
 
 export default function App({
   children,
@@ -97,13 +94,11 @@ export default function App({
   )
 }
 
-const useGraphqlUnreachable = (): boolean => {
-  const [isUnreachable, setIsUnreachable] = useState(getGraphqlUnreachable)
+const useStoreUnreachable = (): boolean => {
+  const [isUnreachable, setIsUnreachable] = useState(getStoreUnreachable)
   useEffect(
     () =>
-      subscribeGraphqlUnreachable(() =>
-        setIsUnreachable(getGraphqlUnreachable()),
-      ),
+      subscribeStoreUnreachable(() => setIsUnreachable(getStoreUnreachable())),
     [],
   )
   return isUnreachable
@@ -111,13 +106,13 @@ const useGraphqlUnreachable = (): boolean => {
 
 const AppContainer = ({ children }: { children: ReactNode }): JSX.Element => {
   const chain = useAppSelector(selectWeb3Chain)
-  const isGraphqlUnreachable = useGraphqlUnreachable()
+  const isStoreUnreachable = useStoreUnreachable()
 
   return (
     <Layout>
       <Suspense fallback={<LoadingIndicator />}>
         <GlobalModal />
-        {isGraphqlUnreachable ? (
+        {isStoreUnreachable ? (
           <EmptyState title="Can't reach the data store">
             The indexed data could not be loaded. Check your connection, then
             refresh this page.

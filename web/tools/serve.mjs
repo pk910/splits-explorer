@@ -70,9 +70,8 @@ const inside = (base, path) => {
 
 const serveData = async (req, res, path) => {
   if (dataRoot) {
-    // A filesystem store keeps an object under its key, so the head of an
-    // account that has sealed chunks is a file next to a directory of the
-    // same name; either way the key is the path.
+    // A store in a directory keeps a file under its key: the key is the
+    // path.
     const file = inside(dataRoot, path)
     try {
       if (!file || !(await stat(file)).isFile()) throw new Error('no object')

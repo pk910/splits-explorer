@@ -21,15 +21,15 @@ const source = (
 
 test('activity: newest rows first, then the files from the highest number down', async () => {
   const requested: number[] = []
-  // Events 0 to 9: the file of the address has 9, 8, 7; the files are
-  // stored oldest first.
+  // Events 0 to 9: the file of the address has 9, 8, 7; every file is
+  // stored newest first.
   const pager = new Pager(
     source(
       'older',
       [9, 8, 7],
       [
-        [0, 1, 2],
-        [3, 4, 5, 6],
+        [2, 1, 0],
+        [6, 5, 4, 3],
       ],
       requested,
     ),
@@ -63,14 +63,9 @@ test('members: the files hold all rows and replace the first ones', async () => 
   assert.deepEqual((await pager.loadMore()).rows, [50, 30, 10, 6, 4])
 })
 
-test('token totals: the files continue after the first rows', async () => {
-  const pager = new Pager(source('rest', [1, 2], [[3, 4], [5]]))
-  assert.deepEqual((await pager.loadMore()).rows, [1, 2, 3, 4])
-})
-
 test('show all loads every file once; concurrent calls share one load', async () => {
   const requested: number[] = []
-  const pager = new Pager(source('rest', [1], [[2], [3], [4]], requested))
+  const pager = new Pager(source('all', [1], [[1, 2], [3], [4]], requested))
   const [a, b] = await Promise.all([pager.loadMore(), pager.loadMore()])
   assert.equal(a, b)
   assert.deepEqual(requested, [0])
@@ -90,10 +85,10 @@ test('a failed load can be tried again', async () => {
     total: 2,
     first: [1],
     pages: 1,
-    layout: 'rest',
+    layout: 'all',
     loadPage: async () => {
       if (fail) throw new Error('offline')
-      return [2]
+      return [1, 2]
     },
   })
   await assert.rejects(pager.loadMore(), /offline/)

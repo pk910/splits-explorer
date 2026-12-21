@@ -2,18 +2,15 @@
 //
 // An address's file holds the first rows of each of its lists and says how
 // many rows there are in all. The rest is in files of their own, loaded when
-// the visitor scrolls or asks for all of them. There are three ways the rest
-// is laid out:
+// the visitor scrolls or asks for all of them. The rows of every file are
+// in display order. There are two ways the rest is laid out:
 //
 // - 'older': the address's file has the newest rows; file n-1 has the ones
 //   before them, file n-2 the ones before those, down to file 0 with the
-//   oldest. Within a file the rows are oldest first. (Activity, relations,
-//   feeds.)
+//   oldest. (Activity, relations, feeds.)
 // - 'all': the files hold every row in display order, including the rows
 //   the address's file already showed. Loading file 0 replaces those.
-//   (Members, which are sorted by share over all files.)
-// - 'rest': the files hold the rows after those of the address's file, in
-//   display order. (Token totals.)
+//   (Members, sorted by share over all files; token totals.)
 
 export type PagedSource<T> = {
   // Rows in the whole list.
@@ -22,7 +19,7 @@ export type PagedSource<T> = {
   first: T[]
   // Number of further files.
   pages: number
-  layout: 'older' | 'all' | 'rest'
+  layout: 'older' | 'all'
   // The rows of file n, as stored.
   loadPage: (n: number) => Promise<T[]>
 }
@@ -64,10 +61,7 @@ export class Pager<T> {
     const index = layout === 'older' ? pages - 1 - this.loaded : this.loaded
     this.pending = loadPage(index)
       .then((page) => {
-        if (layout === 'older') {
-          // Stored oldest first, shown newest first.
-          this.rows = [...this.rows, ...[...page].reverse()]
-        } else if (layout === 'all' && this.loaded === 0) {
+        if (layout === 'all' && this.loaded === 0) {
           this.rows = page
         } else {
           this.rows = [...this.rows, ...page]
@@ -93,6 +87,6 @@ export const unpaged = <T>(rows: T[]): PagedSource<T> => ({
   total: rows.length,
   first: rows,
   pages: 0,
-  layout: 'rest',
+  layout: 'older',
   loadPage: async () => [],
 })

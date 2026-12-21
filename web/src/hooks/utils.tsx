@@ -17,6 +17,7 @@ import { useSwitchChain } from 'wagmi'
 import { TransactionPendingMessage } from '~/components/Toast'
 import { CHAIN_INFO, SupportedChainId } from '~/constants/chains'
 import { ZERO } from '~/constants/splits'
+import { accountLookup } from '~/data'
 import { useAppDispatch, useAppSelector } from '~/hooks/redux'
 import { useLookupENS } from '~/hooks/useENS'
 import useParseTokens from '~/hooks/useParseTokens'
@@ -28,7 +29,6 @@ import {
   selectWeb3WalletClient,
 } from '~/store/splitsSlice'
 import { tokensActions } from '~/store/tokensSlice'
-import { accountLookup } from '~/subgraph'
 import {
   DistributeDirection,
   IAccount,
@@ -42,7 +42,6 @@ import {
   getAccountBalances,
   getAccountOwner,
   getLoadedAccountTokensList,
-  gqlAccountTypeToIAccountType,
   isAccountPaused,
 } from '~/utils/account'
 import { addNetwork } from '~/utils/addNetwork'
@@ -233,7 +232,7 @@ export function useInstantSearch(query: string): {
           if (query === latestQueryRef.current) {
             const results = accountData.chainIds.map((chainId) => ({
               address: accountData.address,
-              type: gqlAccountTypeToIAccountType(accountData.type),
+              type: accountData.type,
               chainId: parseChainId(chainId),
             }))
             setIsLoadingExactMatch(false)

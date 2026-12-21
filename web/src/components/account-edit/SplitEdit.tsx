@@ -26,7 +26,12 @@ import { selectAccount, selectWeb3ConnectedAddress } from '~/store/splitsSlice'
 import { IAccount, IRecipient } from '~/types'
 import { validateSplit } from '~/utils/account'
 import { getBigNumberFromDecimal } from '~/utils/numbers'
-import { hashSplitV1, hashSplitV2, sortRecipients } from '~/utils/splits'
+import {
+  hashSplitV1,
+  hashSplitV2,
+  sortRecipients,
+  splitHash,
+} from '~/utils/splits'
 
 const formatRecipients: (
   arg0: IRecipient[],
@@ -153,7 +158,7 @@ export default function SplitEdit({
     isRecipientsValid &&
     isDistributionFeeValid &&
     updatedSplitHash &&
-    existingSplit.hash !== updatedSplitHash
+    splitHash(existingSplit) !== updatedSplitHash
 
   const onSubmit = useCallback(
     (data: SplitForm) => {

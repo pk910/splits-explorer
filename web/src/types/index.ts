@@ -33,9 +33,16 @@ type IAccountSharedFields = IAccount & {
   upstreamPassThroughWallets?: IAddress[]
   upstreamVesting?: IAddress[]
   contractEarnings: { [address: string]: IBalance }
-  warehouseWithdrawConfig?: {
-    paused: boolean
-    incentive: number
+  // How much of the account's lists its file holds. Absent on accounts
+  // that were not read from their own file.
+  lists?: {
+    // Tokens the account has totals in, and whether all are loaded.
+    totals: { count: number; complete: boolean }
+    // Current recipients or holders.
+    members: { count: number; complete: boolean }
+    // Roles in contracts, ended ones included, and how many further files
+    // of them are not loaded yet.
+    relations: { count: number; filesLeft: number }
   }
 }
 
@@ -64,7 +71,6 @@ export type ISplit = IContractSharedFields & {
   distributeDirection: DistributeDirection
   controller: IAddress
   newPotentialController: IAddress
-  hash: string
   // What each recipient has earned from this split, per token: kept in the
   // split's own data, so that listing recipients reads no other account.
   recipientEarnings?: { [recipient: string]: IBalance }
@@ -76,6 +82,8 @@ export type ISplit = IContractSharedFields & {
 export type IRecipient = {
   address: IAddress
   ownership: number
+  // The position in the contract's own list of recipients.
+  index?: number
   ens?: string
   // What kind of account the recipient is. A recipient that is a split
   // can be opened; its own recipients are loaded then.
@@ -270,7 +278,8 @@ export type IDistributionEvent = IBaseEventData & {
     address: IAddress
     amount: bigint
   }[]
-  distributeDistribution: {
+  // The distributor and its fee. Known once the recipients are.
+  distributeDistribution?: {
     address: IAddress
     amount: bigint
   }

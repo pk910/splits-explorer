@@ -11,19 +11,13 @@ export const DATA_URL = (process.env.NEXT_PUBLIC_DATA_URL || '/v1').replace(
   '',
 )
 
-// GraphQL requests to this path are answered in the page and never sent
-// (~/gql/local-fetch). No server serves it.
-export const LOCAL_GRAPHQL_PATH = '/__local/graphql'
-
-// The Splits SDK reads contract metadata over GraphQL for some transactions,
-// such as v1 and liquid split distributions. The SDK ignores this config when
-// apiKey is empty, so it needs a value; nothing checks it.
+// The Splits SDK only makes its data client when it is given a server to
+// ask. The data client's calls are answered from the files of the data
+// store (~/data/sdk), so nothing is ever sent to this address and no server
+// serves it.
 export const SPLITS_SDK_API_CONFIG = {
   apiKey: 'local',
-  serverURL:
-    typeof window === 'undefined'
-      ? LOCAL_GRAPHQL_PATH
-      : `${window.location.origin}${LOCAL_GRAPHQL_PATH}`,
+  serverURL: '/__not-served',
 }
 
 // Where this app runs. Used for wallet metadata.

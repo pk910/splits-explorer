@@ -22,7 +22,6 @@ import {
   IVestingModule,
   IAccount,
 } from '~/types'
-import { GqlAccountType } from '~/types/gqlTypes'
 import { getAddress } from '~/utils/addresses'
 import { getNumberFromBigNumber } from '~/utils/numbers'
 import { getPassThroughWalletEarnings } from '~/utils/passThroughWallet'
@@ -37,27 +36,6 @@ import { getKnownTokenData, getTokenData, getTokenList } from '~/utils/tokens'
 import { getUserBalances, getUserEarnings } from '~/utils/users'
 import { getVestingModuleEarnings } from '~/utils/vesting'
 import { getWaterfallTotals } from '~/utils/waterfall'
-
-export const gqlAccountTypeToIAccountType = (
-  type: GqlAccountType,
-): IAccountType['type'] => {
-  switch (type) {
-    case 'User':
-      return 'user'
-    case 'Split':
-      return 'split'
-    case 'WaterfallModule':
-      return 'waterfall'
-    case 'Swapper':
-      return 'swapper'
-    case 'LiquidSplit':
-      return 'liquidSplit'
-    case 'PassThroughWallet':
-      return 'passThroughWallet'
-    case 'VestingModule':
-      return 'vesting'
-  }
-}
 
 export const getAccountEarnings: (
   arg0: IAccountType | undefined,

@@ -1,118 +1,123 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { SupportedChainId } from '~/constants/chains'
-import { loadAccountEventsMultichain } from '~/subgraph'
+import { loadAccountView, loadFeed } from '~/data'
+import { MergedPager } from '~/data/merge'
+import { PagedSource } from '~/data/paging'
+import { ActivityLine, FeedLine } from '~/data/types'
 import { IAccount, IAccountEvent, IAccountType } from '~/types'
 import { captureException } from '~/utils/errors'
 
 const PAGE_SIZE = 40
 
 export type AccountEventFilters = {
+  // The addresses whose activity is shown. None: the activity of all
+  // contracts.
   accountFilters?: IAccount[]
+  // The chains to show. For the activity of all contracts, none means the
+  // newest activity over all chains.
   chainIdFilters?: SupportedChainId[]
+  // For the activity of all contracts: only contracts of these types.
   accountTypeFilters?: IAccountType['type'][]
-  upstreamAccountFilters?: IAccount[]
   skip?: boolean
   // Events per page. Default: PAGE_SIZE.
   pageSize?: number
 }
 
-const useAccountEvents = ({
+const newerFirst = (a: ActivityLine, b: ActivityLine): number =>
+  b.event.timestamp - a.event.timestamp || b.event.logIndex - a.event.logIndex
+
+const only = <T>(
+  source: PagedSource<T>,
+  keep: (row: T) => boolean,
+): PagedSource<T> => ({
+  ...source,
+  first: source.first.filter(keep),
+  loadPage: async (n) => (await source.loadPage(n)).filter(keep),
+})
+
+// The lists the filters ask for: the activity of each address on each of
+// its chains, or the feed of each chain, or the feed over all chains.
+const sourcesOf = async ({
   accountFilters = [],
   chainIdFilters = [],
   accountTypeFilters = [],
-  upstreamAccountFilters = [],
-  skip = false,
-  pageSize = PAGE_SIZE,
-}: AccountEventFilters): {
+}: AccountEventFilters): Promise<PagedSource<ActivityLine>[]> => {
+  if (accountFilters.length > 0) {
+    const views = await Promise.all(
+      accountFilters
+        .filter(
+          ({ chainId }) =>
+            chainIdFilters.length === 0 || chainIdFilters.includes(chainId),
+        )
+        .map(({ chainId, address }) => loadAccountView(chainId, address)),
+    )
+    return views.flatMap((view) => (view ? [view.activity] : []))
+  }
+
+  const feeds: PagedSource<FeedLine>[] =
+    chainIdFilters.length === 0
+      ? [await loadFeed()]
+      : await Promise.all(chainIdFilters.map((chainId) => loadFeed(chainId)))
+  return accountTypeFilters.length === 0
+    ? feeds
+    : feeds.map((feed) =>
+        only(feed, (line) => accountTypeFilters.includes(line.contractType)),
+      )
+}
+
+const useAccountEvents = (
+  filters: AccountEventFilters,
+): {
   events: IAccountEvent[]
   hasMore: boolean
   isInitialLoading: boolean
   fetchNextPage: () => Promise<IAccountEvent[] | undefined>
 } => {
-  const [{ events, hasMore, latestTimestamp, latestLogIndex }, setEvents] =
-    useState<{
-      events: IAccountEvent[]
-      hasMore: boolean
-      latestTimestamp?: number
-      latestLogIndex?: number
-    }>({
-      events: [],
-      hasMore: true,
-    })
+  const { skip = false, pageSize = PAGE_SIZE } = filters
+  const [events, setEvents] = useState<IAccountEvent[]>([])
+  const [hasMore, setHasMore] = useState(true)
+  const [isInitialLoading, setIsInitialLoading] = useState(!skip)
 
-  const [isLoading, setIsLoading] = useState(false)
-  const [isNoMoreEvents, setIsNoMoreEvents] = useState(false)
+  // The filters of a feed do not change: a feed with other filters is
+  // another component.
+  const initialFilters = useRef(filters)
+  const merged = useRef<Promise<MergedPager<ActivityLine>>>()
+  const pending = useRef<Promise<IAccountEvent[] | undefined>>()
 
-  const fetchNextPage = useCallback(async () => {
-    if (isLoading || isNoMoreEvents || skip) return
-    setIsLoading(true)
+  const fetchNextPage = useCallback(() => {
+    if (skip) return Promise.resolve(undefined)
+    if (pending.current) return pending.current
 
-    let page: Awaited<ReturnType<typeof loadAccountEventsMultichain>>
-    try {
-      page = await loadAccountEventsMultichain(
-        accountFilters,
-        chainIdFilters,
-        accountTypeFilters,
-        upstreamAccountFilters,
-        pageSize,
-        latestTimestamp,
-        latestLogIndex,
-      )
-    } catch (error) {
-      // An unreachable server shows its own message; see subgraph/status.ts
-      captureException(error)
-      setIsLoading(false)
-      return
-    }
-    const { events, hasMore } = page
-
-    if (events.length === 0) {
-      setIsNoMoreEvents(true)
-    } else {
-      setEvents((prev) => {
-        if (
-          prev.latestTimestamp === latestTimestamp &&
-          prev.latestLogIndex === latestLogIndex
-        ) {
-          return {
-            hasMore,
-            events: [...prev.events, ...events],
-            latestTimestamp: events[events.length - 1].timestamp,
-            latestLogIndex: events[events.length - 1].logIndex,
-          }
-        } else {
-          return prev
-        }
+    merged.current ??= sourcesOf(initialFilters.current).then(
+      (sources) => new MergedPager(sources, newerFirst),
+    )
+    pending.current = merged.current
+      .then((pager) => pager.next(pageSize))
+      .then((page) => {
+        const added = page.rows.map((line) => line.event)
+        setEvents((shown) => [...shown, ...added])
+        setHasMore(page.hasMore)
+        return added
       })
-    }
-
-    setIsLoading(false)
-    return events
-  }, [
-    accountFilters,
-    accountTypeFilters,
-    chainIdFilters,
-    isLoading,
-    isNoMoreEvents,
-    latestLogIndex,
-    latestTimestamp,
-    pageSize,
-    skip,
-    upstreamAccountFilters,
-  ])
+      .catch((error) => {
+        // An unreachable store shows its own message.
+        captureException(error)
+        return undefined
+      })
+      .finally(() => {
+        pending.current = undefined
+        setIsInitialLoading(false)
+      })
+    return pending.current
+  }, [pageSize, skip])
 
   useEffect(() => {
     fetchNextPage()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  return {
-    events,
-    hasMore,
-    isInitialLoading: isLoading && latestTimestamp === undefined,
-    fetchNextPage,
-  }
+  return { events, hasMore, isInitialLoading, fetchNextPage }
 }
 
 export default useAccountEvents

@@ -2,6 +2,7 @@ import React from 'react'
 
 import Image from 'next/image'
 
+import AllTokens from '~/components/AllTokens'
 import LoadingIndicator from '~/components/LoadingIndicator'
 import AccountHeader from '~/components/account-detail/AccountHeader'
 import ContractDetailContainer from '~/components/account-detail/ContractDetailContainer'
@@ -72,7 +73,12 @@ const LiquidSplitDetail = ({ account }: { account: IAccount }): JSX.Element => {
           <AccountHistory account={account} />
         </>
       }
-      rightColumn={<SplitEarnings split={liquidSplit} />}
+      rightColumn={
+        <>
+          <SplitEarnings split={liquidSplit} />
+          <AllTokens account={liquidSplit} />
+        </>
+      }
     />
   )
 }

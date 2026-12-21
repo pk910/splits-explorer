@@ -18,11 +18,11 @@ import {
   HoverCardTrigger,
 } from '~/components/ui/hover-card'
 import { CHAIN_INFO } from '~/constants/chains'
+import { loadAccountPreview } from '~/data'
 import { useAppDispatch, useAppSelector } from '~/hooks/redux'
 import { useDisplayName } from '~/hooks/useENS'
 import useParseTokens from '~/hooks/useParseTokens'
 import { selectAccount, splitsActions } from '~/store/splitsSlice'
-import { loadAccountPreview } from '~/subgraph'
 import { IAccount, IAccountType, IBalance } from '~/types'
 import { getUpstreamContracts } from '~/utils/account'
 import { getSubtitle } from '~/utils/accountSubtitle'
