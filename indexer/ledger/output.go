@@ -82,6 +82,7 @@ func (a *Account) Files(ctx context.Context, source TokenSource) ([]Output, erro
 	if a.members.entries > 0 {
 		head.Members = &splitspb.Members{
 			Count: a.members.count, Pages: a.members.pages, Entries: a.members.entries,
+			TotalShare: a.members.total,
 		}
 
 		for _, member := range rows {

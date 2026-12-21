@@ -114,7 +114,8 @@ allocation of a recipient, the holding of a holder.
 
 An address that is no longer a member but earned from the contract stays in the list
 with `former` set and no share. `members.count` counts current members,
-`members.entries` all rows.
+`members.entries` all rows; `members.total_share` is the sum of the shares of the
+current members, the whole that a share is a part of.
 
 Rows are ordered: current members before former ones, the largest share first, then by
 address and position. The head has the first 10 rows, with earned amounts only in the
@@ -173,7 +174,7 @@ If `detail` is set, file `d/{seq}` holds what a click on the line reveals:
 | Kind | Detail |
 |---|---|
 | split created or updated | `SplitChange`: members added, with share and position, and removed |
-| distribution | `Distribution`: each recipient and amount |
+| distribution, waterfall payout | `Distribution`: each recipient and amount |
 | withdrawal, pass-through funds | `Amounts`: all tokens and amounts, when there are more than four |
 | diversifier funds swapped | `Swaps`: each swap |
 | wallet calls executed | `Calls`: each call |

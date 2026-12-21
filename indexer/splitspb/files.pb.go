@@ -360,8 +360,10 @@ const (
 	EventKind_EVENT_KIND_DISTRIBUTOR_FEE_UPDATED EventKind = 4
 	// Split's log. flag: paused.
 	EventKind_EVENT_KIND_DISTRIBUTION_PAUSED EventKind = 5
-	// Split's log. amounts[0]: token and amount distributed; party: the
-	// distributor; count: recipients. Detail: Distribution.
+	// Split's log. amounts[0]: token and amount distributed, the
+	// distributor's fee included; amounts[1]: the same token and that fee,
+	// if a fee was paid; party: the distributor; count: recipients. Detail:
+	// Distribution, without the distributor.
 	EventKind_EVENT_KIND_DISTRIBUTION EventKind = 6
 	// Recipient's log. contract: the split; amounts[0]: what it received.
 	EventKind_EVENT_KIND_DISTRIBUTION_RECEIVED EventKind = 7
@@ -400,7 +402,7 @@ const (
 	// Log of a tranche's recipient. contract: the module.
 	EventKind_EVENT_KIND_WATERFALL_RECIPIENT_ADDED EventKind = 31
 	// Module's log. amounts[0]: the module's token and the amount paid out;
-	// count: recipients paid.
+	// count: recipients paid. Detail: Distribution.
 	EventKind_EVENT_KIND_WATERFALL_FUNDS EventKind = 32
 	// Log of a paid recipient. contract: the module; amounts[0].
 	EventKind_EVENT_KIND_WATERFALL_FUNDS_RECEIVED EventKind = 33
@@ -1491,6 +1493,8 @@ type Members struct {
 	Pages uint32 `protobuf:"varint,2,opt,name=pages,proto3" json:"pages,omitempty"`
 	// Number of entries including former members.
 	Entries uint32 `protobuf:"varint,3,opt,name=entries,proto3" json:"entries,omitempty"`
+	// Sum of the shares of the current members: what a share is a part of.
+	TotalShare []byte `protobuf:"bytes,5,opt,name=total_share,json=totalShare,proto3" json:"total_share,omitempty"`
 	// The largest share first, at most 10. Earned amounts are given for the
 	// tokens of the head's totals only.
 	Rows          []*Member `protobuf:"bytes,4,rep,name=rows,proto3" json:"rows,omitempty"`
@@ -1547,6 +1551,13 @@ func (x *Members) GetEntries() uint32 {
 		return x.Entries
 	}
 	return 0
+}
+
+func (x *Members) GetTotalShare() []byte {
+	if x != nil {
+		return x.TotalShare
+	}
+	return nil
 }
 
 func (x *Members) GetRows() []*Member {
@@ -4111,11 +4122,13 @@ const file_splits_v1_files_proto_rawDesc = "" +
 	"\x12withdrawn_negative\x18\t \x01(\bR\x11withdrawnNegative\x12=\n" +
 	"\x1bsplit_main_balance_negative\x18\n" +
 	" \x01(\bR\x18splitMainBalanceNegative\x12<\n" +
-	"\x1awarehouse_balance_negative\x18\v \x01(\bR\x18warehouseBalanceNegative\"v\n" +
+	"\x1awarehouse_balance_negative\x18\v \x01(\bR\x18warehouseBalanceNegative\"\x97\x01\n" +
 	"\aMembers\x12\x14\n" +
 	"\x05count\x18\x01 \x01(\rR\x05count\x12\x14\n" +
 	"\x05pages\x18\x02 \x01(\rR\x05pages\x12\x18\n" +
-	"\aentries\x18\x03 \x01(\rR\aentries\x12%\n" +
+	"\aentries\x18\x03 \x01(\rR\aentries\x12\x1f\n" +
+	"\vtotal_share\x18\x05 \x01(\fR\n" +
+	"totalShare\x12%\n" +
 	"\x04rows\x18\x04 \x03(\v2\x11.splits.v1.MemberR\x04rows\"\xc2\x01\n" +
 	"\x06Member\x12\x18\n" +
 	"\aaddress\x18\x01 \x01(\fR\aaddress\x12*\n" +

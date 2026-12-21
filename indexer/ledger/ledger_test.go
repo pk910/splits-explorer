@@ -568,6 +568,7 @@ func TestMembers(t *testing.T) {
 
 	head = readHead(t, store)
 	assert.Equal(t, uint32(8), head.GetMembers().GetCount())
+	assert.Equal(t, amount(3+4+5+6+7+8+9+10), head.GetMembers().GetTotalShare(), "of the current members")
 	assert.Equal(t, uint32(9), head.GetMembers().GetEntries())
 	assert.Zero(t, head.GetMembers().GetPages())
 

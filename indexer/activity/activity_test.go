@@ -84,8 +84,9 @@ func TestDistribution(t *testing.T) {
 	assert.Equal(t, addr(3), line.GetParty())
 	assert.Equal(t, splitspb.AccountType_ACCOUNT_TYPE_USER, line.GetPartyType())
 	assert.Equal(t, uint32(2), line.GetCount())
-	require.Len(t, line.GetAmounts(), 1)
+	require.Len(t, line.GetAmounts(), 2)
 	assert.Equal(t, amount(1000), line.GetAmounts()[0].GetAmount())
+	assert.Equal(t, amount(10), line.GetAmounts()[1].GetAmount(), "the distributor's fee")
 	assert.Equal(t, addr(90), resolver.tokens[line.GetAmounts()[0].GetToken()])
 
 	payments := detail.GetDistribution().GetPayments()
@@ -256,9 +257,15 @@ func TestValuesFromTheUpstreamEvent(t *testing.T) {
 
 	waterfall.Token = addr(93)
 
-	line, _, err = Line(waterfall, newTable())
+	waterfall.Children = []*Event{
+		{Type: ReceiveWaterfallFunds, Account: addr(2), Data: map[string]string{"token": hexAddr(93), "amount": "5"}},
+	}
+
+	line, detail, err = Line(link(waterfall), newTable())
 	require.NoError(t, err)
 	assert.Equal(t, amount(5), line.GetAmounts()[0].GetAmount())
+	assert.Equal(t, uint32(1), line.GetCount())
+	assert.Equal(t, addr(2), detail.GetDistribution().GetPayments()[0].GetRecipient())
 }
 
 func TestSwapsAndCalls(t *testing.T) {

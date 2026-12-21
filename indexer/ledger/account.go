@@ -205,6 +205,7 @@ func (a *Account) adoptHead(head *splitspb.Head) error {
 		count:   head.GetMembers().GetCount(),
 		pages:   head.GetMembers().GetPages(),
 		entries: head.GetMembers().GetEntries(),
+		total:   head.GetMembers().GetTotalShare(),
 	}
 
 	a.members.rows = head.GetMembers().GetRows()

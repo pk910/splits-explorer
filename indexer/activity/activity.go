@@ -442,11 +442,13 @@ func (b *builder) splitChange() *splitspb.Detail {
 	return &splitspb.Detail{Body: &splitspb.Detail_SplitChange{SplitChange: change}}
 }
 
-func (b *builder) distribution() *splitspb.Detail {
+// payments lists what the events of one type that derive from this one
+// say their addresses received.
+func (b *builder) payments(received Type) *splitspb.Detail {
 	payments := &splitspb.Distribution{}
 
 	for _, derived := range b.event.Children {
-		if derived.Type != ReceiveDistribution {
+		if derived.Type != received {
 			continue
 		}
 
@@ -602,7 +604,16 @@ func (b *builder) fill() *splitspb.Detail {
 		b.tokenAmount(event, "token", "amount")
 		b.party(b.address(event, "distributor"))
 
-		return b.distribution()
+		// The fee is what the distributor's own event says it received.
+		for _, derived := range event.Children {
+			if derived.Type == DistributeDistribution {
+				b.tokenAmount(derived, "token", "amount")
+
+				break
+			}
+		}
+
+		return b.payments(ReceiveDistribution)
 	case ReceiveDistribution, DistributeDistribution, ReceiveWaterfallFunds:
 		b.tokenAmount(event, "token", "amount")
 	case Withdrawal:
@@ -634,7 +645,8 @@ func (b *builder) fill() *splitspb.Detail {
 		}
 
 		b.amount(event.Token, b.number(event, "amount"))
-		line.Count = count(event, ReceiveWaterfallFunds)
+
+		return b.payments(ReceiveWaterfallFunds)
 	case RecoverNonWaterfallFunds:
 		b.tokenAmount(event, "nonWaterfallToken", "amount")
 		b.party(child(event, ReceiveNonWaterfallFunds))

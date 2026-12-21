@@ -94,8 +94,10 @@ enum EventKind {
   EVENT_KIND_DISTRIBUTOR_FEE_UPDATED = 4;
   // Split's log. flag: paused.
   EVENT_KIND_DISTRIBUTION_PAUSED = 5;
-  // Split's log. amounts[0]: token and amount distributed; party: the
-  // distributor; count: recipients. Detail: Distribution.
+  // Split's log. amounts[0]: token and amount distributed, the
+  // distributor's fee included; amounts[1]: the same token and that fee,
+  // if a fee was paid; party: the distributor; count: recipients. Detail:
+  // Distribution, without the distributor.
   EVENT_KIND_DISTRIBUTION = 6;
   // Recipient's log. contract: the split; amounts[0]: what it received.
   EVENT_KIND_DISTRIBUTION_RECEIVED = 7;
@@ -136,7 +138,7 @@ enum EventKind {
   // Log of a tranche's recipient. contract: the module.
   EVENT_KIND_WATERFALL_RECIPIENT_ADDED = 31;
   // Module's log. amounts[0]: the module's token and the amount paid out;
-  // count: recipients paid.
+  // count: recipients paid. Detail: Distribution.
   EVENT_KIND_WATERFALL_FUNDS = 32;
   // Log of a paid recipient. contract: the module; amounts[0].
   EVENT_KIND_WATERFALL_FUNDS_RECEIVED = 33;
@@ -365,6 +367,8 @@ message Members {
   uint32 pages = 2;
   // Number of entries including former members.
   uint32 entries = 3;
+  // Sum of the shares of the current members: what a share is a part of.
+  bytes total_share = 5;
   // The largest share first, at most 10. Earned amounts are given for the
   // tokens of the head's totals only.
   repeated Member rows = 4;

@@ -18,6 +18,8 @@ import (
 // files hold all of them.
 type members struct {
 	count, pages, entries uint32
+	// total is the sum of the shares of the current members.
+	total []byte
 	// rows: all entries once loaded, the head's before.
 	rows   []*splitspb.Member
 	loaded bool
@@ -73,17 +75,24 @@ func (a *Account) Members(ctx context.Context) ([]*splitspb.Member, error) {
 	return a.members.rows, nil
 }
 
+// TotalShare returns the sum of the shares of the current members.
+func (a *Account) TotalShare() []byte { return a.members.total }
+
 // MemberCount returns the number of current members.
 func (a *Account) MemberCount() uint32 { return a.members.count }
 
 func (a *Account) membersChanged() {
 	a.members.count = 0
+	total := new(big.Int)
 
 	for _, member := range a.members.rows {
 		if !member.GetFormer() {
 			a.members.count++
+			total.Add(total, new(big.Int).SetBytes(member.GetShare()))
 		}
 	}
+
+	a.members.total = total.Bytes()
 
 	a.members.entries = uint32(len(a.members.rows))
 	a.members.dirty = true
