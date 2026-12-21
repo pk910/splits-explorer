@@ -4,7 +4,7 @@
 // shown on hovering an address reads one object. Exits with 1 otherwise.
 //
 //   node tools/request-budget.mjs [--url http://127.0.0.1:4173] [--budget 10]
-//                                 [--seconds 12] [address ...]
+//                                 [--seconds 12] [address[@chainId] ...]
 //
 // Counted per page: requests to /v1/ (the store), and requests for
 // /accounts/<address>/index.txt, which is what a link prefetch asks for.
@@ -13,14 +13,21 @@ import { parseArgs } from 'node:util'
 
 import { launch } from './lib/cdp.mjs'
 
-// The pages the budget is checked on, all on Ethereum. Each is the heavy
-// case of its kind.
+// The pages the budget is checked on: label, address and, where it is not
+// Ethereum, the chain id. Each is the heavy case of its kind.
 const DEFAULT_PAGES = [
   ['split, 173 recipients', '0xd982477216daDD4C258094B071b49D17b6271d66'],
+  // A wallet that passes on to the split above.
+  ['pass-through wallet', '0x2e1a2823b6e65e6ac46bad6e0cc4096976fc265e'],
+  // The address with the most relations of all: recipient of 63,933 splits
+  // on Base, its relations spread over about 32 sealed chunks.
   [
-    'user with about 170 relations',
-    '0x2e1a2823b6e65e6ac46bad6e0cc4096976fc265e',
+    'address in 63,933 splits',
+    '0x735a2ea69997e668dd0f4b2a30ffa9f01e045072',
+    8453,
   ],
+  // A user who receives from 139 contracts, on Optimism.
+  ['user, 139 relations', '0x57ab1bb893577b2e3f91f979855ec6d913d643ef', 10],
   ['vesting module', '0xfb00006fffa6397355d7eff95ec834242ae5f638'],
   ['liquid split', '0x8427e46826a520b1264B55f31fCB5DDFDc31E349'],
   ['waterfall', '0x517560ec5241836e57eeedd7b7281121957d2878'],
@@ -45,7 +52,11 @@ const { values: options, positionals } = parseArgs({
 const budget = Number(options.budget)
 const pages =
   positionals.length > 0
-    ? positionals.map((address) => ['account', address])
+    ? positionals.map((entry) => {
+        // An address, or address@chainId.
+        const [address, chainId] = entry.split('@')
+        return ['account', address, chainId && Number(chainId)]
+      })
     : DEFAULT_PAGES
 
 const page = await launch(options.profile)
@@ -94,10 +105,12 @@ const hoverAnAccountLink = async (ownAddress) => {
 }
 
 let failed = false
-for (const [label, address] of pages) {
+for (const [label, address, chainId] of pages) {
   store = []
   prefetches = 0
-  await page.goto(`${options.url}/accounts/${address}/`)
+  await page.goto(
+    `${options.url}/accounts/${address}/${chainId ? `?chainId=${chainId}` : ''}`,
+  )
   await page.sleep(Number(options.seconds) * 1000)
 
   const loaded = store.length
