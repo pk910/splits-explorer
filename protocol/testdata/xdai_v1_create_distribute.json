@@ -1,0 +1,483 @@
+{
+ "description": "Splits v1 on Gnosis: a split is created and distributed twice by a third party (distributor fee).",
+ "chain": "xdai",
+ "chainId": 100,
+ "features": [
+  "splits-v2",
+  "splits-v2-1",
+  "splits-v2-2"
+ ],
+ "contracts": {
+  "SplitMain": "0x2ed6c4b5da6378c7897ac67ba9e43102feb694ee",
+  "SplitsWarehouse": "0x8fb66f38cf86a3d5e8768f8f1754a24a6c661fb8",
+  "PullSplitFactory": "0x80f1b766817d04870f115febbccadf8dbf75e017",
+  "PushSplitFactory": "0xadc87646f736d6a82e9a6539cddc488b2aa07f38",
+  "PullSplitFactoryV2o1": "0x5cba88d55cec83cad5a105ad40c8c9af20be21d1",
+  "PushSplitFactoryV2o1": "0xdc6259e13ec0621e6f19026b2e49d846525548ed",
+  "PullSplitFactoryV2o2": "0x6b9118074ab15142d7524e8c4ea8f62a3bdb98f1",
+  "PushSplitFactoryV2o2": "0x8e8eb0cc6ae34a38b67d5cf91aca38f60bc3ecf4"
+ },
+ "tracked": {},
+ "logs": [
+  {
+   "address": "0x2ed6c4b5da6378c7897ac67ba9e43102feb694ee",
+   "topics": [
+    "0xd2bcf51a5767c814cfe0266a99141f75a32103bbf8c400fbc1ac0c3b73ce25e8",
+    "0x0000000000000000000000001c651733b248146ff34555f945bb9f6131457800"
+   ],
+   "data": "0x000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000001400000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000050000000000000000000000007ce7390c41ce3416c4a0a297761c71763d89ca3b000000000000000000000000bbf38434fa6a3ff67611b616739e794a7da764ff000000000000000000000000c4485b4f6699661844c6e54cae7513a6d25575aa000000000000000000000000de5ae4de36c966747ea7df13bd9589642e2b1d0d000000000000000000000000e0cd50ae100b3e7399671ece94567c4a0bac7cc900000000000000000000000000000000000000000000000000000000000000050000000000000000000000000000000000000000000000000000000000036ee80000000000000000000000000000000000000000000000000000000000036ee80000000000000000000000000000000000000000000000000000000000036ee800000000000000000000000000000000000000000000000000000000000186a00000000000000000000000000000000000000000000000000000000000036ee8",
+   "blockNumber": 37203442,
+   "timestamp": 1732541610,
+   "transactionHash": "0x237b9981308d5b994ef8403cddf315c1d96d51a4c880bfc710438bf1045201cb",
+   "transactionIndex": 1,
+   "logIndex": 0
+  },
+  {
+   "address": "0x2ed6c4b5da6378c7897ac67ba9e43102feb694ee",
+   "topics": [
+    "0xb5ee5dc3d2c31a019bbf2c787e0e9c97971c96aceea1c38c12fc8fd25c536d46",
+    "0x0000000000000000000000001c651733b248146ff34555f945bb9f6131457800",
+    "0x0000000000000000000000009c58bacc331c9aa871afd802db6379a98e80cedb",
+    "0x00000000000000000000000080a6b0a74e6ad686811765bb6d37fedb0efddb61"
+   ],
+   "data": "0x000000000000000000000000000000000000000000000001751e532d0779db1f",
+   "blockNumber": 48974025,
+   "timestamp": 1793127695,
+   "transactionHash": "0x0c690ea7b68f5fcf16df4c9dd79775e787a394a224bd105772fac7078e6a4e29",
+   "transactionIndex": 24,
+   "logIndex": 80
+  },
+  {
+   "address": "0x2ed6c4b5da6378c7897ac67ba9e43102feb694ee",
+   "topics": [
+    "0x87c3ca0a87d9b82033e4bc55e6d30621f8d7e0c9d8ca7988edfde8932787b77b",
+    "0x0000000000000000000000001c651733b248146ff34555f945bb9f6131457800",
+    "0x00000000000000000000000080a6b0a74e6ad686811765bb6d37fedb0efddb61"
+   ],
+   "data": "0x000000000000000000000000000000000000000000000006367b8f32568d7b53",
+   "blockNumber": 48974036,
+   "timestamp": 1793127750,
+   "transactionHash": "0xfb1f193417705e007f8b8c14e00dfe4a3d55c67a405e8a335395ff3633696604",
+   "transactionIndex": 20,
+   "logIndex": 78
+  }
+ ],
+ "expect": {
+  "events": [
+   {
+    "id": "add-sse-0x237b9981308d5b994ef8403cddf315c1d96d51a4c880bfc710438bf1045201cb-0-0x7ce7390c41ce3416c4a0a297761c71763d89ca3b-0",
+    "type": "recipientAddedEvent",
+    "account": "0x7ce7390c41ce3416c4a0a297761c71763d89ca3b",
+    "block": 37203442,
+    "timestamp": 1732541610,
+    "logIndex": 0,
+    "upstreamAccount": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "upstreamEventId": "sse-0x237b9981308d5b994ef8403cddf315c1d96d51a4c880bfc710438bf1045201cb-0",
+    "transaction": "0x237b9981308d5b994ef8403cddf315c1d96d51a4c880bfc710438bf1045201cb",
+    "data": "{\"ownership\":\"225000\",\"totalAllocation\":\"1000000\",\"idx\":\"0\"}"
+   },
+   {
+    "id": "add-sse-0x237b9981308d5b994ef8403cddf315c1d96d51a4c880bfc710438bf1045201cb-0-0xbbf38434fa6a3ff67611b616739e794a7da764ff-1",
+    "type": "recipientAddedEvent",
+    "account": "0xbbf38434fa6a3ff67611b616739e794a7da764ff",
+    "block": 37203442,
+    "timestamp": 1732541610,
+    "logIndex": 0,
+    "upstreamAccount": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "upstreamEventId": "sse-0x237b9981308d5b994ef8403cddf315c1d96d51a4c880bfc710438bf1045201cb-0",
+    "transaction": "0x237b9981308d5b994ef8403cddf315c1d96d51a4c880bfc710438bf1045201cb",
+    "data": "{\"ownership\":\"225000\",\"totalAllocation\":\"1000000\",\"idx\":\"1\"}"
+   },
+   {
+    "id": "add-sse-0x237b9981308d5b994ef8403cddf315c1d96d51a4c880bfc710438bf1045201cb-0-0xc4485b4f6699661844c6e54cae7513a6d25575aa-2",
+    "type": "recipientAddedEvent",
+    "account": "0xc4485b4f6699661844c6e54cae7513a6d25575aa",
+    "block": 37203442,
+    "timestamp": 1732541610,
+    "logIndex": 0,
+    "upstreamAccount": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "upstreamEventId": "sse-0x237b9981308d5b994ef8403cddf315c1d96d51a4c880bfc710438bf1045201cb-0",
+    "transaction": "0x237b9981308d5b994ef8403cddf315c1d96d51a4c880bfc710438bf1045201cb",
+    "data": "{\"ownership\":\"225000\",\"totalAllocation\":\"1000000\",\"idx\":\"2\"}"
+   },
+   {
+    "id": "add-sse-0x237b9981308d5b994ef8403cddf315c1d96d51a4c880bfc710438bf1045201cb-0-0xde5ae4de36c966747ea7df13bd9589642e2b1d0d-3",
+    "type": "recipientAddedEvent",
+    "account": "0xde5ae4de36c966747ea7df13bd9589642e2b1d0d",
+    "block": 37203442,
+    "timestamp": 1732541610,
+    "logIndex": 0,
+    "upstreamAccount": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "upstreamEventId": "sse-0x237b9981308d5b994ef8403cddf315c1d96d51a4c880bfc710438bf1045201cb-0",
+    "transaction": "0x237b9981308d5b994ef8403cddf315c1d96d51a4c880bfc710438bf1045201cb",
+    "data": "{\"ownership\":\"100000\",\"totalAllocation\":\"1000000\",\"idx\":\"3\"}"
+   },
+   {
+    "id": "add-sse-0x237b9981308d5b994ef8403cddf315c1d96d51a4c880bfc710438bf1045201cb-0-0xe0cd50ae100b3e7399671ece94567c4a0bac7cc9-4",
+    "type": "recipientAddedEvent",
+    "account": "0xe0cd50ae100b3e7399671ece94567c4a0bac7cc9",
+    "block": 37203442,
+    "timestamp": 1732541610,
+    "logIndex": 0,
+    "upstreamAccount": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "upstreamEventId": "sse-0x237b9981308d5b994ef8403cddf315c1d96d51a4c880bfc710438bf1045201cb-0",
+    "transaction": "0x237b9981308d5b994ef8403cddf315c1d96d51a4c880bfc710438bf1045201cb",
+    "data": "{\"ownership\":\"225000\",\"totalAllocation\":\"1000000\",\"idx\":\"4\"}"
+   },
+   {
+    "id": "sse-0x237b9981308d5b994ef8403cddf315c1d96d51a4c880bfc710438bf1045201cb-0",
+    "type": "setSplitEvent",
+    "account": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "block": 37203442,
+    "timestamp": 1732541610,
+    "logIndex": 0,
+    "upstreamAccount": null,
+    "upstreamEventId": null,
+    "transaction": "0x237b9981308d5b994ef8403cddf315c1d96d51a4c880bfc710438bf1045201cb",
+    "data": "{\"type\":\"create\"}"
+   },
+   {
+    "id": "d-de-0x0c690ea7b68f5fcf16df4c9dd79775e787a394a224bd105772fac7078e6a4e29-80-0x80a6b0a74e6ad686811765bb6d37fedb0efddb61",
+    "type": "distributeDistributionEvent",
+    "account": "0x80a6b0a74e6ad686811765bb6d37fedb0efddb61",
+    "block": 48974025,
+    "timestamp": 1793127695,
+    "logIndex": 80,
+    "upstreamAccount": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "upstreamEventId": "de-0x0c690ea7b68f5fcf16df4c9dd79775e787a394a224bd105772fac7078e6a4e29-80",
+    "transaction": "0x0c690ea7b68f5fcf16df4c9dd79775e787a394a224bd105772fac7078e6a4e29",
+    "data": "{\"token\":\"0x9c58bacc331c9aa871afd802db6379a98e80cedb\",\"amount\":\"26886018278312\"}"
+   },
+   {
+    "id": "de-0x0c690ea7b68f5fcf16df4c9dd79775e787a394a224bd105772fac7078e6a4e29-80",
+    "type": "distributionEvent",
+    "account": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "block": 48974025,
+    "timestamp": 1793127695,
+    "logIndex": 80,
+    "upstreamAccount": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "upstreamEventId": null,
+    "transaction": "0x0c690ea7b68f5fcf16df4c9dd79775e787a394a224bd105772fac7078e6a4e29",
+    "data": "{\"token\":\"0x9c58bacc331c9aa871afd802db6379a98e80cedb\",\"amount\":\"26886018278312499999\",\"distributor\":\"0x80a6b0a74e6ad686811765bb6d37fedb0efddb61\"}"
+   },
+   {
+    "id": "rec-de-0x0c690ea7b68f5fcf16df4c9dd79775e787a394a224bd105772fac7078e6a4e29-80-0x7ce7390c41ce3416c4a0a297761c71763d89ca3b",
+    "type": "receiveDistributionEvent",
+    "account": "0x7ce7390c41ce3416c4a0a297761c71763d89ca3b",
+    "block": 48974025,
+    "timestamp": 1793127695,
+    "logIndex": 80,
+    "upstreamAccount": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "upstreamEventId": "de-0x0c690ea7b68f5fcf16df4c9dd79775e787a394a224bd105772fac7078e6a4e29-80",
+    "transaction": "0x0c690ea7b68f5fcf16df4c9dd79775e787a394a224bd105772fac7078e6a4e29",
+    "data": "{\"token\":\"0x9c58bacc331c9aa871afd802db6379a98e80cedb\",\"amount\":\"6049348063266199879\"}"
+   },
+   {
+    "id": "rec-de-0x0c690ea7b68f5fcf16df4c9dd79775e787a394a224bd105772fac7078e6a4e29-80-0xbbf38434fa6a3ff67611b616739e794a7da764ff",
+    "type": "receiveDistributionEvent",
+    "account": "0xbbf38434fa6a3ff67611b616739e794a7da764ff",
+    "block": 48974025,
+    "timestamp": 1793127695,
+    "logIndex": 80,
+    "upstreamAccount": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "upstreamEventId": "de-0x0c690ea7b68f5fcf16df4c9dd79775e787a394a224bd105772fac7078e6a4e29-80",
+    "transaction": "0x0c690ea7b68f5fcf16df4c9dd79775e787a394a224bd105772fac7078e6a4e29",
+    "data": "{\"token\":\"0x9c58bacc331c9aa871afd802db6379a98e80cedb\",\"amount\":\"6049348063266199879\"}"
+   },
+   {
+    "id": "rec-de-0x0c690ea7b68f5fcf16df4c9dd79775e787a394a224bd105772fac7078e6a4e29-80-0xc4485b4f6699661844c6e54cae7513a6d25575aa",
+    "type": "receiveDistributionEvent",
+    "account": "0xc4485b4f6699661844c6e54cae7513a6d25575aa",
+    "block": 48974025,
+    "timestamp": 1793127695,
+    "logIndex": 80,
+    "upstreamAccount": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "upstreamEventId": "de-0x0c690ea7b68f5fcf16df4c9dd79775e787a394a224bd105772fac7078e6a4e29-80",
+    "transaction": "0x0c690ea7b68f5fcf16df4c9dd79775e787a394a224bd105772fac7078e6a4e29",
+    "data": "{\"token\":\"0x9c58bacc331c9aa871afd802db6379a98e80cedb\",\"amount\":\"6049348063266199879\"}"
+   },
+   {
+    "id": "rec-de-0x0c690ea7b68f5fcf16df4c9dd79775e787a394a224bd105772fac7078e6a4e29-80-0xde5ae4de36c966747ea7df13bd9589642e2b1d0d",
+    "type": "receiveDistributionEvent",
+    "account": "0xde5ae4de36c966747ea7df13bd9589642e2b1d0d",
+    "block": 48974025,
+    "timestamp": 1793127695,
+    "logIndex": 80,
+    "upstreamAccount": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "upstreamEventId": "de-0x0c690ea7b68f5fcf16df4c9dd79775e787a394a224bd105772fac7078e6a4e29-80",
+    "transaction": "0x0c690ea7b68f5fcf16df4c9dd79775e787a394a224bd105772fac7078e6a4e29",
+    "data": "{\"token\":\"0x9c58bacc331c9aa871afd802db6379a98e80cedb\",\"amount\":\"2688599139229422168\"}"
+   },
+   {
+    "id": "rec-de-0x0c690ea7b68f5fcf16df4c9dd79775e787a394a224bd105772fac7078e6a4e29-80-0xe0cd50ae100b3e7399671ece94567c4a0bac7cc9",
+    "type": "receiveDistributionEvent",
+    "account": "0xe0cd50ae100b3e7399671ece94567c4a0bac7cc9",
+    "block": 48974025,
+    "timestamp": 1793127695,
+    "logIndex": 80,
+    "upstreamAccount": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "upstreamEventId": "de-0x0c690ea7b68f5fcf16df4c9dd79775e787a394a224bd105772fac7078e6a4e29-80",
+    "transaction": "0x0c690ea7b68f5fcf16df4c9dd79775e787a394a224bd105772fac7078e6a4e29",
+    "data": "{\"token\":\"0x9c58bacc331c9aa871afd802db6379a98e80cedb\",\"amount\":\"6049348063266199879\"}"
+   },
+   {
+    "id": "d-de-0xfb1f193417705e007f8b8c14e00dfe4a3d55c67a405e8a335395ff3633696604-78-0x80a6b0a74e6ad686811765bb6d37fedb0efddb61",
+    "type": "distributeDistributionEvent",
+    "account": "0x80a6b0a74e6ad686811765bb6d37fedb0efddb61",
+    "block": 48974036,
+    "timestamp": 1793127750,
+    "logIndex": 78,
+    "upstreamAccount": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "upstreamEventId": "de-0xfb1f193417705e007f8b8c14e00dfe4a3d55c67a405e8a335395ff3633696604-78",
+    "transaction": "0xfb1f193417705e007f8b8c14e00dfe4a3d55c67a405e8a335395ff3633696604",
+    "data": "{\"token\":\"0x0000000000000000000000000000000000000000\",\"amount\":\"114606353388804\"}"
+   },
+   {
+    "id": "de-0xfb1f193417705e007f8b8c14e00dfe4a3d55c67a405e8a335395ff3633696604-78",
+    "type": "distributionEvent",
+    "account": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "block": 48974036,
+    "timestamp": 1793127750,
+    "logIndex": 78,
+    "upstreamAccount": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "upstreamEventId": null,
+    "transaction": "0xfb1f193417705e007f8b8c14e00dfe4a3d55c67a405e8a335395ff3633696604",
+    "data": "{\"token\":\"0x0000000000000000000000000000000000000000\",\"amount\":\"114606353388804078419\",\"distributor\":\"0x80a6b0a74e6ad686811765bb6d37fedb0efddb61\"}"
+   },
+   {
+    "id": "rec-de-0xfb1f193417705e007f8b8c14e00dfe4a3d55c67a405e8a335395ff3633696604-78-0x7ce7390c41ce3416c4a0a297761c71763d89ca3b",
+    "type": "receiveDistributionEvent",
+    "account": "0x7ce7390c41ce3416c4a0a297761c71763d89ca3b",
+    "block": 48974036,
+    "timestamp": 1793127750,
+    "logIndex": 78,
+    "upstreamAccount": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "upstreamEventId": "de-0xfb1f193417705e007f8b8c14e00dfe4a3d55c67a405e8a335395ff3633696604-78",
+    "transaction": "0xfb1f193417705e007f8b8c14e00dfe4a3d55c67a405e8a335395ff3633696604",
+    "data": "{\"token\":\"0x0000000000000000000000000000000000000000\",\"amount\":\"25786403726051405163\"}"
+   },
+   {
+    "id": "rec-de-0xfb1f193417705e007f8b8c14e00dfe4a3d55c67a405e8a335395ff3633696604-78-0xbbf38434fa6a3ff67611b616739e794a7da764ff",
+    "type": "receiveDistributionEvent",
+    "account": "0xbbf38434fa6a3ff67611b616739e794a7da764ff",
+    "block": 48974036,
+    "timestamp": 1793127750,
+    "logIndex": 78,
+    "upstreamAccount": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "upstreamEventId": "de-0xfb1f193417705e007f8b8c14e00dfe4a3d55c67a405e8a335395ff3633696604-78",
+    "transaction": "0xfb1f193417705e007f8b8c14e00dfe4a3d55c67a405e8a335395ff3633696604",
+    "data": "{\"token\":\"0x0000000000000000000000000000000000000000\",\"amount\":\"25786403726051405163\"}"
+   },
+   {
+    "id": "rec-de-0xfb1f193417705e007f8b8c14e00dfe4a3d55c67a405e8a335395ff3633696604-78-0xc4485b4f6699661844c6e54cae7513a6d25575aa",
+    "type": "receiveDistributionEvent",
+    "account": "0xc4485b4f6699661844c6e54cae7513a6d25575aa",
+    "block": 48974036,
+    "timestamp": 1793127750,
+    "logIndex": 78,
+    "upstreamAccount": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "upstreamEventId": "de-0xfb1f193417705e007f8b8c14e00dfe4a3d55c67a405e8a335395ff3633696604-78",
+    "transaction": "0xfb1f193417705e007f8b8c14e00dfe4a3d55c67a405e8a335395ff3633696604",
+    "data": "{\"token\":\"0x0000000000000000000000000000000000000000\",\"amount\":\"25786403726051405163\"}"
+   },
+   {
+    "id": "rec-de-0xfb1f193417705e007f8b8c14e00dfe4a3d55c67a405e8a335395ff3633696604-78-0xde5ae4de36c966747ea7df13bd9589642e2b1d0d",
+    "type": "receiveDistributionEvent",
+    "account": "0xde5ae4de36c966747ea7df13bd9589642e2b1d0d",
+    "block": 48974036,
+    "timestamp": 1793127750,
+    "logIndex": 78,
+    "upstreamAccount": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "upstreamEventId": "de-0xfb1f193417705e007f8b8c14e00dfe4a3d55c67a405e8a335395ff3633696604-78",
+    "transaction": "0xfb1f193417705e007f8b8c14e00dfe4a3d55c67a405e8a335395ff3633696604",
+    "data": "{\"token\":\"0x0000000000000000000000000000000000000000\",\"amount\":\"11460623878245068961\"}"
+   },
+   {
+    "id": "rec-de-0xfb1f193417705e007f8b8c14e00dfe4a3d55c67a405e8a335395ff3633696604-78-0xe0cd50ae100b3e7399671ece94567c4a0bac7cc9",
+    "type": "receiveDistributionEvent",
+    "account": "0xe0cd50ae100b3e7399671ece94567c4a0bac7cc9",
+    "block": 48974036,
+    "timestamp": 1793127750,
+    "logIndex": 78,
+    "upstreamAccount": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "upstreamEventId": "de-0xfb1f193417705e007f8b8c14e00dfe4a3d55c67a405e8a335395ff3633696604-78",
+    "transaction": "0xfb1f193417705e007f8b8c14e00dfe4a3d55c67a405e8a335395ff3633696604",
+    "data": "{\"token\":\"0x0000000000000000000000000000000000000000\",\"amount\":\"25786403726051405163\"}"
+   }
+  ],
+  "accounts": [
+   {
+    "id": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "type": "split",
+    "createdBlock": 37203442,
+    "latestBlock": 48974036,
+    "latestActivity": 1793127750
+   }
+  ],
+  "splits": [
+   {
+    "id": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "block": 37203442,
+    "parent": null,
+    "controller": "0x0000000000000000000000000000000000000000",
+    "distributorFee": "1",
+    "newPotentialController": "0x0000000000000000000000000000000000000000",
+    "paused": false,
+    "direction": "pull",
+    "creator": "0x0000000000000000000000000000000000000000",
+    "salt": null
+   }
+  ],
+  "recipients": [
+   {
+    "split": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "account": "0x7ce7390c41ce3416c4a0a297761c71763d89ca3b",
+    "idx": 0,
+    "ownership": "225000",
+    "block": 37203442
+   },
+   {
+    "split": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "account": "0xbbf38434fa6a3ff67611b616739e794a7da764ff",
+    "idx": 1,
+    "ownership": "225000",
+    "block": 37203442
+   },
+   {
+    "split": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "account": "0xc4485b4f6699661844c6e54cae7513a6d25575aa",
+    "idx": 2,
+    "ownership": "225000",
+    "block": 37203442
+   },
+   {
+    "split": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "account": "0xde5ae4de36c966747ea7df13bd9589642e2b1d0d",
+    "idx": 3,
+    "ownership": "100000",
+    "block": 37203442
+   },
+   {
+    "split": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "account": "0xe0cd50ae100b3e7399671ece94567c4a0bac7cc9",
+    "idx": 4,
+    "ownership": "225000",
+    "block": 37203442
+   }
+  ],
+  "amounts": [
+   {
+    "table": "contract_account_balances",
+    "account": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "contract": "0x2ed6c4b5da6378c7897ac67ba9e43102feb694ee",
+    "token": "0x0000000000000000000000000000000000000000",
+    "amount": "1"
+   },
+   {
+    "table": "contract_account_balances",
+    "account": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "contract": "0x2ed6c4b5da6378c7897ac67ba9e43102feb694ee",
+    "token": "0x9c58bacc331c9aa871afd802db6379a98e80cedb",
+    "amount": "1"
+   },
+   {
+    "table": "contract_account_earnings",
+    "account": "0x7ce7390c41ce3416c4a0a297761c71763d89ca3b",
+    "contract": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "token": "0x0000000000000000000000000000000000000000",
+    "amount": "25786403726051405163"
+   },
+   {
+    "table": "contract_account_earnings",
+    "account": "0x7ce7390c41ce3416c4a0a297761c71763d89ca3b",
+    "contract": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "token": "0x9c58bacc331c9aa871afd802db6379a98e80cedb",
+    "amount": "6049348063266199879"
+   },
+   {
+    "table": "contract_account_earnings",
+    "account": "0xbbf38434fa6a3ff67611b616739e794a7da764ff",
+    "contract": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "token": "0x0000000000000000000000000000000000000000",
+    "amount": "25786403726051405163"
+   },
+   {
+    "table": "contract_account_earnings",
+    "account": "0xbbf38434fa6a3ff67611b616739e794a7da764ff",
+    "contract": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "token": "0x9c58bacc331c9aa871afd802db6379a98e80cedb",
+    "amount": "6049348063266199879"
+   },
+   {
+    "table": "contract_account_earnings",
+    "account": "0xc4485b4f6699661844c6e54cae7513a6d25575aa",
+    "contract": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "token": "0x0000000000000000000000000000000000000000",
+    "amount": "25786403726051405163"
+   },
+   {
+    "table": "contract_account_earnings",
+    "account": "0xc4485b4f6699661844c6e54cae7513a6d25575aa",
+    "contract": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "token": "0x9c58bacc331c9aa871afd802db6379a98e80cedb",
+    "amount": "6049348063266199879"
+   },
+   {
+    "table": "contract_account_earnings",
+    "account": "0xde5ae4de36c966747ea7df13bd9589642e2b1d0d",
+    "contract": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "token": "0x0000000000000000000000000000000000000000",
+    "amount": "11460623878245068961"
+   },
+   {
+    "table": "contract_account_earnings",
+    "account": "0xde5ae4de36c966747ea7df13bd9589642e2b1d0d",
+    "contract": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "token": "0x9c58bacc331c9aa871afd802db6379a98e80cedb",
+    "amount": "2688599139229422168"
+   },
+   {
+    "table": "contract_account_earnings",
+    "account": "0xe0cd50ae100b3e7399671ece94567c4a0bac7cc9",
+    "contract": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "token": "0x0000000000000000000000000000000000000000",
+    "amount": "25786403726051405163"
+   },
+   {
+    "table": "contract_account_earnings",
+    "account": "0xe0cd50ae100b3e7399671ece94567c4a0bac7cc9",
+    "contract": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "token": "0x9c58bacc331c9aa871afd802db6379a98e80cedb",
+    "amount": "6049348063266199879"
+   },
+   {
+    "table": "contract_account_withdrawals",
+    "account": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "contract": "0x2ed6c4b5da6378c7897ac67ba9e43102feb694ee",
+    "token": "0x0000000000000000000000000000000000000000",
+    "amount": "114606353388804078419"
+   },
+   {
+    "table": "contract_account_withdrawals",
+    "account": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "contract": "0x2ed6c4b5da6378c7897ac67ba9e43102feb694ee",
+    "token": "0x9c58bacc331c9aa871afd802db6379a98e80cedb",
+    "amount": "26886018278312499999"
+   },
+   {
+    "table": "token_distributions",
+    "account": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "contract": null,
+    "token": "0x0000000000000000000000000000000000000000",
+    "amount": "114606353388804078419"
+   },
+   {
+    "table": "token_distributions",
+    "account": "0x1c651733b248146ff34555f945bb9f6131457800",
+    "contract": null,
+    "token": "0x9c58bacc331c9aa871afd802db6379a98e80cedb",
+    "amount": "26886018278312499999"
+   }
+  ]
+ }
+}

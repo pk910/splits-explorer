@@ -1,0 +1,60 @@
+{
+ "description": "SplitsWarehouse on Optimism: an owner updates its withdraw config.",
+ "chain": "optimism",
+ "chainId": 10,
+ "features": [
+  "swapper",
+  "splits-v2",
+  "splits-v2-1",
+  "splits-v2-2"
+ ],
+ "contracts": {
+  "SplitMain": "0x2ed6c4b5da6378c7897ac67ba9e43102feb694ee",
+  "SplitsWarehouse": "0x8fb66f38cf86a3d5e8768f8f1754a24a6c661fb8",
+  "PullSplitFactory": "0x80f1b766817d04870f115febbccadf8dbf75e017",
+  "PushSplitFactory": "0xadc87646f736d6a82e9a6539cddc488b2aa07f38",
+  "PullSplitFactoryV2o1": "0x5cba88d55cec83cad5a105ad40c8c9af20be21d1",
+  "PushSplitFactoryV2o1": "0xdc6259e13ec0621e6f19026b2e49d846525548ed",
+  "PullSplitFactoryV2o2": "0x6b9118074ab15142d7524e8c4ea8f62a3bdb98f1",
+  "PushSplitFactoryV2o2": "0x8e8eb0cc6ae34a38b67d5cf91aca38f60bc3ecf4"
+ },
+ "tracked": {},
+ "logs": [
+  {
+   "address": "0x8fb66f38cf86a3d5e8768f8f1754a24a6c661fb8",
+   "topics": [
+    "0xbc150027ce95c264ad6d257eb2f738f76ce357f3b4a68aaf2d1681ce903cb21c",
+    "0x00000000000000000000000032b6d1ccbfb75aa0d52e036488b169597f0fe3d0"
+   ],
+   "data": "0x00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001",
+   "blockNumber": 125135928,
+   "timestamp": 1725870633,
+   "transactionHash": "0x342a6d79ec3e614bbba337e053344c6938bbd75f0e0470f1436e7e62e3950178",
+   "transactionIndex": 1,
+   "logIndex": 0
+  }
+ ],
+ "expect": {
+  "events": [
+   {
+    "id": "wwce-0x342a6d79ec3e614bbba337e053344c6938bbd75f0e0470f1436e7e62e3950178-0",
+    "type": "warehouseWithdrawConfigUpdateEvent",
+    "account": "0x32b6d1ccbfb75aa0d52e036488b169597f0fe3d0",
+    "block": 125135928,
+    "timestamp": 1725870633,
+    "logIndex": 0,
+    "upstreamAccount": null,
+    "upstreamEventId": null,
+    "transaction": "0x342a6d79ec3e614bbba337e053344c6938bbd75f0e0470f1436e7e62e3950178",
+    "data": "{\"incentive\":\"0\",\"paused\":\"true\"}"
+   }
+  ],
+  "withdrawConfigs": [
+   {
+    "account": "0x32b6d1ccbfb75aa0d52e036488b169597f0fe3d0",
+    "incentive": "0",
+    "paused": true
+   }
+  ]
+ }
+}

@@ -1,0 +1,76 @@
+{
+ "description": "Splits v1 on Gnosis: a recipient withdraws ETH and one token from SplitMain.",
+ "chain": "xdai",
+ "chainId": 100,
+ "features": [
+  "splits-v2",
+  "splits-v2-1",
+  "splits-v2-2"
+ ],
+ "contracts": {
+  "SplitMain": "0x2ed6c4b5da6378c7897ac67ba9e43102feb694ee",
+  "SplitsWarehouse": "0x8fb66f38cf86a3d5e8768f8f1754a24a6c661fb8",
+  "PullSplitFactory": "0x80f1b766817d04870f115febbccadf8dbf75e017",
+  "PushSplitFactory": "0xadc87646f736d6a82e9a6539cddc488b2aa07f38",
+  "PullSplitFactoryV2o1": "0x5cba88d55cec83cad5a105ad40c8c9af20be21d1",
+  "PushSplitFactoryV2o1": "0xdc6259e13ec0621e6f19026b2e49d846525548ed",
+  "PullSplitFactoryV2o2": "0x6b9118074ab15142d7524e8c4ea8f62a3bdb98f1",
+  "PushSplitFactoryV2o2": "0x8e8eb0cc6ae34a38b67d5cf91aca38f60bc3ecf4"
+ },
+ "tracked": {},
+ "logs": [
+  {
+   "address": "0x2ed6c4b5da6378c7897ac67ba9e43102feb694ee",
+   "topics": [
+    "0xa9e30bf144f83390a4fe47562a4e16892108102221c674ff538da0b72a83d174",
+    "0x000000000000000000000000181ebdb03cb4b54f4020622f1b0eacd67a8c63ac"
+   ],
+   "data": "0x0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000006000000000000000000000000000000000000000000000000000000000000000a00000000000000000000000000000000000000000000000000000000000000001000000000000000000000000e91d153e0b41518a2ce8dd3d7944fa863463a97d0000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000033eeebb44c68380000",
+   "blockNumber": 35264497,
+   "timestamp": 1722526070,
+   "transactionHash": "0x9b95756d0081d3e2f78b6fd39c8c9fde118c5871fae46e4d1b035292da05b47a",
+   "transactionIndex": 22,
+   "logIndex": 43
+  }
+ ],
+ "expect": {
+  "events": [
+   {
+    "id": "t-we-0x9b95756d0081d3e2f78b6fd39c8c9fde118c5871fae46e4d1b035292da05b47a-43-0x181ebdb03cb4b54f4020622f1b0eacd67a8c63ac-0x0000000000000000000000000000000000000000",
+    "type": "tokenWithdrawalEvent",
+    "account": "0x181ebdb03cb4b54f4020622f1b0eacd67a8c63ac",
+    "block": 35264497,
+    "timestamp": 1722526070,
+    "logIndex": 43,
+    "upstreamAccount": null,
+    "upstreamEventId": "we-0x9b95756d0081d3e2f78b6fd39c8c9fde118c5871fae46e4d1b035292da05b47a-43-0x181ebdb03cb4b54f4020622f1b0eacd67a8c63ac",
+    "transaction": "0x9b95756d0081d3e2f78b6fd39c8c9fde118c5871fae46e4d1b035292da05b47a",
+    "data": "{\"token\":\"0x0000000000000000000000000000000000000000\",\"amount\":\"0\"}"
+   },
+   {
+    "id": "t-we-0x9b95756d0081d3e2f78b6fd39c8c9fde118c5871fae46e4d1b035292da05b47a-43-0x181ebdb03cb4b54f4020622f1b0eacd67a8c63ac-0xe91d153e0b41518a2ce8dd3d7944fa863463a97d",
+    "type": "tokenWithdrawalEvent",
+    "account": "0x181ebdb03cb4b54f4020622f1b0eacd67a8c63ac",
+    "block": 35264497,
+    "timestamp": 1722526070,
+    "logIndex": 43,
+    "upstreamAccount": null,
+    "upstreamEventId": "we-0x9b95756d0081d3e2f78b6fd39c8c9fde118c5871fae46e4d1b035292da05b47a-43-0x181ebdb03cb4b54f4020622f1b0eacd67a8c63ac",
+    "transaction": "0x9b95756d0081d3e2f78b6fd39c8c9fde118c5871fae46e4d1b035292da05b47a",
+    "data": "{\"token\":\"0xe91d153e0b41518a2ce8dd3d7944fa863463a97d\",\"amount\":\"958000000000000000000\"}"
+   },
+   {
+    "id": "we-0x9b95756d0081d3e2f78b6fd39c8c9fde118c5871fae46e4d1b035292da05b47a-43-0x181ebdb03cb4b54f4020622f1b0eacd67a8c63ac",
+    "type": "withdrawalEvent",
+    "account": "0x181ebdb03cb4b54f4020622f1b0eacd67a8c63ac",
+    "block": 35264497,
+    "timestamp": 1722526070,
+    "logIndex": 43,
+    "upstreamAccount": null,
+    "upstreamEventId": null,
+    "transaction": "0x9b95756d0081d3e2f78b6fd39c8c9fde118c5871fae46e4d1b035292da05b47a",
+    "data": null
+   }
+  ]
+ }
+}

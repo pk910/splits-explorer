@@ -1,0 +1,55 @@
+{
+ "description": "SplitsWarehouse on Sepolia: an ERC-6909 approval.",
+ "chain": "sepolia",
+ "chainId": 11155111,
+ "features": [
+  "swapper",
+  "splits-v2",
+  "splits-v2-1",
+  "splits-v2-2"
+ ],
+ "contracts": {
+  "SplitMain": "0x54e4a6014d36c381fc43b7e24a1492f556139a6f",
+  "SplitsWarehouse": "0x8fb66f38cf86a3d5e8768f8f1754a24a6c661fb8",
+  "PullSplitFactory": "0x80f1b766817d04870f115febbccadf8dbf75e017",
+  "PushSplitFactory": "0xadc87646f736d6a82e9a6539cddc488b2aa07f38",
+  "PullSplitFactoryV2o1": "0x5cba88d55cec83cad5a105ad40c8c9af20be21d1",
+  "PushSplitFactoryV2o1": "0xdc6259e13ec0621e6f19026b2e49d846525548ed",
+  "PullSplitFactoryV2o2": "0x6b9118074ab15142d7524e8c4ea8f62a3bdb98f1",
+  "PushSplitFactoryV2o2": "0x8e8eb0cc6ae34a38b67d5cf91aca38f60bc3ecf4"
+ },
+ "tracked": {},
+ "logs": [
+  {
+   "address": "0x8fb66f38cf86a3d5e8768f8f1754a24a6c661fb8",
+   "topics": [
+    "0xb3fd5071835887567a0671151121894ddccc2842f1d10bedad13e0d17cace9a7",
+    "0x00000000000000000000000018f8b4f6b254964bfced2655458746d1e8212d09",
+    "0x00000000000000000000000018f8b4f6b254964bfced2655458746d1e8212d09",
+    "0x0000000000000000000000000000000000000000000000000000000000000000"
+   ],
+   "data": "0x00000000000000000000000000000000000000000000000000000000000004b0",
+   "blockNumber": 9035243,
+   "timestamp": 1755812508,
+   "transactionHash": "0x62eb25950f522cc7e3d0f460d9f4f73df14d758b816f31f824ff23a3930a6a5b",
+   "transactionIndex": 12,
+   "logIndex": 14
+  }
+ ],
+ "expect": {
+  "events": [
+   {
+    "id": "wae-0x62eb25950f522cc7e3d0f460d9f4f73df14d758b816f31f824ff23a3930a6a5b-14",
+    "type": "warehouseApprovalEvent",
+    "account": "0x18f8b4f6b254964bfced2655458746d1e8212d09",
+    "block": 9035243,
+    "timestamp": 1755812508,
+    "logIndex": 14,
+    "upstreamAccount": null,
+    "upstreamEventId": null,
+    "transaction": "0x62eb25950f522cc7e3d0f460d9f4f73df14d758b816f31f824ff23a3930a6a5b",
+    "data": "{\"owner\":\"0x18f8b4f6b254964bfced2655458746d1e8212d09\",\"spender\":\"0x18f8b4f6b254964bfced2655458746d1e8212d09\",\"amount\":\"1200\"}"
+   }
+  ]
+ }
+}

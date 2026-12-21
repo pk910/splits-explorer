@@ -1,0 +1,132 @@
+{
+ "description": "SplitsWarehouse on Gnosis: a third party withdraws an owner's balance (Withdraw and the Transfer of the burn).",
+ "chain": "xdai",
+ "chainId": 100,
+ "features": [
+  "splits-v2",
+  "splits-v2-1",
+  "splits-v2-2"
+ ],
+ "contracts": {
+  "SplitMain": "0x2ed6c4b5da6378c7897ac67ba9e43102feb694ee",
+  "SplitsWarehouse": "0x8fb66f38cf86a3d5e8768f8f1754a24a6c661fb8",
+  "PullSplitFactory": "0x80f1b766817d04870f115febbccadf8dbf75e017",
+  "PushSplitFactory": "0xadc87646f736d6a82e9a6539cddc488b2aa07f38",
+  "PullSplitFactoryV2o1": "0x5cba88d55cec83cad5a105ad40c8c9af20be21d1",
+  "PushSplitFactoryV2o1": "0xdc6259e13ec0621e6f19026b2e49d846525548ed",
+  "PullSplitFactoryV2o2": "0x6b9118074ab15142d7524e8c4ea8f62a3bdb98f1",
+  "PushSplitFactoryV2o2": "0x8e8eb0cc6ae34a38b67d5cf91aca38f60bc3ecf4"
+ },
+ "tracked": {},
+ "logs": [
+  {
+   "address": "0x8fb66f38cf86a3d5e8768f8f1754a24a6c661fb8",
+   "topics": [
+    "0x1b3d7edb2e9c0b0e7c525b20aaaef0f5940d2ed71663c7d39266ecafac728859",
+    "0x000000000000000000000000195d521d4deb272d668ac956395b6c438c0934cb",
+    "0x000000000000000000000000ba8d5c93e231db68b3ad40b215c549ba916ff983",
+    "0x000000000000000000000000cb444e90d8198415266c6a2724b7900fb12fc56e"
+   ],
+   "data": "0x000000000000000000000000195d521d4deb272d668ac956395b6c438c0934cb000000000000000000000000000000000000000000000000137ecf0241111282",
+   "blockNumber": 39953358,
+   "timestamp": 1746685475,
+   "transactionHash": "0x6a33aadddbe4cfd595604534143c65ece271a4a85af86456621f49df3d6ff90d",
+   "transactionIndex": 6,
+   "logIndex": 15
+  },
+  {
+   "address": "0x8fb66f38cf86a3d5e8768f8f1754a24a6c661fb8",
+   "topics": [
+    "0x1b3d7edb2e9c0b0e7c525b20aaaef0f5940d2ed71663c7d39266ecafac728859",
+    "0x000000000000000000000000ba8d5c93e231db68b3ad40b215c549ba916ff983",
+    "0x0000000000000000000000000000000000000000000000000000000000000000",
+    "0x000000000000000000000000cb444e90d8198415266c6a2724b7900fb12fc56e"
+   ],
+   "data": "0x000000000000000000000000ca11bde05977b3631167028862be2a173976ca11000000000000000000000000000000000000000000000000137ecf0241111282",
+   "blockNumber": 39953358,
+   "timestamp": 1746685475,
+   "transactionHash": "0x6a33aadddbe4cfd595604534143c65ece271a4a85af86456621f49df3d6ff90d",
+   "transactionIndex": 6,
+   "logIndex": 50
+  },
+  {
+   "address": "0x8fb66f38cf86a3d5e8768f8f1754a24a6c661fb8",
+   "topics": [
+    "0xfbde797d201c681b91056529119e0b02407c7bb96a4a2c75c01fc9667232c8db",
+    "0x000000000000000000000000ba8d5c93e231db68b3ad40b215c549ba916ff983",
+    "0x000000000000000000000000cb444e90d8198415266c6a2724b7900fb12fc56e",
+    "0x000000000000000000000000ca11bde05977b3631167028862be2a173976ca11"
+   ],
+   "data": "0x000000000000000000000000000000000000000000000000137ecf02411112820000000000000000000000000000000000000000000000000000000000000000",
+   "blockNumber": 39953358,
+   "timestamp": 1746685475,
+   "transactionHash": "0x6a33aadddbe4cfd595604534143c65ece271a4a85af86456621f49df3d6ff90d",
+   "transactionIndex": 6,
+   "logIndex": 54
+  }
+ ],
+ "expect": {
+  "events": [
+   {
+    "id": "wrte-0x6a33aadddbe4cfd595604534143c65ece271a4a85af86456621f49df3d6ff90d-15",
+    "type": "warehouseReceivedTransferEvent",
+    "account": "0xba8d5c93e231db68b3ad40b215c549ba916ff983",
+    "block": 39953358,
+    "timestamp": 1746685475,
+    "logIndex": 15,
+    "upstreamAccount": null,
+    "upstreamEventId": "wte-0x6a33aadddbe4cfd595604534143c65ece271a4a85af86456621f49df3d6ff90d-15",
+    "transaction": null,
+    "data": null
+   },
+   {
+    "id": "wte-0x6a33aadddbe4cfd595604534143c65ece271a4a85af86456621f49df3d6ff90d-15",
+    "type": "warehouseTransferEvent",
+    "account": "0x195d521d4deb272d668ac956395b6c438c0934cb",
+    "block": 39953358,
+    "timestamp": 1746685475,
+    "logIndex": 15,
+    "upstreamAccount": null,
+    "upstreamEventId": null,
+    "transaction": "0x6a33aadddbe4cfd595604534143c65ece271a4a85af86456621f49df3d6ff90d",
+    "data": "{\"caller\":\"0x195d521d4deb272d668ac956395b6c438c0934cb\",\"sender\":\"0x195d521d4deb272d668ac956395b6c438c0934cb\",\"receiver\":\"0xba8d5c93e231db68b3ad40b215c549ba916ff983\",\"token\":\"0xcb444e90d8198415266c6a2724b7900fb12fc56e\",\"amount\":\"1404787742374695554\"}"
+   },
+   {
+    "id": "wrte-0x6a33aadddbe4cfd595604534143c65ece271a4a85af86456621f49df3d6ff90d-50",
+    "type": "warehouseReceivedTransferEvent",
+    "account": "0x0000000000000000000000000000000000000000",
+    "block": 39953358,
+    "timestamp": 1746685475,
+    "logIndex": 50,
+    "upstreamAccount": null,
+    "upstreamEventId": "wte-0x6a33aadddbe4cfd595604534143c65ece271a4a85af86456621f49df3d6ff90d-50",
+    "transaction": null,
+    "data": null
+   },
+   {
+    "id": "wte-0x6a33aadddbe4cfd595604534143c65ece271a4a85af86456621f49df3d6ff90d-50",
+    "type": "warehouseTransferEvent",
+    "account": "0xba8d5c93e231db68b3ad40b215c549ba916ff983",
+    "block": 39953358,
+    "timestamp": 1746685475,
+    "logIndex": 50,
+    "upstreamAccount": null,
+    "upstreamEventId": null,
+    "transaction": "0x6a33aadddbe4cfd595604534143c65ece271a4a85af86456621f49df3d6ff90d",
+    "data": "{\"caller\":\"0xca11bde05977b3631167028862be2a173976ca11\",\"sender\":\"0xba8d5c93e231db68b3ad40b215c549ba916ff983\",\"receiver\":\"0x0000000000000000000000000000000000000000\",\"token\":\"0xcb444e90d8198415266c6a2724b7900fb12fc56e\",\"amount\":\"1404787742374695554\"}"
+   },
+   {
+    "id": "wwe-0x6a33aadddbe4cfd595604534143c65ece271a4a85af86456621f49df3d6ff90d-54",
+    "type": "warehouseWithdrawEvent",
+    "account": "0xba8d5c93e231db68b3ad40b215c549ba916ff983",
+    "block": 39953358,
+    "timestamp": 1746685475,
+    "logIndex": 54,
+    "upstreamAccount": null,
+    "upstreamEventId": null,
+    "transaction": "0x6a33aadddbe4cfd595604534143c65ece271a4a85af86456621f49df3d6ff90d",
+    "data": "{\"withdrawer\":\"0xca11bde05977b3631167028862be2a173976ca11\",\"owner\":\"0xba8d5c93e231db68b3ad40b215c549ba916ff983\",\"token\":\"0xcb444e90d8198415266c6a2724b7900fb12fc56e\",\"amount\":\"1404787742374695554\",\"reward\":\"0\"}"
+   }
+  ]
+ }
+}

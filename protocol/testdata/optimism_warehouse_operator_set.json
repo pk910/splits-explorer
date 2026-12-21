@@ -1,0 +1,54 @@
+{
+ "description": "SplitsWarehouse on Optimism: an owner sets an operator.",
+ "chain": "optimism",
+ "chainId": 10,
+ "features": [
+  "swapper",
+  "splits-v2",
+  "splits-v2-1",
+  "splits-v2-2"
+ ],
+ "contracts": {
+  "SplitMain": "0x2ed6c4b5da6378c7897ac67ba9e43102feb694ee",
+  "SplitsWarehouse": "0x8fb66f38cf86a3d5e8768f8f1754a24a6c661fb8",
+  "PullSplitFactory": "0x80f1b766817d04870f115febbccadf8dbf75e017",
+  "PushSplitFactory": "0xadc87646f736d6a82e9a6539cddc488b2aa07f38",
+  "PullSplitFactoryV2o1": "0x5cba88d55cec83cad5a105ad40c8c9af20be21d1",
+  "PushSplitFactoryV2o1": "0xdc6259e13ec0621e6f19026b2e49d846525548ed",
+  "PullSplitFactoryV2o2": "0x6b9118074ab15142d7524e8c4ea8f62a3bdb98f1",
+  "PushSplitFactoryV2o2": "0x8e8eb0cc6ae34a38b67d5cf91aca38f60bc3ecf4"
+ },
+ "tracked": {},
+ "logs": [
+  {
+   "address": "0x8fb66f38cf86a3d5e8768f8f1754a24a6c661fb8",
+   "topics": [
+    "0xceb576d9f15e4e200fdb5096d64d5dfd667e16def20c1eefd14256d8e3faa267",
+    "0x0000000000000000000000009d5ba40ee8be10e469121e41f26b4f33a2e9f134",
+    "0x0000000000000000000000004d237c3687a177a3893910a485f542cc4dd0ecd8"
+   ],
+   "data": "0x0000000000000000000000000000000000000000000000000000000000000001",
+   "blockNumber": 132713357,
+   "timestamp": 1741025491,
+   "transactionHash": "0x672164ebc7ea660ab8d365dac9ceabfa237e04ecffbbbb1e714f018379b983ee",
+   "transactionIndex": 1,
+   "logIndex": 1
+  }
+ ],
+ "expect": {
+  "events": [
+   {
+    "id": "wose-0x672164ebc7ea660ab8d365dac9ceabfa237e04ecffbbbb1e714f018379b983ee-1",
+    "type": "warehouseOperatorSetEvent",
+    "account": "0x9d5ba40ee8be10e469121e41f26b4f33a2e9f134",
+    "block": 132713357,
+    "timestamp": 1741025491,
+    "logIndex": 1,
+    "upstreamAccount": null,
+    "upstreamEventId": null,
+    "transaction": "0x672164ebc7ea660ab8d365dac9ceabfa237e04ecffbbbb1e714f018379b983ee",
+    "data": null
+   }
+  ]
+ }
+}
