@@ -41,7 +41,7 @@ import {
 import { parseChainId } from '~/utils'
 import { checkForBalance } from '~/utils/account'
 import { displayBigNumber } from '~/utils/display'
-import { displayUsd } from '~/utils/pricing'
+import { displayUsd, displayUsdTotal, unpricedNote } from '~/utils/pricing'
 import { cn } from '~/utils/tailwind-utils'
 import { shouldDisplayTokenInBalances } from '~/utils/tokens'
 import { getUpstreamAccounts } from '~/utils/users'
@@ -53,10 +53,8 @@ const WithdrawBalancesDialog = ({ isLoading }: { isLoading: boolean }) => {
   const {
     splitmainEarningsDict,
     upstreamBalances,
-    splitmainEarningsValue,
-    upstreamValue,
     warehouseEarningsDict,
-    warehouseEarningsValue,
+    protocolBalance,
   } = useWatchedEarnings()
 
   const hasUpstreamBalance = upstreamBalances.some(({ accountBalances }) =>
@@ -78,11 +76,22 @@ const WithdrawBalancesDialog = ({ isLoading }: { isLoading: boolean }) => {
           {isLoading ? (
             <div className="h-10 w-32 animate-pulse rounded-md bg-black/5 dark:bg-white/5" />
           ) : (
-            <div className="text-4xl font-semibold">
-              {displayUsd(
-                splitmainEarningsValue + upstreamValue + warehouseEarningsValue,
+            <>
+              {/* The USD value where tokens have a price; otherwise, and
+                  without a price feed, the number of tokens. Never empty. */}
+              <div className="text-4xl font-semibold">
+                {protocolBalance.priced > 0
+                  ? displayUsdTotal({ ...protocolBalance, unpriced: 0 })
+                  : `${protocolBalance.unpriced} ${
+                      protocolBalance.unpriced === 1 ? 'token' : 'tokens'
+                    }`}
+              </div>
+              {protocolBalance.priced > 0 && protocolBalance.unpriced > 0 && (
+                <div className="text-sm text-gray-500 dark:text-gray-400">
+                  {unpricedNote(protocolBalance)}
+                </div>
               )}
-            </div>
+            </>
           )}
           <div className="text-sm text-gray-500 dark:text-gray-400">
             {hasBalance || hasUpstreamBalance
@@ -272,7 +281,11 @@ const DisplayBalance = ({
   chainId: SupportedChainId
 }): JSX.Element => {
   const { parseTokensToCurrency } = useParseTokens()
-  return <div>{displayUsd(parseTokensToCurrency(balance, chainId))}</div>
+  return (
+    <div>
+      {displayUsdTotal(parseTokensToCurrency.summary(balance, chainId))}
+    </div>
+  )
 }
 
 const WithdrawBalancesAccount = ({

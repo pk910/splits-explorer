@@ -41,7 +41,7 @@ import {
   validateSplit,
 } from '~/utils/account'
 import { getAddress } from '~/utils/addresses'
-import { displayUsd } from '~/utils/pricing'
+import { displayUsdTotal } from '~/utils/pricing'
 import {
   getSplitEarnings,
   isDistributeAndWithdrawForAllChain,
@@ -58,8 +58,11 @@ export const SplitEarnings = ({
 
   const earnings = getSplitEarnings(split)
 
-  const totalEarnings = parseTokensToCurrency(earnings, split.chainId)
-  const totalDistributed = parseTokensToCurrency(
+  const totalEarningsSummary = parseTokensToCurrency.summary(
+    earnings,
+    split.chainId,
+  )
+  const totalDistributedSummary = parseTokensToCurrency.summary(
     split.distributions,
     split.chainId,
   )
@@ -69,7 +72,7 @@ export const SplitEarnings = ({
   return (
     <SecondarySegment
       title={'Total earned'}
-      count={displayUsd(totalEarnings)}
+      count={displayUsdTotal(totalEarningsSummary)}
       body={
         <div className="space-y-6">
           {split.distributorFee > 0 && checkForBalance(split.balances) && (
@@ -97,7 +100,7 @@ export const SplitEarnings = ({
                 <SelectableList
                   title={'Distributed'}
                   tooltip={'These have been distributed to recipients'}
-                  count={displayUsd(totalDistributed)}
+                  count={displayUsdTotal(totalDistributedSummary)}
                   listItems={Object.keys(split.distributions).map((token) => {
                     return {
                       id: token,
@@ -156,7 +159,10 @@ const SplitBalances = ({ account }: { account: IAccount }): JSX.Element => {
   const canDistributeAndWithdraw = address !== CHAOS_LIQUID_SPLIT_ADDRESS
 
   const { parseTokensToCurrency } = useParseTokens()
-  const totalBalances = parseTokensToCurrency(displaySplit.balances, chainId)
+  const totalBalancesSummary = parseTokensToCurrency.summary(
+    displaySplit.balances,
+    chainId,
+  )
 
   const {
     distributeFunds,
@@ -359,7 +365,7 @@ const SplitBalances = ({ account }: { account: IAccount }): JSX.Element => {
       <SelectableList
         title={'Balances'}
         tooltip={'Anyone can distribute these balances'}
-        count={displayUsd(totalBalances)}
+        count={displayUsdTotal(totalBalancesSummary)}
         listItems={Object.keys(displaySplit.balances)
           .map((token) => {
             return {

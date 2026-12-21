@@ -85,7 +85,9 @@ const FeedItem = ({ event }: { event: IAccountEvent }) => {
             />
           </div>
         </div>
-        {amount && SHOW_USD_VALUES && (
+        {/* No USD value for tokens without a price: the description has the
+            token amounts. */}
+        {amount && amount.value !== 0 && SHOW_USD_VALUES && (
           <div
             className={`flex-shrink-0 font-medium ${
               amount.positive ? `` : `text-gray-500 dark:text-gray-400`

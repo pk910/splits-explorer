@@ -18,6 +18,7 @@ import { IAddress } from '~/types'
 import { fetchTokenData } from '~/utils/account'
 import { getAddress } from '~/utils/addresses'
 import { getReadErc20Contract } from '~/utils/erc20'
+import { fetchTokenPrices, priceKey } from '~/utils/prices'
 
 import type { AppDispatch } from '~/store/store'
 
@@ -180,14 +181,26 @@ type TokenPrice = {
   decimals?: number
 }
 
-// No price feed ships with the self-hosted Explorer, so every token resolves
-// to a price of 0. Symbol and decimals still come from the chain. To show USD
-// values, look up real prices here and turn on SHOW_USD_VALUES in
-// utils/pricing.ts.
+// Prices come from DefiLlama (utils/prices.ts), all tokens of all chains in
+// one request where they fit. A token without a price, which includes every
+// token on a testnet and every token while the API cannot be reached, gets
+// the price 0: for this app that means "no price", and such a token is
+// shown by its amount (utils/pricing.ts).
 const fetchPrices = async (
   mounted: ReturnType<typeof usePromise>,
   pendingCalls: MultichainPendingCalls,
 ): Promise<Dictionary<TokenPrice[]>> => {
+  const prices = await mounted(
+    fetchTokenPrices(
+      Object.entries(pendingCalls).flatMap(([chainId, tokensObject]) =>
+        Object.keys(tokensObject).map((token) => ({
+          chainId: parseInt(chainId),
+          token,
+        })),
+      ),
+    ),
+  )
+
   const tokenDataPerChain = await Promise.all(
     Object.entries(pendingCalls).map(
       async ([chainIdAsString, tokensObject]) => {
@@ -197,7 +210,7 @@ const fetchPrices = async (
 
         const tokenPrices = tokens.map((token) => ({
           token,
-          price: 0,
+          price: prices.get(priceKey({ chainId, token })) ?? 0,
           symbol: tokenData[token]?.symbol,
           decimals: tokenData[token]?.decimals,
         }))

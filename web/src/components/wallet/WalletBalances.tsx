@@ -27,7 +27,7 @@ import {
 } from '~/types'
 import { checkForBalance } from '~/utils/account'
 import { displayPercentage } from '~/utils/display'
-import { displayUsd } from '~/utils/pricing'
+import { addTokenValues, displayUsdTotal } from '~/utils/pricing'
 import { cn } from '~/utils/tailwind-utils'
 import { getUpstreamAccounts } from '~/utils/users'
 
@@ -141,7 +141,7 @@ export const WithdrawBalancesAccount = ({
   const displayName = useDisplayName(account.address, account.chainId)
   const connectedAddress = useAppSelector(selectWeb3ConnectedAddress)
 
-  const { userBalances, totalValue } = useUpstreamBalances({ users: [user] })
+  const { userBalances } = useUpstreamBalances({ users: [user] })
   const upstreamBalances = userBalances[0].accountBalances.filter(
     ({ balance }) => checkForBalance(balance),
   )
@@ -156,11 +156,6 @@ export const WithdrawBalancesAccount = ({
   )
 
   const { parseTokensToCurrency, parseTokenToCurrency } = useParseTokens()
-  const totalBalances =
-    parseTokensToCurrency(user.splitmainBalances, account.chainId) +
-    totalValue +
-    parseTokensToCurrency(account.warehouseBalances, account.chainId)
-
   const balances = useMemo(() => {
     const balances: UserBalance = {}
     Object.keys(user.splitmainBalances)
@@ -231,7 +226,21 @@ export const WithdrawBalancesAccount = ({
     <ChildSegment
       title={title ?? displayName}
       tooltip={tooltip}
-      count={displayUsd(totalBalances)}
+      count={displayUsdTotal(
+        addTokenValues(
+          parseTokensToCurrency.summary(
+            user.splitmainBalances,
+            account.chainId,
+          ),
+          parseTokensToCurrency.summary(
+            account.warehouseBalances,
+            account.chainId,
+          ),
+          ...upstreamBalances.map(({ balance }) =>
+            parseTokensToCurrency.summary(balance, account.chainId),
+          ),
+        ),
+      )}
       titleButton={titleButton}
       body={
         <div className={className}>

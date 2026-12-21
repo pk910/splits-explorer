@@ -48,6 +48,7 @@ import {
 import { addNetwork } from '~/utils/addNetwork'
 import { getAddress } from '~/utils/addresses'
 import { captureException } from '~/utils/errors'
+import { TokenValue, addTokenValues } from '~/utils/pricing'
 import {
   getTokenBalanceOwnership,
   isSplit,
@@ -458,6 +459,7 @@ export function useUpstreamBalances({ users }: { users: IAccountType[] }): {
 }
 
 export function useWatchedEarnings(): {
+  protocolBalance: TokenValue
   warehouseEarningsDict: IBalance
   warehouseEarningsValue: number
   splitmainEarningsDict: IBalance
@@ -540,6 +542,25 @@ export function useWatchedEarnings(): {
     ),
   )
 
+  // Everything above as one total that knows how many of its tokens have a
+  // price: balances held in the protocol, and the shares of upstream
+  // balances.
+  const protocolBalance = addTokenValues(
+    ...watchedAccountEarnings.flatMap(
+      ({ chainId, splitmainEarnings, warehouseEarnings }) => [
+        parseTokensToCurrency.summary(splitmainEarnings, chainId),
+        parseTokensToCurrency.summary(warehouseEarnings, chainId),
+      ],
+    ),
+    ...userBalances.flatMap(({ account, accountBalances }) =>
+      account
+        ? accountBalances.map(({ balance }) =>
+            parseTokensToCurrency.summary(balance, account.chainId),
+          )
+        : [],
+    ),
+  )
+
   return {
     warehouseEarningsDict,
     warehouseEarningsValue,
@@ -547,6 +568,7 @@ export function useWatchedEarnings(): {
     splitmainEarningsValue,
     upstreamValue: totalValue,
     upstreamBalances: userBalances,
+    protocolBalance,
   }
 }
 

@@ -8,7 +8,7 @@ import useParseTokens from '~/hooks/useParseTokens'
 import { useUpstreamBalances } from '~/hooks/utils'
 import { IBalance, IUser } from '~/types'
 import { checkForBalance } from '~/utils/account'
-import { displayUsd } from '~/utils/pricing'
+import { displayUsd, displayUsdTotal } from '~/utils/pricing'
 import { getUserBalances, getUserEarnings } from '~/utils/users'
 export const UserEarnings = ({
   user,
@@ -22,7 +22,10 @@ export const UserEarnings = ({
   const earnings = getUserEarnings(user)
 
   const totalEarnings = parseTokensToCurrency(earnings, user.chainId)
-  const totalWithdrawn = parseTokensToCurrency(user.withdrawn, user.chainId)
+  const totalWithdrawnSummary = parseTokensToCurrency.summary(
+    user.withdrawn,
+    user.chainId,
+  )
   const { totalValue: totalUpstreamValue, userBalances } = useUpstreamBalances({
     users: [user],
   })
@@ -59,7 +62,7 @@ export const UserEarnings = ({
                 <SelectableList
                   title={'Withdrawn'}
                   chainId={user.chainId}
-                  count={displayUsd(totalWithdrawn)}
+                  count={displayUsdTotal(totalWithdrawnSummary)}
                   listItems={Object.keys(user.withdrawn).map((token) => {
                     return {
                       id: token,

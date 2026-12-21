@@ -24,7 +24,7 @@ import {
 } from '~/store/splitsSlice'
 import { IBalance } from '~/types'
 import { displayBigNumber } from '~/utils/display'
-import { displayUsd } from '~/utils/pricing'
+import { displayUsdTotal } from '~/utils/pricing'
 import { cn } from '~/utils/tailwind-utils'
 
 const SelectableList = ({
@@ -407,7 +407,11 @@ export const SelectableListItem = ({
               </>
             )}
           </div>
-          <div>{displayUsd(parseTokensToCurrency(totalBalances, chainId))}</div>
+          <div>
+            {displayUsdTotal(
+              parseTokensToCurrency.summary(totalBalances, chainId),
+            )}
+          </div>
         </div>
         {bottomDisplay && (
           <div className="pl-6">{bottomDisplay(isSelected)}</div>

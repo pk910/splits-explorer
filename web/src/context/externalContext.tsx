@@ -39,7 +39,7 @@ sanitizeInjectedProviderAccounts()
 
 const config = getDefaultConfig({
   // Rainbow settings
-  appName: 'Splits Explorer (local)',
+  appName: 'Splits Explorer',
   appDescription: 'View and manage Splits contracts',
   appUrl: SITE_URL,
   appIcon: `${SITE_URL}/favicon.ico`,
@@ -142,7 +142,7 @@ export const RainbowProvider = ({ children }: { children: JSX.Element }) => {
         darkMode: customDarkTheme,
       }}
       appInfo={{
-        appName: 'Splits Explorer (local)',
+        appName: 'Splits Explorer',
         disclaimer: RainbowDisclaimer,
       }}
     >

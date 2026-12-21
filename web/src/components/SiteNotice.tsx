@@ -9,7 +9,7 @@ import { cn } from '~/utils/tailwind-utils'
 const SiteNotice = ({ className }: { className?: string }): JSX.Element => (
   <p
     className={cn(
-      'text-center text-xs/5 text-gray-500 dark:text-gray-400',
+      'text-xs/5 text-gray-500 dark:text-gray-400',
       className,
     )}
   >

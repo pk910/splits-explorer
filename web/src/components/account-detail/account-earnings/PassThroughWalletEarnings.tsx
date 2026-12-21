@@ -19,7 +19,7 @@ import { selectWeb3ConnectedAddress } from '~/store/splitsSlice'
 import { IAddress, IBalance, IPassThroughWallet } from '~/types'
 import { checkForBalance } from '~/utils/account'
 import { getPassThroughWalletEarnings } from '~/utils/passThroughWallet'
-import { displayUsd } from '~/utils/pricing'
+import { displayUsdTotal } from '~/utils/pricing'
 import { getTokenTransferCalls } from '~/utils/tokenTransfer'
 
 export const PassThroughWalletEarnings = ({
@@ -33,7 +33,7 @@ export const PassThroughWalletEarnings = ({
   const chainId = passThroughWallet.chainId
 
   const earnings = getPassThroughWalletEarnings(passThroughWallet)
-  const totalEarnings = parseTokensToCurrency(earnings, chainId)
+  const totalEarningsSummary = parseTokensToCurrency.summary(earnings, chainId)
 
   const balanceDict = passThroughWallet.balances
   const distributedDict = passThroughWallet.distributions
@@ -43,7 +43,7 @@ export const PassThroughWalletEarnings = ({
   return (
     <SecondarySegment
       title={'Earnings'}
-      count={displayUsd(totalEarnings)}
+      count={displayUsdTotal(totalEarningsSummary)}
       body={
         <div className="space-y-6">
           {checkForBalance(balanceDict) || checkForBalance(distributedDict) ? (
@@ -57,8 +57,8 @@ export const PassThroughWalletEarnings = ({
                 <SelectableList
                   title={'Distributed'}
                   tooltip={'These have been distributed to the beneficiary'}
-                  count={displayUsd(
-                    parseTokensToCurrency(distributedDict, chainId),
+                  count={displayUsdTotal(
+                    parseTokensToCurrency.summary(distributedDict, chainId),
                   )}
                   listItems={Object.keys(passThroughWallet.distributions).map(
                     (token) => {
@@ -197,8 +197,8 @@ const PassThroughWalletBalances = ({
   return (
     <SelectableList
       title={'Balances'}
-      count={displayUsd(
-        parseTokensToCurrency(passThroughWallet.balances, chainId),
+      count={displayUsdTotal(
+        parseTokensToCurrency.summary(passThroughWallet.balances, chainId),
       )}
       chainId={passThroughWallet.chainId}
       listItems={Object.entries(passThroughWallet.balances).map(

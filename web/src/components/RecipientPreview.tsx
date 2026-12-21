@@ -19,7 +19,7 @@ import { IAddress } from '~/types'
 import { validateLiquidSplit, validateSplit } from '~/utils/account'
 import { copyToClipboard } from '~/utils/copyToClipboard'
 import { displayNFTCount, displayPercentage } from '~/utils/display'
-import { displayUsd } from '~/utils/pricing'
+import { displayUsdTotal } from '~/utils/pricing'
 import { sortRecipients, isSponsorshipAddress } from '~/utils/splits'
 
 export default function RecipientPreview({
@@ -129,8 +129,8 @@ export default function RecipientPreview({
         >
           {!hideEarnings &&
             recipientAccount &&
-            displayUsd(
-              parseTokensToCurrency(
+            displayUsdTotal(
+              parseTokensToCurrency.summary(
                 recipientAccount.contractEarnings[
                   liquidSplit ? liquidSplit.splitId : splitId
                 ] ?? {},

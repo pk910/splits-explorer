@@ -26,7 +26,7 @@ export default function RootLayout({
 
 export const metadata: Metadata = {
   title: {
-    default: 'Splits Explorer (local)',
-    template: '%s | Splits Explorer (local)',
+    default: 'Splits Explorer',
+    template: '%s | Splits Explorer',
   },
 }

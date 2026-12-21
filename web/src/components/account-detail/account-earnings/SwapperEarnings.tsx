@@ -23,7 +23,7 @@ import {
 import { IAccount, IBalance, ISwapper } from '~/types'
 import { checkForBalance, validateSwapper } from '~/utils/account'
 import { displayBigNumber } from '~/utils/display'
-import { SHOW_USD_VALUES, displayUsd } from '~/utils/pricing'
+import { SHOW_USD_VALUES, displayUsd, displayUsdTotal } from '~/utils/pricing'
 import {
   getSwapBalanceId,
   getSwapBalancesOutputTotal,
@@ -42,18 +42,21 @@ export const SwapperEarnings = ({
 
   const distributed = getSwapBalancesOutputTotal(swapper.swapBalances)
 
-  const totalEarnings = parseTokensToCurrency(
+  const totalEarningsSummary = parseTokensToCurrency.summary(
     getSwapperEarnings(swapper),
     swapper.chainId,
   )
-  const totalDistributed = parseTokensToCurrency(distributed, swapper.chainId)
+  const totalDistributedSummary = parseTokensToCurrency.summary(
+    distributed,
+    swapper.chainId,
+  )
 
   if (render) return render(distributed, swapper.balances)
 
   return (
     <SecondarySegment
       title={'Earnings'}
-      count={displayUsd(totalEarnings)}
+      count={displayUsdTotal(totalEarningsSummary)}
       body={
         <div className="space-y-6">
           {checkForBalance(swapper.balances) || checkForBalance(distributed) ? (
@@ -70,7 +73,7 @@ export const SwapperEarnings = ({
                   tooltip={
                     'These have been swapped and transferred to the beneficiary'
                   }
-                  count={displayUsd(totalDistributed)}
+                  count={displayUsdTotal(totalDistributedSummary)}
                   body={
                     <div className="divide-y divide-dotted divide-gray-200 dark:divide-gray-700">
                       {Object.keys(swapper.swapBalances).map(
@@ -126,7 +129,7 @@ const SwapperBalances = ({ address, chainId }: IAccount): JSX.Element => {
 
   const { parseTokenToCurrency, parseTokensToCurrency } = useParseTokens()
 
-  const totalBalances = parseTokensToCurrency(
+  const totalBalancesSummary = parseTokensToCurrency.summary(
     getSwapBalancesOutputTotal(swapper.balanceQuoteAmounts),
     swapper.chainId,
   )
@@ -173,7 +176,7 @@ const SwapperBalances = ({ address, chainId }: IAccount): JSX.Element => {
       <SelectableList
         title={'Balances'}
         tooltip={tooltipText}
-        count={displayUsd(totalBalances)}
+        count={displayUsdTotal(totalBalancesSummary)}
         listItems={Object.keys(swapper.balanceQuoteAmounts)
           .concat(unsupportedTokens)
           .map((swapBalanceId) => {

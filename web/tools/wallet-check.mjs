@@ -1,9 +1,10 @@
 // Loads the home page with a wallet connected and reports what the page
-// then does: requests per host, JSON-RPC methods, HTTP 429 answers, and
-// whether the activity feed shows events.
+// then does: requests per host, JSON-RPC methods, HTTP 429 answers,
+// whether the activity feed shows events and whether the Protocol Balance
+// box says something. Exits with 1 if one of those is wrong.
 //
 //   node tools/wallet-check.mjs [--url http://127.0.0.1:4173/] [--seconds 15]
-//                               [--address 0x...] [--json]
+//                               [--address 0x...] [--block-prices] [--json]
 //
 // The wallet is a fake EIP-6963 provider injected into the page. It answers
 // eth_accounts, eth_requestAccounts and eth_chainId and refuses everything
@@ -22,6 +23,8 @@ const { values: options } = parseArgs({
       default: '0xd054d510F707db6A75659d136E670bC11212f334',
     },
     profile: { type: 'string', default: '.work/chrome-profile' },
+    // Makes the price API unreachable, to see the page without prices.
+    'block-prices': { type: 'boolean', default: false },
     json: { type: 'boolean', default: false },
   },
 })
@@ -61,6 +64,9 @@ const injectWallet = `(() => {
 })()`
 
 const page = await launch(options.profile)
+if (options['block-prices']) {
+  await page.send('Network.setBlockedURLs', { urls: ['*coins.llama.fi*'] })
+}
 await page.send('Page.addScriptToEvaluateOnNewDocument', {
   source: injectWallet,
 })
@@ -138,6 +144,8 @@ const click = (text, selector = 'button') =>
 
 let connected = false
 let text = ''
+let protocolBalance = ''
+let featured = 0
 try {
   await page.goto(options.url)
   // The app connects an announced wallet that already has an account on its
@@ -153,6 +161,16 @@ try {
   connected = true
   await page.sleep(Number(options.seconds) * 1000)
   text = await page.eval(`document.body.innerText.replace(/\\s+/g, ' ')`)
+  // What the Protocol Balance box says under its title.
+  protocolBalance = await page.eval(`(() => {
+    const title = [...document.querySelectorAll('div')]
+      .find((el) => el.children.length === 0 && el.innerText.trim() === 'Protocol Balance')
+    const box = title?.parentElement
+    return box ? box.innerText.replace('Protocol Balance', '').replace(/\\s+/g, ' ').trim() : ''
+  })()`)
+  featured = await page.eval(
+    `[...document.querySelectorAll('a[href^="/accounts/0x"]')].filter((a) => a.closest('section')).length`,
+  )
 } catch (error) {
   consoleErrors.push(`check failed: ${error.message}`)
 }
@@ -168,8 +186,19 @@ const activity = text.includes('There are no activity events')
     ? 'shows events'
     : 'activity section not found'
 
+// The first line of the box: a USD amount or a number of tokens.
+const balanceLine = protocolBalance.split(/ (?=Available|No balances)/)[0]
+const isBalanceShown = /\$\s?[\d,.]+|\d+ tokens?/.test(balanceLine)
+const priceRequests = [...hosts.entries()]
+  .filter(([host]) => host.includes('llama.fi'))
+  .reduce((sum, [, n]) => sum + n, 0)
+
 const report = {
   connected,
+  protocolBalance,
+  isBalanceShown,
+  priceRequests,
+  featuredCards: featured,
   seconds: Number(options.seconds),
   rpcRequests: rpcTotal,
   requestsPerHost: Object.fromEntries(sorted(hosts)),
@@ -184,6 +213,10 @@ if (options.json) {
 } else {
   console.log(`wallet connected: ${connected}, watched ${options.seconds} s`)
   console.log(`activity feed: ${activity}`)
+  console.log(
+    `Protocol Balance box: ${isBalanceShown ? 'ok' : 'EMPTY'}: "${protocolBalance}"`,
+  )
+  console.log(`price requests: ${priceRequests}, featured cards: ${featured}`)
   console.log(`RPC requests: ${rpcTotal}`)
   console.log('requests per host:')
   sorted(hosts).forEach(([host, n]) => {
@@ -200,4 +233,16 @@ if (options.json) {
     )
   console.log('console errors:', report.consoleErrors.length)
   report.consoleErrors.slice(0, 5).forEach((line) => console.log(`  ${line}`))
+}
+
+// The checks that must hold with a wallet connected.
+const failures = [
+  !connected && 'the wallet did not connect',
+  !isBalanceShown && 'the Protocol Balance box is empty',
+  activity !== 'shows events' && `the activity feed: ${activity}`,
+  statuses.size > 0 && 'an endpoint answered 429',
+].filter(Boolean)
+if (failures.length > 0) {
+  console.log(`FAILED: ${failures.join('; ')}`)
+  process.exitCode = 1
 }

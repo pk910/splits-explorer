@@ -114,9 +114,12 @@ featured accounts, link-preview images, and creating Swappers and Diversifiers
 or swapping their balances. Swappers and Diversifiers still display, with
 balances quoted by their oracle.
 
-There is no token price feed, so the app shows token amounts and no USD
-values. To add one, return prices from `fetchPrices` in
-`src/utils/tokens.ts` and set `SHOW_USD_VALUES` in `src/utils/pricing.ts`.
+USD values come from DefiLlama's public price API
+(`https://coins.llama.fi/prices/current/...`, no key), asked from the browser
+for all tokens of a page at once and kept for five minutes
+(`src/utils/prices.ts`). A token without a confident price is shown by its
+amount, never as $0.00, and a total says how many tokens it left out. While
+the API cannot be reached, and on testnets, the app shows token amounts only.
 
 ## Checks
 

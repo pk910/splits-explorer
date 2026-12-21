@@ -11,7 +11,7 @@ import { useMultiTokenMetadata } from '~/hooks/useTokens'
 import styles from '~/styles/components/contract-detail/ContractDetailHeader.module.scss'
 import { ISplit } from '~/types'
 import { isMobileDevice } from '~/utils/devices'
-import { SHOW_USD_VALUES } from '~/utils/pricing'
+import { SHOW_USD_VALUES, displayUsdTotal, unpricedNote } from '~/utils/pricing'
 import { isSplitSponsor } from '~/utils/splits'
 import { cn } from '~/utils/tailwind-utils'
 const ContractDetailHeader = ({
@@ -38,6 +38,26 @@ const ContractDetailHeader = ({
     split.distributions,
     split.chainId,
   )
+
+  // The sum where tokens have a price, with a note about those that have
+  // none; the number of tokens where none has.
+  const distributedSummary = parseTokensToCurrency.summary(
+    split.distributions,
+    split.chainId,
+  )
+  const totalDistributedDisplay =
+    distributedSummary.priced === 0 ? (
+      <span>{displayUsdTotal(distributedSummary) || '0 tokens'}</span>
+    ) : (
+      <>
+        <LargeCurrencySmallCents amount={totalDistributed} />
+        {distributedSummary.unpriced > 0 && (
+          <div className="text-xs font-normal text-gray-500">
+            {unpricedNote(distributedSummary)}
+          </div>
+        )}
+      </>
+    )
 
   const hasDistributions = Object.keys(distributions).length
 
@@ -90,7 +110,7 @@ const ContractDetailHeader = ({
                     {distributionPricesLoading ? (
                       <div className="ml-auto h-8 w-28 animate-pulse rounded bg-black/5 dark:bg-white/5" />
                     ) : (
-                      <LargeCurrencySmallCents amount={totalDistributed} />
+                      totalDistributedDisplay
                     )}
                   </div>
                 </>
@@ -111,7 +131,7 @@ const ContractDetailHeader = ({
                 {distributionPricesLoading ? (
                   <div className="ml-auto h-8 w-28 animate-pulse rounded bg-black/5 dark:bg-white/5" />
                 ) : (
-                  <LargeCurrencySmallCents amount={totalDistributed} />
+                  totalDistributedDisplay
                 )}
               </div>
             </div>

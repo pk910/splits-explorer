@@ -29,7 +29,7 @@ import { selectWeb3ConnectedAddress } from '~/store/splitsSlice'
 import styles from '~/styles/components/contract-detail/BalanceCard.module.scss'
 import { DistributeDirection, ISplit } from '~/types'
 import { getAddress } from '~/utils/addresses'
-import { SHOW_USD_VALUES, displayUsd } from '~/utils/pricing'
+import { SHOW_USD_VALUES, displayUsd, displayUsdTotal } from '~/utils/pricing'
 import { isDistributeAndWithdrawForAllChain } from '~/utils/splits'
 
 type WithdrawOption = 'one' | 'all'
@@ -191,7 +191,10 @@ const DistributionModal = ({
     tokenIds,
   )
 
-  const totalBalances = parseTokensToCurrency(selectedBalances, chainId)
+  const totalBalancesSummary = parseTokensToCurrency.summary(
+    selectedBalances,
+    chainId,
+  )
   const nativeTokenPrice = parseTokenToCurrency(
     ADDRESS_ZERO,
     1n * 10n ** 18n,
@@ -423,7 +426,7 @@ const DistributionModal = ({
                           className={styles['distribute-funds-modal-line-item']}
                         >
                           <div>Total to distribute</div>
-                          <div>{displayUsd(totalBalances)}</div>
+                          <div>{displayUsdTotal(totalBalancesSummary)}</div>
                         </div>
                       )}
                       <div
@@ -467,7 +470,7 @@ const DistributionModal = ({
                             }
                           >
                             <div>Total to distribute</div>
-                            <div>{displayUsd(totalBalances)}</div>
+                            <div>{displayUsdTotal(totalBalancesSummary)}</div>
                           </div>
                         )}
                         <div

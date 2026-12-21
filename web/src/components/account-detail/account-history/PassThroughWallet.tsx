@@ -26,7 +26,7 @@ import {
   IUpdatePassThroughAccountEvent,
 } from '~/types'
 import { displayBigNumber } from '~/utils/display'
-import { displayUsd, displayUsdSuffix } from '~/utils/pricing'
+import { displayUsdSuffix, displayUsdTotal } from '~/utils/pricing'
 
 export const HistoryEventCreatePassThroughWallet = ({
   event,
@@ -111,13 +111,16 @@ export const HistoryEventPassThroughFunds = ({
 }): JSX.Element => {
   const { parseTokensToCurrency } = useParseTokens()
 
-  const currencyAmount = parseTokensToCurrency(event.balances, event.chainId)
+  const currencyAmountSummary = parseTokensToCurrency.summary(
+    event.balances,
+    event.chainId,
+  )
 
   return (
     <HistoryRowItem
       icon={<BanknotesIcon />}
       color={`text-purple-500`}
-      text={`Distributed ${displayUsd(currencyAmount)}`.trim()}
+      text={`Distributed ${displayUsdTotal(currencyAmountSummary)}`.trim()}
       transactionId={event.transaction}
       timestamp={event.timestamp}
       subrows={
@@ -183,13 +186,16 @@ export const HistoryEventReceivePassThroughFunds = ({
 }): JSX.Element => {
   const { parseTokensToCurrency } = useParseTokens()
 
-  const currencyAmount = parseTokensToCurrency(event.balances, event.chainId)
+  const currencyAmountSummary = parseTokensToCurrency.summary(
+    event.balances,
+    event.chainId,
+  )
 
   return (
     <HistoryRowItem
       icon={<BanknotesIcon />}
       color={`text-purple-500`}
-      text={`Received ${displayUsd(currencyAmount)}`.trim()}
+      text={`Received ${displayUsdTotal(currencyAmountSummary)}`.trim()}
       transactionId={event.transaction}
       timestamp={event.timestamp}
       subrows={
@@ -256,13 +262,16 @@ export const HistoryEventOwnerSwapDiversifierFunds = ({
 }): JSX.Element => {
   const { parseTokensToCurrency } = useParseTokens()
 
-  const currencyAmount = parseTokensToCurrency(event.balances, event.chainId)
+  const currencyAmountSummary = parseTokensToCurrency.summary(
+    event.balances,
+    event.chainId,
+  )
 
   return (
     <HistoryRowItem
       icon={<BanknotesIcon />}
       color={`text-purple-500`}
-      text={`Owner distributed ${displayUsd(currencyAmount)}`.trim()}
+      text={`Owner distributed ${displayUsdTotal(currencyAmountSummary)}`.trim()}
       transactionId={event.transaction}
       timestamp={event.timestamp}
       subrows={
@@ -320,13 +329,16 @@ export const HistoryEventReceiveOwnerSwappedDiversifierFunds = ({
 }): JSX.Element => {
   const { parseTokensToCurrency } = useParseTokens()
 
-  const currencyAmount = parseTokensToCurrency(event.balances, event.chainId)
+  const currencyAmountSummary = parseTokensToCurrency.summary(
+    event.balances,
+    event.chainId,
+  )
 
   return (
     <HistoryRowItem
       icon={<BanknotesIcon />}
       color={`text-purple-500`}
-      text={`Received ${displayUsd(currencyAmount)}`.trim()}
+      text={`Received ${displayUsdTotal(currencyAmountSummary)}`.trim()}
       transactionId={event.transaction}
       timestamp={event.timestamp}
       subrows={

@@ -32,7 +32,7 @@ import { IBalance, ISplit, IWaterfallModule } from '~/types'
 import { validateSplit } from '~/utils/account'
 import { shortenAddress } from '~/utils/addresses'
 import { displayBigNumber } from '~/utils/display'
-import { displayUsd } from '~/utils/pricing'
+import { displayUsd, displayUsdTotal } from '~/utils/pricing'
 import { isSplitV2Type } from '~/utils/splits'
 import { getWaterfallTotals } from '~/utils/waterfall'
 
@@ -526,13 +526,16 @@ const WaterfallTrancheDistributions = ({
   const hasDistributions = Object.keys(trancheDistributions).some(
     (token) => trancheDistributions[token] > ONE,
   )
-  const totalDistributed = parseTokensToCurrency(trancheDistributions, chainId)
+  const totalDistributedSummary = parseTokensToCurrency.summary(
+    trancheDistributions,
+    chainId,
+  )
 
   return hasDistributions ? (
     <SelectableList
       title={customTitle ? customTitle : `${title} Distributions`}
       tooltip={customTooltip ? customTooltip : undefined}
-      count={displayUsd(totalDistributed)}
+      count={displayUsdTotal(totalDistributedSummary)}
       listItems={Object.keys(trancheDistributions)
         .filter((token) => trancheDistributions[token] > ONE)
         .map((token) => {

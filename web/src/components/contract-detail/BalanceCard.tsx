@@ -28,7 +28,12 @@ import { ITokenMetadata } from '~/store/tokensSlice'
 import styles from '~/styles/components/contract-detail/BalanceCard.module.scss'
 import { IBalance, IAddress, SplitType } from '~/types'
 import { displayBigNumberShorthand, displayPercentage } from '~/utils/display'
-import { SHOW_USD_VALUES, displayUsd } from '~/utils/pricing'
+import {
+  SHOW_USD_VALUES,
+  displayUsd,
+  displayUsdTotal,
+  unpricedNote,
+} from '~/utils/pricing'
 import { cn } from '~/utils/tailwind-utils'
 import { shouldDisplayTokenInBalances } from '~/utils/tokens'
 
@@ -103,7 +108,8 @@ const BalanceBreakdown = ({
               </div>
               <div className={styles['balance-breakdown-right']}>
                 <div className={styles['balance-breakdown-usd']}>
-                  {SHOW_USD_VALUES ? (
+                  {/* A token without a price is shown by its amount. */}
+                  {SHOW_USD_VALUES && amountUSD > 0 ? (
                     <LargeCurrencySmallCents amount={amountUSD} percent={60} />
                   ) : (
                     displayBigNumberShorthand({
@@ -179,7 +185,7 @@ const BalanceCard = ({
 
   const isOwner = !!connectedAddress && connectedAddress === ownerAddress
 
-  const { parseTokenToCurrency } = useParseTokens()
+  const { parseTokenToCurrency, hasPrice } = useParseTokens()
   const [isDepositFundsModalOpen, setIsDepositFundsModalOpen] =
     useState<boolean>(false)
 
@@ -207,8 +213,11 @@ const BalanceCard = ({
           tokenMetadata.address,
           chainId,
           tokenMetadata,
-          // Without prices every value is 0, so only hide by value with prices
-          SHOW_USD_VALUES && !showZeroBalance,
+          // A token without a price has the value 0 whatever its amount, so
+          // only a token that has a price is hidden for being worth nothing.
+          SHOW_USD_VALUES &&
+            hasPrice(tokenAddress, chainId) &&
+            !showZeroBalance,
           amountUSD,
         )
         if (shouldDisplay) {
@@ -226,6 +235,9 @@ const BalanceCard = ({
   const filteredBalances = computedBalances
     .filter(({ tokenAmount }) => tokenAmount > MIN_TOKEN_BALANCE)
     .sort((a, b) => b.amountUSD - a.amountUSD)
+
+  const pricedCount = filteredBalances.filter((b) => b.amountUSD > 0).length
+  const unpricedCount = filteredBalances.length - pricedCount
 
   const depositDisabled = !connectedAddress
   const handleDistribute = () => {
@@ -295,10 +307,28 @@ const BalanceCard = ({
         >
           {pricesLoading ? (
             <div className="mx-auto h-10 w-32 animate-pulse rounded bg-black/5 dark:bg-white/5" />
+          ) : pricedCount === 0 ? (
+            // Without any price, the number of tokens stands in for the sum.
+            <span className="text-3xl">
+              {displayUsdTotal({
+                value: 0,
+                priced: 0,
+                unpriced: unpricedCount,
+              }) || '0 tokens'}
+            </span>
           ) : (
             <LargeCurrencySmallCents amount={totalBalanceUSD} align="center" />
           )}
         </h1>
+      )}
+      {SHOW_USD_VALUES && !pricesLoading && pricedCount > 0 && (
+        <div className="text-center text-sm text-gray-500">
+          {unpricedNote({
+            value: 0,
+            priced: pricedCount,
+            unpriced: unpricedCount,
+          })}
+        </div>
       )}
       {!isEarnings && SHOW_USD_VALUES && (
         <div className="my-2 flex items-center justify-end space-x-2 text-sm text-gray-500">

@@ -86,7 +86,7 @@ import {
 import { CSV_HEADERS, getCsvFormattedHistory } from '~/utils/account'
 import { displayBigNumber } from '~/utils/display'
 import { getPercentFromBigNumbers } from '~/utils/numbers'
-import { displayUsd, displayUsdSuffix } from '~/utils/pricing'
+import { displayUsd, displayUsdSuffix, displayUsdTotal } from '~/utils/pricing'
 const AccountHistory = ({ account }: { account: IAccount }): JSX.Element => {
   const { address, chainId } = account
   const publicClient = useAppSelector(selectWeb3PublicClient)
@@ -290,13 +290,16 @@ const HistoryEventWithdrawal = ({
 }) => {
   const { parseTokensToCurrency } = useParseTokens()
 
-  const currencyAmount = parseTokensToCurrency(event.balances, event.chainId)
+  const currencyAmountSummary = parseTokensToCurrency.summary(
+    event.balances,
+    event.chainId,
+  )
 
   return (
     <HistoryRowItem
       icon={<ArrowDownTrayIcon />}
       color={`text-green-500`}
-      text={`Withdrew ${displayUsd(currencyAmount)}`.trim()}
+      text={`Withdrew ${displayUsdTotal(currencyAmountSummary)}`.trim()}
       transactionId={event.transaction}
       timestamp={event.timestamp}
       subrows={

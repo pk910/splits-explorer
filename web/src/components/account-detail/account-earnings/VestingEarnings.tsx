@@ -14,7 +14,7 @@ import { useReleaseFunds, useStartVest } from '~/hooks/useVestActions'
 import { IBalance, IVestingModule, IVestingStream } from '~/types'
 import { displayBigNumber, displayVestingPeriod } from '~/utils/display'
 import { getNumberFromBigNumber, roundToDecimals } from '~/utils/numbers'
-import { displayUsd } from '~/utils/pricing'
+import { displayUsd, displayUsdTotal } from '~/utils/pricing'
 import {
   getVestingModuleEarnings,
   getVestingModulePending,
@@ -55,16 +55,19 @@ export const VestingEarnings = ({
   const activeEarnings = getVestingStreamsEarnings(activeStreams)
   const completedEarnings = getVestingStreamsEarnings(completedStreams)
 
-  const totalEarnings = parseTokensToCurrency(earnings, vestingModule.chainId)
-  const totalPending = parseTokensToCurrency(
+  const totalEarningsSummary = parseTokensToCurrency.summary(
+    earnings,
+    vestingModule.chainId,
+  )
+  const totalPendingSummary = parseTokensToCurrency.summary(
     pendingEarnings,
     vestingModule.chainId,
   )
-  const totalActive = parseTokensToCurrency(
+  const totalActiveSummary = parseTokensToCurrency.summary(
     activeEarnings,
     vestingModule.chainId,
   )
-  const totalCompleted = parseTokensToCurrency(
+  const totalCompletedSummary = parseTokensToCurrency.summary(
     completedEarnings,
     vestingModule.chainId,
   )
@@ -74,7 +77,7 @@ export const VestingEarnings = ({
   return (
     <Segment
       title={'Vesting Streams'}
-      count={displayUsd(totalEarnings)}
+      count={displayUsdTotal(totalEarningsSummary)}
       body={
         <div className="space-y-4">
           {/* <DepositCard address={vestingModule.address} /> */}
@@ -88,7 +91,7 @@ export const VestingEarnings = ({
           <SelectableList
             title={'Pending'}
             tooltip={'These streams have not yet started vesting'}
-            count={displayUsd(totalPending)}
+            count={displayUsdTotal(totalPendingSummary)}
             listItems={Object.keys(pendingEarnings).map((token) => {
               return {
                 id: token,
@@ -130,7 +133,7 @@ export const VestingEarnings = ({
             <SelectableList
               title={'Active'}
               tooltip={'These streams are actively vesting'}
-              count={displayUsd(totalActive)}
+              count={displayUsdTotal(totalActiveSummary)}
               listItems={activeStreams.map((stream) => {
                 return {
                   id: `${stream.streamId}`,
@@ -163,7 +166,7 @@ export const VestingEarnings = ({
               tooltip={
                 'These streams have vested & been sent to the beneficiary'
               }
-              count={displayUsd(totalCompleted)}
+              count={displayUsdTotal(totalCompletedSummary)}
               body={
                 <div className="divide-y divide-dotted divide-gray-200 dark:divide-gray-700">
                   {completedStreams.map((stream, index) => (

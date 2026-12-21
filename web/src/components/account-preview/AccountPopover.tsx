@@ -35,7 +35,7 @@ import {
   shortenAddress,
 } from '~/utils/addresses'
 import { copyToClipboard } from '~/utils/copyToClipboard'
-import { SHOW_USD_VALUES, displayUsd } from '~/utils/pricing'
+import { SHOW_USD_VALUES, displayUsdTotal } from '~/utils/pricing'
 import { isSplit } from '~/utils/splits'
 
 const AccountPopover = ({
@@ -198,15 +198,17 @@ const AccountPopoverContentBody = ({
                   <div className="space-y-1">
                     <div className="text-gray-500">
                       <span className="font-medium text-black dark:text-white">
-                        {displayUsd(
-                          parseTokensToCurrency(distributed, chainId),
+                        {displayUsdTotal(
+                          parseTokensToCurrency.summary(distributed, chainId),
                         )}
                       </span>{' '}
                       {distributedText}
                     </div>
                     <div className="text-gray-500">
                       <span className="font-medium text-black dark:text-white">
-                        {displayUsd(parseTokensToCurrency(balances, chainId))}
+                        {displayUsdTotal(
+                          parseTokensToCurrency.summary(balances, chainId),
+                        )}
                       </span>{' '}
                       balance
                     </div>

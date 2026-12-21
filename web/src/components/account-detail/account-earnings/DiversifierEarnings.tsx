@@ -22,7 +22,7 @@ import {
 import { IBalance, IPassThroughWallet, ISwapper } from '~/types'
 import { checkForBalance, validateSplit } from '~/utils/account'
 import { displayBigNumber } from '~/utils/display'
-import { SHOW_USD_VALUES, displayUsd } from '~/utils/pricing'
+import { SHOW_USD_VALUES, displayUsdTotal } from '~/utils/pricing'
 import {
   getDiversifierBalances,
   getDiversifierDistributed,
@@ -67,7 +67,7 @@ export const DiversifierEarnings = ({
     (account) => account?.type === 'swapper',
   ) as ISwapper[]
 
-  const totalEarnings = parseTokensToCurrency(
+  const totalEarningsSummary = parseTokensToCurrency.summary(
     getDiversifierEarnings(passThroughWallet, split, swappers),
     chainId,
   )
@@ -78,14 +78,17 @@ export const DiversifierEarnings = ({
     split,
     swappers,
   )
-  const totalDistributed = parseTokensToCurrency(distributedDict, chainId)
+  const totalDistributedSummary = parseTokensToCurrency.summary(
+    distributedDict,
+    chainId,
+  )
 
   if (render) return render(distributedDict, balanceDict)
 
   return (
     <SecondarySegment
       title={'Earnings'}
-      count={displayUsd(totalEarnings)}
+      count={displayUsdTotal(totalEarningsSummary)}
       body={
         <div className="space-y-6">
           {checkForBalance(balanceDict) || checkForBalance(distributedDict) ? (
@@ -99,7 +102,7 @@ export const DiversifierEarnings = ({
                   tooltip={
                     'These have been swapped and transferred to the beneficiary'
                   }
-                  count={displayUsd(totalDistributed)}
+                  count={displayUsdTotal(totalDistributedSummary)}
                   body={
                     <div className="divide-y divide-dotted divide-gray-200 dark:divide-gray-700">
                       {getDiversifierSwappedInputTokens(
@@ -134,8 +137,11 @@ export const DiversifierEarnings = ({
                                 />
                               </div>
                               <div>
-                                {displayUsd(
-                                  parseTokensToCurrency(outputs, chainId),
+                                {displayUsdTotal(
+                                  parseTokensToCurrency.summary(
+                                    outputs,
+                                    chainId,
+                                  ),
                                 )}
                               </div>
                             </div>
@@ -189,7 +195,7 @@ const DiversifierBalances = ({
     selectAccount(state, passThroughWallet.address, passThroughWallet.chainId),
   )
 
-  const totalBalances = parseTokensToCurrency(
+  const totalBalancesSummary = parseTokensToCurrency.summary(
     getDiversifierSwapBalancesOutputTotal(
       passThroughWallet.balanceQuoteAmounts,
     ),
@@ -217,7 +223,7 @@ const DiversifierBalances = ({
       <SelectableList
         title={'Balances'}
         tooltip={tooltipText}
-        count={displayUsd(totalBalances)}
+        count={displayUsdTotal(totalBalancesSummary)}
         listItems={Object.keys(passThroughWallet.balanceQuoteAmounts).map(
           (inputToken) => {
             return {
@@ -341,8 +347,8 @@ const DiversifierSwapOutputDisplay = ({
       <div>
         <div className="text-xs text-gray-500 dark:text-gray-400">
           {!SHOW_USD_VALUES ? null : tokenMetadata?.price && chain ? (
-            displayUsd(
-              parseTokensToCurrency(
+            displayUsdTotal(
+              parseTokensToCurrency.summary(
                 {
                   [token]: amount,
                 },
