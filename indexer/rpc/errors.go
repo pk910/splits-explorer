@@ -196,6 +196,8 @@ var messagePatterns = []messagePattern{
 	// The endpoint's own trouble.
 	{kindRetry, "specify an address", "measured: publicnode (Gnosis) refuses eth_getLogs without an address, " +
 		"code -32701; another endpoint may accept it", "logs"},
+	{kindRetry, "only the latest", "measured: dRPC free plan (BSC), code -32602, 'only the latest 250 blocks " +
+		"are served: fromBlock must be >= ...'; the endpoint still serves recent blocks and other calls", "logs"},
 	{kindRetry, "rate limit", "various", ""},
 	{kindRetry, "too many requests", "various", ""},
 	{kindRetry, "request limit", "various", ""},

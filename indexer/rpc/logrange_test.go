@@ -234,6 +234,47 @@ func TestEndpointThatDoesNotServeIsParked(t *testing.T) {
 	}
 }
 
+// A node that serves only recent history says so about an older range. That
+// is no answer to the query: the next endpoint is asked, and the node stays
+// in use for everything it does serve.
+func TestLogQueryLeavesANodeWithoutHistory(t *testing.T) {
+	recent := rpctest.NewServer(t, func(method string, params []json.RawMessage) (any, *rpctest.Error) {
+		if method != "eth_getLogs" {
+			return echo(method, params)
+		}
+
+		return nil, &rpctest.Error{
+			Code:    -32602,
+			Message: "only the latest 250 blocks are served: fromBlock must be >= 140721332",
+		}
+	})
+	archive := rpctest.NewServer(t, logNode(0))
+
+	created, logs := newTestClient(t, Config{}, recent, archive)
+
+	require.NoError(t, askLogs(t, created, 100))
+	assert.Equal(t, 1, recent.Requests())
+	assert.Equal(t, 1, archive.Requests())
+	assert.Contains(t, logs.String(), "only the latest 250 blocks are served")
+
+	stats := statsOf(t, created)
+	assert.Equal(t, int64(1), stats[0].Failures)
+	assert.Zero(t, stats[0].RateLimited)
+	assert.Zero(t, stats[0].RangeRefusals)
+	assert.False(t, stats[0].LogRangeKnown, "nothing is learned about the range")
+	assert.False(t, stats[0].Parked)
+
+	// After the pause of an ordinary failure it serves other calls again.
+	time.Sleep(2 * testCoolDown)
+
+	var result string
+
+	require.NoError(t, created.Do(context.Background(), &Call{Method: "x", Result: &result}))
+	assert.Equal(t, "x", result)
+	assert.Equal(t, 2, recent.Requests())
+	assert.Equal(t, 1, archive.Requests())
+}
+
 func TestStatedLimit(t *testing.T) {
 	tests := map[string]uint64{
 		"ranges over 100 blocks are not supported on free plan":                                   100,

@@ -90,8 +90,12 @@ const (
 	// before it goes to one that is usable now. Endpoints differ by orders
 	// of magnitude in the block range they accept, and a rate limit is over
 	// within a second: waiting for the wide endpoint is cheaper than asking
-	// a narrow one for a fraction of the range.
-	logPatience = 5 * time.Second
+	// a narrow one for a fraction of the range. Measured on BSC, 2026-12-21:
+	// after four rate-limit answers in a row the endpoint that takes 5,000
+	// blocks was 8 to 16 seconds from usable, and with a patience of 5
+	// seconds the queries went to a fallback that takes 10 blocks each, 8
+	// requests for 40 blocks.
+	logPatience = 30 * time.Second
 )
 
 // endpoint is one node with its own rate limit and health.
@@ -392,6 +396,7 @@ func (c *client) send(ctx context.Context, calls []*Call) error {
 			}
 
 			last = err
+			failedAt := attempt + 1
 
 			// An endpoint that answered part of a batch made progress:
 			// only the rest is asked again, and the attempts start over.
@@ -401,7 +406,7 @@ func (c *client) send(ctx context.Context, calls []*Call) error {
 				attempt = -1
 			}
 
-			c.putAside(target, err, calls, attempt+1)
+			c.putAside(target, err, calls, failedAt)
 
 			if partial != nil {
 				break

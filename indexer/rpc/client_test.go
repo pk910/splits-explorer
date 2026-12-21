@@ -448,6 +448,8 @@ func TestClassify(t *testing.T) {
 		{"eth_getLogs", -32701, "exceed maximum block range: 50000", ErrRangeTooLarge, false},
 		{"eth_getLogs", -32701, "Please specify an address in your request or, to remove restrictions, order a " +
 			"dedicated full node here: https://example.org/host", nil, true},
+		{"eth_getLogs", -32602, "only the latest 250 blocks are served: fromBlock must be >= 140721332", nil, true},
+		{"eth_getBlockByNumber", -32602, "only the latest 250 blocks are served", nil, false},
 		{"eth_getLogs", -32614, "eth_getLogs is limited to a 10,000 range", ErrRangeTooLarge, false},
 		{"eth_getLogs", -32000, "block range is too wide", ErrRangeTooLarge, false},
 		{"eth_getLogs", -32000, "query timeout exceeded", ErrTooManyResults, false},
@@ -561,7 +563,7 @@ func TestPartiallyAnsweredBatch(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	logger, _ := testLogger()
+	logger, output := testLogger()
 
 	// Two attempts are far fewer than the rounds needed: progress must
 	// start them over.
@@ -590,4 +592,10 @@ func TestPartiallyAnsweredBatch(t *testing.T) {
 	// Every call was served once: nothing answered was asked again.
 	assert.Equal(t, count, served)
 	assert.Equal(t, 6, requests)
+
+	// Each partly answered batch is reported with the attempt it was, the
+	// first, although the attempts start over after it.
+	assert.Equal(t, 5, strings.Count(output.String(), "rpc endpoint failed"))
+	assert.Equal(t, 5, strings.Count(output.String(), "attempt=1 "))
+	assert.NotContains(t, output.String(), "attempt=0")
 }
