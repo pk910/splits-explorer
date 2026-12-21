@@ -170,7 +170,10 @@ const ContractsTable = ({
           )
         },
       }),
-      columnHelper.accessor((row) => row.account.latestActivity, {
+      // Sorted by, never shown: the block in which the address got its role
+      // in the contract. (The column showed the contract's own last
+      // activity, which the list of an address's contracts does not have.)
+      columnHelper.accessor((row) => row.account.latestBlock, {
         id: 'lastActivity',
         header: 'Last activity',
         maxSize: 100,
@@ -209,7 +212,7 @@ const ContractsTable = ({
       // No Total column. It showed the related contract's own balance and
       // earnings, which are in that contract's data and not in the list of
       // an address's contracts.
-      columnVisibility: { total: false },
+      columnVisibility: { total: false, lastActivity: false },
     },
     initialState: {
       pagination: {

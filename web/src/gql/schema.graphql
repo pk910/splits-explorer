@@ -93,8 +93,7 @@ type Relation {
   paused: Boolean!
   "For a holder: the split behind the liquid split."
   split: ID
-  "Unix time of the contract's latest activity."
-  latestActivity: Int!
+  "The block in which the address got this role; 0 where that is not recorded."
   sinceBlock: Int!
 }
 

@@ -41,7 +41,6 @@ export const RELATION_FIELDS_FRAGMENT = gql`
     distributeDirection
     paused
     split
-    latestActivity
     sinceBlock
   }
 `
@@ -58,7 +57,6 @@ export type GqlRelation = {
   distributeDirection: 'push' | 'pull' | null
   paused: boolean
   split: string | null
-  latestActivity: number
   sinceBlock: number
 }
 
@@ -93,7 +91,7 @@ export const relatedFromRelations = (
     ownedPassThroughWallets: [],
   }
 
-  // The newest relations come first; a table sorts by latest activity.
+  // The newest relations come first.
   relations.forEach((relation) => {
     const type = relation.contractType
     if (!type) return
@@ -101,8 +99,11 @@ export const relatedFromRelations = (
     const shared = {
       address,
       chainId,
+      // The block in which the address got its role: what a list of related
+      // contracts is sorted by. When the contract itself was last active is
+      // in the contract's data, not in the relation.
       latestBlock: relation.sinceBlock,
-      latestActivity: relation.latestActivity,
+      latestActivity: 0,
       parentEntityType: relation.parentEntityType ?? undefined,
       contractEarnings: {},
       balances: {},

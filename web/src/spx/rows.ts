@@ -418,7 +418,6 @@ export const relationRow = (
     paused: relation.paused,
     // For a holder: the split behind the liquid split.
     split: relation.split.length > 0 ? address(relation.split) : null,
-    latestActivity: Number(relation.latestActivity),
     sinceBlock: Number(relation.sinceBlock),
   }
 }
