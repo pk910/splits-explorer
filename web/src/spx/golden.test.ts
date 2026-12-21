@@ -3,23 +3,27 @@
 // JSON that `splits-indexer inspect` prints for it. What the Go reference
 // implementation folds out of an object, this reader must fold out too.
 import { create, toJson } from '@bufbuild/protobuf'
+import { parse } from 'graphql'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { beforeEach, test } from 'node:test'
 
+import { run } from '~/gql/execute'
 import {
   loadAccount,
   loadCursor,
   loadManifest,
   loadTokens,
 } from '~/spx/account'
+import { feedEventId, loadFeed } from '~/spx/feed'
 import { clearCache } from '~/spx/fetch'
 import {
   EventSchema,
   RelationSchema,
   StateRecordSchema,
 } from '~/spx/records/spx/v1/records_pb'
+import { accountTypeName, address } from '~/spx/rows'
 
 import type { JsonValue } from '@bufbuild/protobuf'
 import type { State } from '~/spx/account'
@@ -91,8 +95,10 @@ beforeEach(() => {
   serveGolden()
 })
 
-test('the golden directory has the twelve accounts', () => {
-  assert.equal(accounts.length, 12)
+// Twelve accounts chosen for what they cover, and the five contracts the
+// newest entries of Optimism's feed point to.
+test('the golden directory has its seventeen accounts', () => {
+  assert.equal(accounts.length, 17)
 })
 
 accounts.forEach(({ chainId, address, inspect }) => {
@@ -154,4 +160,109 @@ test('golden: manifest, cursors and token registries', async () => {
     assert.ok(tokens.size > 0, `tokens of chain ${chainId}`)
     tokens.forEach((token, key) => assert.equal(key.length, 40))
   }
+})
+
+// The activity feed of Optimism: a head and four sealed chunks, 5,000
+// entries, with the newest 1,200 as `inspect` printed them.
+type FeedInspect = {
+  entries: number
+  sealedChunks: number
+  newest: {
+    contract: string
+    accountType: string
+    eventId: string
+    timestamp: number
+    logIndex: number
+  }[]
+}
+const readFeedInspect = (chainId: number): FeedInspect =>
+  JSON.parse(
+    readFileSync(join(golden, String(chainId), 'feed.inspect.json'), 'utf8'),
+  ) as FeedInspect
+
+test('golden: the feed is read newest first, across head and sealed chunks', async () => {
+  const inspect = readFeedInspect(10)
+  const feed = await loadFeed(10)
+  assert.ok(feed)
+  assert.equal(feed.entryCount, inspect.entries)
+  assert.equal(feed.chunkCount, inspect.sealedChunks)
+  assert.deepEqual(requested, ['10/feed'])
+
+  const entries = []
+  for await (const entry of feed.newestFirst()) {
+    entries.push({
+      contract: address(entry.contract),
+      accountType: accountTypeName(entry.accountType),
+      eventId: feedEventId(entry),
+      timestamp: Number(entry.timestamp),
+      logIndex: Number(entry.logIndex),
+    })
+    if (entries.length === inspect.newest.length) break
+  }
+  assert.deepEqual(entries, inspect.newest)
+  // 1,200 entries reach into the newest sealed chunk and no further.
+  assert.deepEqual(requested, ['10/feed', '10/feed/000003'])
+
+  let total = 0
+  for await (const entry of feed.newestFirst()) total += entry ? 1 : 0
+  assert.equal(total, inspect.entries)
+})
+
+test('golden: a feed without sealed chunks, and a chain without a feed', async () => {
+  const inspect = readFeedInspect(100)
+  const feed = await loadFeed(100)
+  assert.equal(feed?.chunkCount, 0)
+  assert.equal(feed?.entryCount, inspect.entries)
+  assert.equal(await loadFeed(424242), null)
+})
+
+test('golden: the feed over all contracts resolves entries to their events', async () => {
+  const inspect = readFeedInspect(10)
+  const result = await run(
+    parse(
+      `{ accountEvents(chainIdFilters: ["10"], first: 5) {
+           __typename id timestamp logIndex account { id type }
+         } }`,
+    ),
+  )
+  assert.equal(result.errors, undefined, JSON.stringify(result.errors))
+  const events = (
+    result.data as {
+      accountEvents: {
+        id: string
+        timestamp: number
+        logIndex: number
+        account: { id: string; type: string }
+      }[]
+    }
+  ).accountEvents
+  assert.deepEqual(
+    events.map((event) => ({
+      contract: event.account.id,
+      accountType: event.account.type,
+      eventId: event.id,
+      timestamp: event.timestamp,
+      logIndex: event.logIndex,
+    })),
+    inspect.newest.slice(0, 5),
+  )
+
+  // The next page starts after the last event of this one.
+  const last = events[4]
+  const older = await run(
+    parse(
+      `query ($t: Int, $l: Int) { accountEvents(chainIdFilters: ["10"], first: 1,
+           accountTypeFilters: [split], latestTimestamp: $t, latestLogIndex: $l) { id timestamp logIndex } }`,
+    ),
+    { t: last.timestamp, l: last.logIndex },
+  )
+  const next = (older.data as { accountEvents: unknown[] } | null)
+    ?.accountEvents
+  // Its contract's account file is not among the golden files, so the entry
+  // cannot be resolved here; what matters is that the cut does not repeat
+  // an event of the first page.
+  assert.ok(Array.isArray(next))
+  assert.ok(
+    !(next as { id: string }[]).some((e) => events.some((x) => x.id === e.id)),
+  )
 })

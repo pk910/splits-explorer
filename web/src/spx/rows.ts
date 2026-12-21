@@ -180,7 +180,9 @@ export const contractRow = (chain: string, id: string, state: State) => {
         creator: address(split.creator),
         salt: optional(split.salt, address),
         // Not a column of the Splits database: set for a mainnet v1 split
-        // whose recipients could not be recovered (architecture.md 7.3).
+        // whose recipients could not be recovered. SplitMain on Ethereum
+        // does not emit them; the indexer takes them from the transaction
+        // input, which fails for some splits set through another contract.
         recipientsUnknown: split.recipientsUnknown,
       }
     }

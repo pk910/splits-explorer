@@ -35,6 +35,12 @@ export const largeStateKey = (
   generation: number,
 ): string => `${headKey(chainId, address)}/s/${seq(generation)}`
 
+// The activity feed of a chain: head and sealed chunks.
+export const feedKey = (chainId: number): string => `${chainId}/feed`
+
+export const feedChunkKey = (chainId: number, n: number): string =>
+  `${feedKey(chainId)}/${seq(n)}`
+
 export const tokensKey = (chainId: number): string => `${chainId}/reg/tokens`
 
 export const registryChunkKey = (head: string, n: number): string =>

@@ -45,7 +45,6 @@ const TYPES = {
 const REDIRECTS = [
   [/^\/splits\/([^/]+)\/(edit\/|transfer\/)?$/, '/accounts/$1/$2'],
   [/^\/splits\/$/, '/'],
-  [/^\/accounts\/$/, '/'],
   [/^\/split\/$/, '/new/split/'],
   [/^\/waterfall\/$/, '/new/waterfall/'],
   [/^\/new\/recoup\/$/, '/new/waterfall/'],

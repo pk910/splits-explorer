@@ -497,8 +497,14 @@ test('queries the store cannot answer say so', async () => {
     (await messages('{ accounts(filter: { chainId: "100" }) { id } }'))![0],
     /not supported/,
   )
-  assert.match(
-    (await messages('{ accountEvents(first: 5) { id } }'))![0],
-    /needs accountFilters/,
+  // The feed over all contracts is answered from the per-chain feed
+  // objects; a store without any gives an empty feed, not an error.
+  assert.deepEqual(
+    JSON.parse(
+      JSON.stringify(
+        (await run(parse('{ accountEvents(first: 5) { id } }'))).data,
+      ),
+    ),
+    { accountEvents: [] },
   )
 })

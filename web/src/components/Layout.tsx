@@ -3,6 +3,7 @@ import React, { useCallback, useState } from 'react'
 import {
   HomeIcon,
   MagnifyingGlassIcon,
+  MapIcon,
   PencilSquareIcon,
 } from '@heroicons/react/24/outline'
 import { usePathname } from 'next/navigation'
@@ -265,6 +266,12 @@ const NavigationMenu = ({
           title={'Search'}
         />
       )}
+      <MenuItem
+        path={'/accounts'}
+        icon={<MapIcon className="w-5" />}
+        title={'Explore'}
+        isActive={pathname === '/accounts/'}
+      />
       <MenuItem
         path={'/new'}
         icon={<PencilSquareIcon className="w-5" />}

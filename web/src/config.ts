@@ -27,7 +27,8 @@ export const SPLITS_SDK_API_CONFIG = {
 }
 
 // Where this app runs. Used for wallet metadata.
-export const SITE_URL = 'https://splits-explorer.pk910.de'
+// The site's main address. splits-explorer.pk910.de serves the same site.
+export const SITE_URL = 'https://splits-explorer.org'
 
 // The repository of this self-hosted copy.
 export const REPOSITORY_URL = 'https://github.com/pk910/splits-explorer'

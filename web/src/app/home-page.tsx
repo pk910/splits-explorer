@@ -4,7 +4,6 @@ import React from 'react'
 
 import SearchPage from '~/app/search/search-page'
 import Card from '~/components/Card'
-import FeaturedAccounts from '~/components/FeaturedAccounts'
 import SiteNotice from '~/components/SiteNotice'
 import OneColumnLayout from '~/components/page-layouts/OneColumnLayout'
 import ActivitySection from '~/components/wallet/ActivitySection'
@@ -26,8 +25,7 @@ export default function Home(): JSX.Element {
     isLoadingConnectedUser ||
     (!!connectedAddress && isLoadingConnectedUser === undefined)
 
-  // The notice and the featured accounts line up with the search box above
-  // them (OneColumnLayout narrow) and with the dashboard.
+  // The notice lines up with the search box above it (OneColumnLayout narrow).
   return (
     <>
       <SearchPage />
@@ -44,7 +42,6 @@ export default function Home(): JSX.Element {
           </div>
         </OneColumnLayout>
       )}
-      <FeaturedAccounts className="mt-12" />
     </>
   )
 }

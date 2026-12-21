@@ -1369,6 +1369,70 @@ export declare type Event = Message<"spx.v1.Event"> & {
 export declare const EventSchema: GenMessage<Event>;
 
 /**
+ * FeedEntry is one entry of a chain's activity feed: a reference to an event
+ * filed under a contract account. The event itself is in that account's
+ * object.
+ *
+ * The event's id is "{id_prefix}-0x{tx_hash}-{log_index}{id_suffix}", or
+ * raw_id where it does not have that shape: the same parts as in Event.
+ *
+ * @generated from message spx.v1.FeedEntry
+ */
+export declare type FeedEntry = Message<"spx.v1.FeedEntry"> & {
+  /**
+   * Address of the contract account the event is filed under.
+   *
+   * @generated from field: bytes contract = 1;
+   */
+  contract: Uint8Array;
+
+  /**
+   * Account type of that contract when the entry was written.
+   *
+   * @generated from field: spx.v1.AccountType account_type = 2;
+   */
+  accountType: AccountType;
+
+  /**
+   * Unix time of the event, in seconds.
+   *
+   * @generated from field: uint64 timestamp = 3;
+   */
+  timestamp: bigint;
+
+  /**
+   * @generated from field: bytes tx_hash = 4;
+   */
+  txHash: Uint8Array;
+
+  /**
+   * @generated from field: uint64 log_index = 5;
+   */
+  logIndex: bigint;
+
+  /**
+   * @generated from field: string id_prefix = 6;
+   */
+  idPrefix: string;
+
+  /**
+   * @generated from field: string id_suffix = 7;
+   */
+  idSuffix: string;
+
+  /**
+   * @generated from field: string raw_id = 8;
+   */
+  rawId: string;
+};
+
+/**
+ * Describes the message spx.v1.FeedEntry.
+ * Use `create(FeedEntrySchema)` to create a new message.
+ */
+export declare const FeedEntrySchema: GenMessage<FeedEntry>;
+
+/**
  * Contract is one tracked contract of a chain.
  *
  * @generated from message spx.v1.Contract

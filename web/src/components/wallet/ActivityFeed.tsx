@@ -58,7 +58,8 @@ const ActivityFeed = ({
   )
 }
 
-const FeedItem = ({ event }: { event: IAccountEvent }) => {
+// Also the item of the Explore page's feed (~/components/ExploreActivity).
+export const FeedItem = ({ event }: { event: IAccountEvent }) => {
   const { parseTokenToCurrency } = useParseTokens()
   const amount = getEventAmount(event, parseTokenToCurrency)
   return (

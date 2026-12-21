@@ -13,6 +13,8 @@ export type AccountEventFilters = {
   accountTypeFilters?: IAccountType['type'][]
   upstreamAccountFilters?: IAccount[]
   skip?: boolean
+  // Events per page. Default: PAGE_SIZE.
+  pageSize?: number
 }
 
 const useAccountEvents = ({
@@ -21,6 +23,7 @@ const useAccountEvents = ({
   accountTypeFilters = [],
   upstreamAccountFilters = [],
   skip = false,
+  pageSize = PAGE_SIZE,
 }: AccountEventFilters): {
   events: IAccountEvent[]
   hasMore: boolean
@@ -52,7 +55,7 @@ const useAccountEvents = ({
         chainIdFilters,
         accountTypeFilters,
         upstreamAccountFilters,
-        PAGE_SIZE,
+        pageSize,
         latestTimestamp,
         latestLogIndex,
       )
@@ -94,6 +97,7 @@ const useAccountEvents = ({
     isNoMoreEvents,
     latestLogIndex,
     latestTimestamp,
+    pageSize,
     skip,
     upstreamAccountFilters,
   ])

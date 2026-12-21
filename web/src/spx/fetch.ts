@@ -5,7 +5,8 @@
 
 import { DATA_URL } from '~/config'
 
-// The indexer stores heads with max-age=30 (architecture.md 8.3).
+// The indexer stores heads with Cache-Control max-age=30, so the web
+// server's cache and the browser's hold a head that long as well.
 export const MUTABLE_TTL_MS = 30_000
 
 const MAX_CONCURRENT_REQUESTS = 16

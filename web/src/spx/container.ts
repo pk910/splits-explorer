@@ -10,6 +10,7 @@ export const STREAM_STATE = 1
 export const STREAM_REL = 2
 export const STREAM_EVT = 3
 export const STREAM_TOKENS = 5
+export const STREAM_FEED = 7
 
 const CODEC_NONE = 0
 const CODEC_DEFLATE = 1

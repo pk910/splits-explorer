@@ -159,7 +159,9 @@ const SPLIT_TYPES: AccountType[] = [
 // The contracts in which an address has a role, as rows of the contract's
 // table joined with its `accounts` row. The store keeps only the address of
 // each contract with the role (the `rel` stream), so every contract shown
-// costs a read of its head (architecture.md D12).
+// costs a read of its head. The type of a related account is not kept
+// with the relation, because an address can turn from a user into a
+// contract and every copy of its type would then be wrong.
 //
 // Each list is a function, which the GraphQL executor calls only for the
 // lists a query asks for.
@@ -225,7 +227,8 @@ export type FilterPageArgs = {
   after?: string
 }
 
-// The store is keyed by address and cannot be listed (architecture.md 8.3),
+// The store is keyed by address and cannot be listed (its objects are
+// readable one by one, the bucket is not),
 // so the two paging queries over all accounts of a chain do not exist here.
 // The explorer never used them.
 const UNSUPPORTED_FILTER =
