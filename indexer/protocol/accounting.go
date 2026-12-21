@@ -768,6 +768,18 @@ func (r *logRun) saveDistributeEvent(
 		}
 	}
 
+	r.saveDistributeEventOn(accountAddress, split, token, amount, distributor)
+
+	return nil
+}
+
+// saveDistributeEventOn is the second half of saveDistributeEvent: the
+// event itself, saved on the account the first half has chosen.
+func (r *logRun) saveDistributeEventOn(
+	accountAddress, split, token []byte,
+	amount *big.Int,
+	distributor []byte,
+) {
 	id := r.distributionEventID()
 
 	event := r.newEvent(spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_DISTRIBUTION, id, accountAddress)
@@ -780,8 +792,6 @@ func (r *logRun) saveDistributeEvent(
 	r.events.save(event)
 
 	r.noteTransactionEvent(ScratchDistributionEvents, id)
-
-	return nil
 }
 
 // saveDistributionShareEvent is saveDistributeDistributionEvent and

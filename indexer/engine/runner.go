@@ -369,6 +369,7 @@ func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 		Contracts: r.chain.Contracts,
 		Caller:    r.chain.Caller,
 		Receipts:  r.chain.Receipts,
+		Inputs:    r.chain.Inputs,
 		Registry:  r.registry,
 		Tracked:   r.tracked,
 		Limits:    r.svc.limits,

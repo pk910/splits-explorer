@@ -30,6 +30,9 @@ type TxnParams struct {
 	// Receipts returns the logs of a transaction. It may be nil; the
 	// handlers that need it then fail.
 	Receipts chain.ReceiptReader
+	// Inputs returns sender, target and input of a transaction. It
+	// may be nil; the handlers that need it then fail.
+	Inputs chain.TransactionReader
 	// Registry is the chain's registry as loaded from the store. The Txn
 	// adds new contracts and tokens to it; whoever owns it must reload it
 	// when the batch is over and Txn.RegistryChanged reports true, whether
@@ -62,7 +65,11 @@ type Txn struct {
 	finished        bool
 }
 
-var _ protocol.Txn = (*Txn)(nil)
+var (
+	_ protocol.Txn                    = (*Txn)(nil)
+	_ protocol.TransactionLogReader   = (*Txn)(nil)
+	_ protocol.TransactionInputReader = (*Txn)(nil)
+)
 
 var errTxnFinished = errors.New("engine: batch view used after Batch")
 
@@ -258,6 +265,16 @@ func (t *Txn) TransactionLogs(ctx context.Context, txHash []byte) ([]chain.Log, 
 	}
 
 	return t.params.Receipts.TransactionLogs(ctx, txHash)
+}
+
+// TransactionInput returns sender, target and input of a transaction. It
+// makes the Txn a protocol.TransactionInputReader.
+func (t *Txn) TransactionInput(ctx context.Context, txHash []byte) (*chain.Transaction, error) {
+	if t.params.Inputs == nil {
+		return nil, protocol.ErrNoTransactionInput
+	}
+
+	return t.params.Inputs.Transaction(ctx, txHash)
 }
 
 // RegistryChanged reports whether the batch added contracts or tokens to the

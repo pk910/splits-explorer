@@ -111,7 +111,7 @@ func cloneModule[T proto.Message](record T) (T, error) {
 // subgraph creates v1 splits in call handlers, which run after the event
 // handlers of a transaction: there this handler found only splits that were
 // older than the Recoup. In the dump 10 of the 15 splits under a mainnet
-// Recoup have no parent for that reason. Step 7.8 has to keep that.
+// Recoup have no parent for that reason; setSplitParentRecoup keeps that.
 func handleCreateRecoup(ctx context.Context, r *logRun, args abi.Args) error {
 	module, err := argAddress(args, "waterfallModule")
 	if err != nil {
@@ -152,10 +152,12 @@ func handleCreateRecoup(ctx context.Context, r *logRun, args abi.Args) error {
 }
 
 // setSplitParentRecoup marks an address as part of a Recoup if it is a
-// split.
+// split. A split the subgraph creates in a call handler of the same
+// transaction (Ethereum mainnet, see handleCreateRecoup) did not exist for
+// it yet and stays unmarked.
 func (r *logRun) setSplitParentRecoup(ctx context.Context, address []byte) error {
 	previous, err := r.splitRecord(ctx, address)
-	if err != nil || previous == nil {
+	if err != nil || previous == nil || r.splitCreatedByCall(address) {
 		return err
 	}
 

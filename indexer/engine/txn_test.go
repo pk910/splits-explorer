@@ -503,3 +503,31 @@ func TestTxnTransactionLogs(t *testing.T) {
 	require.Len(t, logs, 1)
 	assert.Equal(t, uint64(7), logs[0].LogIndex)
 }
+
+type fakeInputs struct{ transaction chain.Transaction }
+
+func (f *fakeInputs) Transaction(context.Context, []byte) (*chain.Transaction, error) {
+	return &f.transaction, nil
+}
+
+// The batch view hands out transactions if it was given a reader, and says
+// so clearly if it was not.
+func TestTxnTransactionInput(t *testing.T) {
+	st := newStore(t)
+	seed(t, st)
+
+	txn, _ := newTestTxn(t, st, &fakeCaller{})
+
+	var reader protocol.TransactionInputReader = txn
+
+	_, err := reader.TransactionInput(context.Background(), make([]byte, 32))
+	require.ErrorIs(t, err, protocol.ErrNoTransactionInput)
+
+	txn.params.Inputs = &fakeInputs{transaction: chain.Transaction{From: addr(1), Input: []byte{7}}}
+
+	transaction, err := reader.TransactionInput(context.Background(), make([]byte, 32))
+	require.NoError(t, err)
+	assert.Equal(t, addr(1), transaction.From)
+	assert.Nil(t, transaction.To)
+	assert.Equal(t, []byte{7}, transaction.Input)
+}

@@ -29,6 +29,10 @@ type route struct {
 	// signature its canonical signature.
 	abi       string
 	signature string
+	// only switches the row off on chains that lack the feature. A row with
+	// only may stand beside a row with unless for the same event of the same
+	// emitter and the same feature: each chain then has one of the two.
+	only chain.Feature
 	// unless switches the row off on chains that have the feature.
 	unless chain.Feature
 	apply  applyFunc
@@ -163,6 +167,7 @@ func routes() []route {
 	rows = append(rows, moduleRoutes()...)
 	rows = append(rows, liquidSplitRoutes()...)
 	rows = append(rows, swapperRoutes()...)
+	rows = append(rows, ethereumRoutes()...)
 
 	return rows
 }
@@ -177,6 +182,9 @@ type emitter struct {
 // table is the dispatch table, indexed by emitter and event topic.
 type table struct {
 	byEmitter map[emitter]map[string]*route
+	// byFeature holds the rows with only: the handlers an event has on the
+	// chains with a feature, in place of the row in byEmitter.
+	byFeature map[emitter]map[string]*route
 	// followed holds the topics of the events of followed contracts.
 	followed map[string]struct{}
 	// anyAddress holds the rows of events handled whoever emits them, by
@@ -188,6 +196,7 @@ type table struct {
 func newTable(rows []route) (*table, error) {
 	out := &table{
 		byEmitter:  make(map[emitter]map[string]*route, 16),
+		byFeature:  make(map[emitter]map[string]*route, 1),
 		followed:   make(map[string]struct{}, 16),
 		anyAddress: make(map[string]*route, 1),
 	}
@@ -225,16 +234,22 @@ func newTable(rows []route) (*table, error) {
 		}
 
 		key := emitter{source: row.source, kind: row.kind}
-		if out.byEmitter[key] == nil {
-			out.byEmitter[key] = make(map[string]*route, 8)
+
+		index := out.byEmitter
+		if row.only != "" {
+			index = out.byFeature
 		}
 
-		if _, taken := out.byEmitter[key][string(event.Topic)]; taken {
+		if index[key] == nil {
+			index[key] = make(map[string]*route, 8)
+		}
+
+		if _, taken := index[key][string(event.Topic)]; taken {
 			return nil, fmt.Errorf("protocol: two handlers for %s of %s%s",
 				row.signature, row.source, row.kind)
 		}
 
-		out.byEmitter[key][string(event.Topic)] = row
+		index[key][string(event.Topic)] = row
 
 		if row.kind != chain.KindUnknown {
 			out.followed[string(event.Topic)] = struct{}{}
@@ -250,6 +265,10 @@ var defaultTable = sync.OnceValues(func() (*table, error) { return newTable(rout
 func (t *table) lookup(contracts chain.Contracts, from emitter, log *chain.Log) *route {
 	if len(log.Topics) == 0 {
 		return nil
+	}
+
+	if row := t.byFeature[from][string(log.Topics[0])]; row != nil && contracts.Feature(row.only) {
+		return row
 	}
 
 	row := t.byEmitter[from][string(log.Topics[0])]
