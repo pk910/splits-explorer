@@ -13,6 +13,8 @@ import (
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 
+	"github.com/pk910/splits-explorer/indexer/chain"
+	"github.com/pk910/splits-explorer/indexer/inspect"
 	"github.com/pk910/splits-explorer/indexer/spx"
 	"github.com/pk910/splits-explorer/indexer/store"
 )
@@ -47,7 +49,7 @@ func newGoldenCommand(log *logrus.Logger) *cobra.Command {
 				return err
 			}
 
-			st, err := cfg.openStore(ctx, log)
+			st, err := cfg.OpenStore(ctx, log)
 			if err != nil {
 				return err
 			}
@@ -64,12 +66,12 @@ func newGoldenCommand(log *logrus.Logger) *cobra.Command {
 					return fmt.Errorf("%q is not <chain>:<address>", arg)
 				}
 
-				info, err := parseChainArg(chainName)
+				info, err := chain.ByName(chainName)
 				if err != nil {
 					return err
 				}
 
-				address, err := parseAddressArg(addressText)
+				address, err := inspect.ParseAddress(addressText)
 				if err != nil {
 					return err
 				}
@@ -91,7 +93,7 @@ func newGoldenCommand(log *logrus.Logger) *cobra.Command {
 					return err
 				}
 
-				view, err := buildAccountView(ctx, st, info, address, goldenEvents, true)
+				view, err := inspect.Account(ctx, st, info, address, goldenEvents, true)
 				if err != nil {
 					return err
 				}

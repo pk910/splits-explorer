@@ -10,7 +10,7 @@ Each object sits under its store key with a suffix: `.spx` for SPX containers,
 newest 1,200 events, newest first. 1,200 is more than one sealed chunk, so a
 reader has to cross from the head into a chunk.
 
-Regenerate with `splits-indexer golden --config <store config> <chain>:<address>...`.
+Regenerate with `splits-import golden --config <store config> <chain>:<address>...`.
 
 | Chain | Address | What it is |
 |---|---|---|

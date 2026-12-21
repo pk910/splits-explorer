@@ -8,7 +8,7 @@ import (
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 
-	"github.com/pk910/splits-explorer/indexer/importer"
+	"github.com/pk910/splits-explorer/indexer/dump/importer"
 )
 
 func newImportCommand(log *logrus.Logger) *cobra.Command {
@@ -26,7 +26,7 @@ func newImportCommand(log *logrus.Logger) *cobra.Command {
 		Short: "Import the Splits dump (the output of pg_restore -a -f -) into the store",
 		Long: "Reads COPY text from standard input or --input and writes account heads, " +
 			"sealed chunks, registries, cursors and the manifest.\n\n" +
-			"  pg_restore -a -f - splits-indexer.dump | splits-indexer import --config c.yaml",
+			"  pg_restore -a -f - splits-indexer.dump | splits-import import --config c.yaml",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
@@ -64,7 +64,7 @@ func newImportCommand(log *logrus.Logger) *cobra.Command {
 				input = os.Stdin
 			}
 
-			st, err := cfg.openStore(ctx, log)
+			st, err := cfg.OpenStore(ctx, log)
 			if err != nil {
 				return err
 			}

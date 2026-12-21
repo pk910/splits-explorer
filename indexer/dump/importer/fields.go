@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/pk910/splits-explorer/indexer/pgdump"
+	"github.com/pk910/splits-explorer/indexer/dump/pgdump"
 )
 
 var errFormat = errors.New("unexpected format")

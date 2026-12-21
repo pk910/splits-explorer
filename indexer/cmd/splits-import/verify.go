@@ -10,13 +10,13 @@ import (
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 
-	"github.com/pk910/splits-explorer/indexer/verify"
+	"github.com/pk910/splits-explorer/indexer/dump/verify"
 )
 
 func newVerifyCommand(log *logrus.Logger) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "verify",
-		Short: "Check a store against the dump, another store or the chain",
+		Short: "Check a store against the dump",
 	}
 
 	cmd.AddCommand(newVerifyDumpCommand(log))
@@ -42,7 +42,7 @@ func newVerifyDumpCommand(log *logrus.Logger) *cobra.Command {
 		Short: "Decode the store into rows and compare them with the dump",
 		Long: "Reads the store, then the COPY text of the dump from standard input or --input, " +
 			"and compares them table by table and chain by chain.\n\n" +
-			"  pg_restore -a -f - splits-indexer.dump | splits-indexer verify dump --config c.yaml",
+			"  pg_restore -a -f - splits-indexer.dump | splits-import verify dump --config c.yaml",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
@@ -70,7 +70,7 @@ func newVerifyDumpCommand(log *logrus.Logger) *cobra.Command {
 				input = file
 			}
 
-			st, err := cfg.openStore(ctx, log)
+			st, err := cfg.OpenStore(ctx, log)
 			if err != nil {
 				return err
 			}

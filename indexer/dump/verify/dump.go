@@ -17,7 +17,7 @@ import (
 
 	"github.com/pk910/splits-explorer/indexer/account"
 	"github.com/pk910/splits-explorer/indexer/chain"
-	"github.com/pk910/splits-explorer/indexer/pgdump"
+	"github.com/pk910/splits-explorer/indexer/dump/pgdump"
 	"github.com/pk910/splits-explorer/indexer/registry"
 	"github.com/pk910/splits-explorer/indexer/spx"
 	"github.com/pk910/splits-explorer/indexer/spxpb"

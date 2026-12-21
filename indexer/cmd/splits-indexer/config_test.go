@@ -2,7 +2,9 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -136,21 +138,29 @@ func TestParseUntilBlocks(t *testing.T) {
 	}
 }
 
-func TestArguments(t *testing.T) {
-	address, err := parseAddressArg("0x00000000000000000000000000000000000000AA")
-	require.NoError(t, err)
-	assert.Len(t, address, 20)
-
-	for _, bad := range []string{"", "0x12", "zz"} {
-		_, err := parseAddressArg(bad)
-		require.Error(t, err, bad)
-	}
-
-	info, err := parseChainArg("xdai")
-	require.NoError(t, err)
-	assert.Equal(t, uint64(100), info.ID)
-
+func TestEnvNames(t *testing.T) {
 	assert.Equal(t, "RPC_BASE_SEPOLIA", rpcEnvName("base-sepolia"))
+}
+
+// splits-indexer has no settings of the dump tooling: a configuration that
+// carries them is refused instead of half-understood.
+func TestConfigRefusesImportSettings(t *testing.T) {
+	_, err := loadConfig(writeFile(t, "c.yaml", planConfig+"import:\n  workDir: ./work\n"))
+	require.ErrorContains(t, err, "import")
+}
+
+// The indexer binary must not contain the one-time dump tooling. This fails
+// if anything under indexer/dump/ becomes a dependency of this command.
+func TestNoDumpToolingInIndexer(t *testing.T) {
+	out, err := exec.CommandContext(t.Context(), "go", "list", "-deps", ".").Output()
+	require.NoError(t, err)
+
+	deps := strings.Fields(string(out))
+	require.Contains(t, deps, "github.com/pk910/splits-explorer/indexer/engine", "the listing works")
+
+	for _, dep := range deps {
+		assert.NotContains(t, dep, "/indexer/dump", "splits-indexer depends on dump tooling")
+	}
 }
 
 // The example configuration shipped under deploy/ must load.

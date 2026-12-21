@@ -1,11 +1,13 @@
-BINARY := bin/splits-indexer
 PROTO_DIR := ../proto
 PROTO_FILES := $(wildcard $(PROTO_DIR)/spx/v1/*.proto)
 
-.PHONY: build test lint proto fuzz clean
+.PHONY: build test lint check-deps proto fuzz clean
 
+# splits-indexer is the running indexer; splits-import is the one-time dump
+# tooling (import, verify dump, golden files) and is not deployed.
 build:
-	go build -o $(BINARY) ./cmd/splits-indexer
+	go build -o bin/splits-indexer ./cmd/splits-indexer
+	go build -o bin/splits-import ./cmd/splits-import
 
 test:
 	go test -race ./...
@@ -13,6 +15,11 @@ test:
 lint:
 	go vet ./...
 	golangci-lint run ./...
+
+# Fails if the indexer binary depends on the dump tooling.
+check-deps:
+	@! go list -deps ./cmd/splits-indexer | grep -q '/indexer/dump' || \
+		(echo 'splits-indexer depends on indexer/dump' >&2; exit 1)
 
 # Regenerates spxpb/ from ../proto/spx/v1 (the schema is shared with the web client). Needs protoc and protoc-gen-go on PATH.
 proto:

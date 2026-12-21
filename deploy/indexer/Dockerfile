@@ -1,4 +1,5 @@
-# Container image of splits-indexer. Build from the repository root:
+# Container image of splits-indexer. It ships the indexer only; the one-time
+# dump tooling (splits-import) is not in it. Build from the repository root:
 #
 #   docker build -f deploy/indexer/Dockerfile -t splits-indexer .
 #

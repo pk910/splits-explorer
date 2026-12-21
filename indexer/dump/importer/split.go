@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"github.com/pk910/splits-explorer/indexer/pgdump"
+	"github.com/pk910/splits-explorer/indexer/dump/pgdump"
 )
 
 const (

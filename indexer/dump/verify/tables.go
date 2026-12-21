@@ -1,20 +1,24 @@
-// Package verify checks a store: against the dump it was imported from,
-// against another store, and against the chain (indexer-v1.md step 9).
+// Package verify checks a store against the Splits dump it was imported
+// from (indexer-v1.md 9.1). It is part of the one-time dump tooling.
 package verify
 
-// null stands for a NULL column in a row. No column value can equal it.
-const null = "\x00NULL"
+import rows "github.com/pk910/splits-explorer/indexer/verify"
 
-// Pseudo-tables: things the store holds that are not a table of the dump but
-// follow from its rows.
+// Names of package verify used throughout this package.
 const (
-	// TableRelations holds one row per reverse lookup the dump answered with
-	// a secondary index: address, role, contract, index, ownership, since
-	// block.
-	TableRelations = "(relations)"
-	// TableContracts holds one row per tracked contract: address, type,
-	// created block.
-	TableContracts = "(contract registry)"
+	null           = rows.Null
+	tableEvents    = rows.TableEvents
+	TableRelations = rows.TableRelations
+	TableContracts = rows.TableContracts
+)
+
+type rowFunc = rows.RowFunc
+
+var (
+	hexAddr        = rows.HexAddr
+	utoa           = rows.Utoa
+	relationValues = rows.RelationValues
+	accountRows    = rows.AccountRows
 )
 
 // columns lists, per table, the columns that the store keeps, in the order
@@ -142,5 +146,3 @@ func isParentTable(table string) bool {
 
 	return false
 }
-
-const tableEvents = "account_events"

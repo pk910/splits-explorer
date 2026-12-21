@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/pk910/splits-explorer/indexer/importer"
+	"github.com/pk910/splits-explorer/indexer/dump/importer"
 )
 
 // writeReport stores an import report next to each other as text and JSON.

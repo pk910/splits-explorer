@@ -1,3 +1,7 @@
+// Package verify decodes a store into rows: one row per record, laid out as
+// the tables of the Splits dump were. Everything that checks a store works
+// on these rows: against the dump (package dump/verify), and later against
+// another store and against the chain.
 package verify
 
 import (
@@ -10,17 +14,35 @@ import (
 	"github.com/pk910/splits-explorer/indexer/spxpb"
 )
 
-// rowFunc receives one row: its table and its column values in the order of
-// the table's entry in columns.
-type rowFunc func(table string, values []string)
+// Null stands for a NULL column in a row. No column value can equal it.
+const Null = "\x00NULL"
 
-func hexAddr(b []byte) string { return "0x" + hex.EncodeToString(b) }
+// Tables that have no counterpart in the dump but follow from its rows.
+const (
+	// TableRelations holds one row per reverse lookup the dump answered with
+	// a secondary index: address, role, contract, index, ownership, since
+	// block.
+	TableRelations = "(relations)"
+	// TableContracts holds one row per tracked contract: address, type,
+	// created block.
+	TableContracts = "(contract registry)"
+	// TableEvents is the table of activity events.
+	TableEvents = "account_events"
+)
+
+// RowFunc receives one row: its table and its column values in the order of
+// the table's entry in columns.
+type RowFunc func(table string, values []string)
+
+// HexAddr formats an address as the dump does.
+func HexAddr(b []byte) string { return "0x" + hex.EncodeToString(b) }
 
 func bytea(b []byte) string { return `\x` + hex.EncodeToString(b) }
 
 func decimal(amount []byte) string { return new(big.Int).SetBytes(amount).String() }
 
-func utoa(v uint64) string { return strconv.FormatUint(v, 10) }
+// Utoa formats an unsigned integer.
+func Utoa(v uint64) string { return strconv.FormatUint(v, 10) }
 
 func boolText(v bool) string {
 	if v {
@@ -32,7 +54,7 @@ func boolText(v bool) string {
 
 func orNull(text string) string {
 	if text == "" {
-		return null
+		return Null
 	}
 
 	return text
@@ -40,15 +62,15 @@ func orNull(text string) string {
 
 func optUint(v *uint64) string {
 	if v == nil {
-		return null
+		return Null
 	}
 
-	return utoa(*v)
+	return Utoa(*v)
 }
 
 func optBool(v *bool) string {
 	if v == nil {
-		return null
+		return Null
 	}
 
 	return boolText(*v)
@@ -56,31 +78,31 @@ func optBool(v *bool) string {
 
 func optAddr(b []byte) string {
 	if b == nil {
-		return null
+		return Null
 	}
 
-	return hexAddr(b)
+	return HexAddr(b)
 }
 
 func optDecimal(b []byte) string {
 	if b == nil {
-		return null
+		return Null
 	}
 
 	return decimal(b)
 }
 
 // stateRows turns the folded state of one account into dump rows.
-func stateRows(address []byte, state *account.State, emit rowFunc) {
-	id := hexAddr(address)
+func stateRows(address []byte, state *account.State, emit RowFunc) {
+	id := HexAddr(address)
 
 	for _, record := range state.Records() {
 		switch rec := record.GetRecord().(type) {
 		case *spxpb.StateRecord_Account:
 			a := rec.Account
 			emit("accounts", []string{
-				id, a.GetType().SubgraphName(), utoa(a.GetCreatedBlock()), utoa(a.GetLatestBlock()),
-				utoa(a.GetLatestActivity()),
+				id, a.GetType().SubgraphName(), Utoa(a.GetCreatedBlock()), Utoa(a.GetLatestBlock()),
+				Utoa(a.GetLatestActivity()),
 			})
 		case *spxpb.StateRecord_BasicContract:
 			emit("basic_contracts", []string{
@@ -119,22 +141,22 @@ func stateRows(address []byte, state *account.State, emit rowFunc) {
 	}
 }
 
-func splitRows(id string, split *spxpb.Split, emit rowFunc) {
-	salt := null
+func splitRows(id string, split *spxpb.Split, emit RowFunc) {
+	salt := Null
 	if split.Salt != nil {
 		salt = "0x" + hex.EncodeToString(split.GetSalt())
 	}
 
 	emit("splits", []string{
-		id, id, orNull(split.GetParent().SubgraphName()), hexAddr(split.GetController()),
-		decimal(split.GetDistributorFee()), hexAddr(split.GetPendingController()),
+		id, id, orNull(split.GetParent().SubgraphName()), HexAddr(split.GetController()),
+		decimal(split.GetDistributorFee()), HexAddr(split.GetPendingController()),
 		boolText(split.GetPaused()), split.GetDirection().SubgraphName(),
-		hexAddr(split.GetCreator()), salt,
+		HexAddr(split.GetCreator()), salt,
 	})
 
 	for _, recipient := range split.GetRecipients() {
-		account := hexAddr(recipient.GetAccount())
-		idx := utoa(uint64(recipient.GetIdx()))
+		account := HexAddr(recipient.GetAccount())
+		idx := Utoa(uint64(recipient.GetIdx()))
 
 		emit("split_recipients", []string{
 			id + "-" + account + "-" + idx, id, idx, account, decimal(recipient.GetOwnership()),
@@ -142,61 +164,61 @@ func splitRows(id string, split *spxpb.Split, emit rowFunc) {
 	}
 }
 
-func waterfallRows(id string, waterfall *spxpb.Waterfall, emit rowFunc) {
+func waterfallRows(id string, waterfall *spxpb.Waterfall, emit RowFunc) {
 	emit("waterfall_modules", []string{
-		id, id, orNull(waterfall.GetParent().SubgraphName()), hexAddr(waterfall.GetToken()),
-		decimal(waterfall.GetTotalClaimed()), hexAddr(waterfall.GetNonWaterfallRecipient()),
+		id, id, orNull(waterfall.GetParent().SubgraphName()), HexAddr(waterfall.GetToken()),
+		decimal(waterfall.GetTotalClaimed()), HexAddr(waterfall.GetNonWaterfallRecipient()),
 	})
 
 	for _, tranche := range waterfall.GetTranches() {
 		emit("waterfall_tranches", []string{
-			id + "-" + utoa(uint64(tranche.GetIdx())), id, decimal(tranche.GetStartAmount()),
+			id + "-" + Utoa(uint64(tranche.GetIdx())), id, decimal(tranche.GetStartAmount()),
 			optDecimal(tranche.Size), decimal(tranche.GetClaimedAmount()),
-			hexAddr(tranche.GetRecipient()),
+			HexAddr(tranche.GetRecipient()),
 		})
 	}
 }
 
-func vestingRows(id string, vesting *spxpb.Vesting, emit rowFunc) {
+func vestingRows(id string, vesting *spxpb.Vesting, emit RowFunc) {
 	emit("vesting_modules", []string{
 		id, id, orNull(vesting.GetParent().SubgraphName()), decimal(vesting.GetPeriod()),
-		hexAddr(vesting.GetBeneficiary()),
+		HexAddr(vesting.GetBeneficiary()),
 	})
 
 	for _, stream := range vesting.GetStreams() {
-		streamID := utoa(stream.GetStreamId())
+		streamID := Utoa(stream.GetStreamId())
 
 		emit("vesting_streams", []string{
-			id + "-" + streamID, streamID, hexAddr(stream.GetToken()),
-			decimal(stream.GetTotalAmount()), utoa(stream.GetStartTime()), id,
+			id + "-" + streamID, streamID, HexAddr(stream.GetToken()),
+			decimal(stream.GetTotalAmount()), Utoa(stream.GetStartTime()), id,
 			decimal(stream.GetClaimedAmount()),
 		})
 	}
 }
 
-func liquidSplitRows(id string, liquid *spxpb.LiquidSplit, emit rowFunc) {
+func liquidSplitRows(id string, liquid *spxpb.LiquidSplit, emit RowFunc) {
 	emit("liquid_splits", []string{
 		id, id, orNull(liquid.GetParent().SubgraphName()), decimal(liquid.GetDistributorFee()),
-		hexAddr(liquid.GetSplit()), boolText(liquid.GetFactoryGenerated()),
+		HexAddr(liquid.GetSplit()), boolText(liquid.GetFactoryGenerated()),
 	})
 
 	for _, holder := range liquid.GetHolders() {
-		account := hexAddr(holder.GetAccount())
+		account := HexAddr(holder.GetAccount())
 
 		emit("holders", []string{id + "-" + account, id, account, decimal(holder.GetOwnership())})
 	}
 }
 
-func swapperRows(id string, swapper *spxpb.Swapper, emit rowFunc) {
+func swapperRows(id string, swapper *spxpb.Swapper, emit RowFunc) {
 	emit("swappers", []string{
-		id, id, orNull(swapper.GetParent().SubgraphName()), hexAddr(swapper.GetOwner()),
-		boolText(swapper.GetPaused()), hexAddr(swapper.GetBeneficiary()),
-		hexAddr(swapper.GetTokenToBeneficiary()), decimal(swapper.GetDefaultScaledOfferFactor()),
-		hexAddr(swapper.GetOracle()),
+		id, id, orNull(swapper.GetParent().SubgraphName()), HexAddr(swapper.GetOwner()),
+		boolText(swapper.GetPaused()), HexAddr(swapper.GetBeneficiary()),
+		HexAddr(swapper.GetTokenToBeneficiary()), decimal(swapper.GetDefaultScaledOfferFactor()),
+		HexAddr(swapper.GetOracle()),
 	})
 
 	for _, override := range swapper.GetOverrides() {
-		base, quote := hexAddr(override.GetBase()), hexAddr(override.GetQuote())
+		base, quote := HexAddr(override.GetBase()), HexAddr(override.GetQuote())
 
 		emit("swapper_pair_overrides", []string{
 			id + "-" + base + "-" + quote, id, base, quote, decimal(override.GetScaledOfferFactor()),
@@ -204,7 +226,7 @@ func swapperRows(id string, swapper *spxpb.Swapper, emit rowFunc) {
 	}
 
 	for _, balance := range swapper.GetSwapBalances() {
-		in, out := hexAddr(balance.GetInputToken()), hexAddr(balance.GetOutputToken())
+		in, out := HexAddr(balance.GetInputToken()), HexAddr(balance.GetOutputToken())
 
 		emit("swap_balances", []string{
 			id + "-" + in + "-" + out, id, in, decimal(balance.GetInputAmount()), out,
@@ -213,14 +235,14 @@ func swapperRows(id string, swapper *spxpb.Swapper, emit rowFunc) {
 	}
 }
 
-func walletRows(id string, wallet *spxpb.PassThroughWallet, emit rowFunc) {
+func walletRows(id string, wallet *spxpb.PassThroughWallet, emit RowFunc) {
 	emit("pass_through_wallets", []string{
-		id, id, orNull(wallet.GetParent().SubgraphName()), hexAddr(wallet.GetOwner()),
-		boolText(wallet.GetPaused()), hexAddr(wallet.GetPassThroughAccount()),
+		id, id, orNull(wallet.GetParent().SubgraphName()), HexAddr(wallet.GetOwner()),
+		boolText(wallet.GetPaused()), HexAddr(wallet.GetPassThroughAccount()),
 	})
 
 	for _, balance := range wallet.GetSwapBalances() {
-		in := hexAddr(balance.GetInputToken())
+		in := HexAddr(balance.GetInputToken())
 		balanceID := id + "-" + in
 
 		emit("pass_through_wallet_swap_balances", []string{
@@ -228,7 +250,7 @@ func walletRows(id string, wallet *spxpb.PassThroughWallet, emit rowFunc) {
 		})
 
 		for _, output := range balance.GetOutputs() {
-			token := hexAddr(output.GetToken())
+			token := HexAddr(output.GetToken())
 
 			emit("pass_through_wallet_swap_balance_outputs", []string{
 				balanceID + "-" + token, token, decimal(output.GetAmount()), balanceID,
@@ -244,22 +266,22 @@ func oracleBaseValues(id string, base *spxpb.OracleBase) []string {
 	}
 }
 
-func uniOracleRows(id string, oracle *spxpb.UniV3Oracle, emit rowFunc) {
+func uniOracleRows(id string, oracle *spxpb.UniV3Oracle, emit RowFunc) {
 	emit("uniswap_v3twap_oracles",
 		append(oracleBaseValues(id, oracle.GetBase()), optDecimal(oracle.DefaultPeriod)))
 
 	for _, detail := range oracle.GetPairDetails() {
-		base, quote := hexAddr(detail.GetBase()), hexAddr(detail.GetQuote())
+		base, quote := HexAddr(detail.GetBase()), HexAddr(detail.GetQuote())
 
 		emit("uniswap_v3twap_pair_details", []string{
 			id + "-" + base + "-" + quote, id, base, quote, bytea(detail.GetPool()),
-			utoa(uint64(detail.GetFee())), decimal(detail.GetPeriod()),
+			Utoa(uint64(detail.GetFee())), decimal(detail.GetPeriod()),
 		})
 	}
 }
 
-func chainlinkOracleRows(id string, oracle *spxpb.ChainlinkOracle, emit rowFunc) {
-	feed := null
+func chainlinkOracleRows(id string, oracle *spxpb.ChainlinkOracle, emit RowFunc) {
+	feed := Null
 	if oracle.SequencerFeed != nil {
 		feed = bytea(oracle.GetSequencerFeed())
 	}
@@ -267,7 +289,7 @@ func chainlinkOracleRows(id string, oracle *spxpb.ChainlinkOracle, emit rowFunc)
 	emit("chainlink_oracles", append(oracleBaseValues(id, oracle.GetBase()), feed))
 
 	for _, detail := range oracle.GetPairDetails() {
-		base, quote := hexAddr(detail.GetBase()), hexAddr(detail.GetQuote())
+		base, quote := HexAddr(detail.GetBase()), HexAddr(detail.GetQuote())
 		detailID := id + "-" + base + "-" + quote
 
 		emit("chainlink_pair_details", []string{
@@ -276,7 +298,7 @@ func chainlinkOracleRows(id string, oracle *spxpb.ChainlinkOracle, emit rowFunc)
 
 		for _, f := range detail.GetFeeds() {
 			emit("chainlink_feeds", []string{
-				detailID + "-" + hexAddr(f.GetAggregatorV3()), detailID, bytea(f.GetAggregatorV3()),
+				detailID + "-" + HexAddr(f.GetAggregatorV3()), detailID, bytea(f.GetAggregatorV3()),
 				decimal(f.GetDecimals()), decimal(f.GetStaleAfter()), boolText(f.GetMul()),
 			})
 		}
@@ -290,9 +312,9 @@ var amountTables = map[spxpb.TokenAmountKind]struct{ table, prefix string }{
 	spxpb.TokenAmountKind_TOKEN_AMOUNT_KIND_DEPOSITED: {"contract_account_deposits", "d"},
 }
 
-func amountRow(id string, amount *spxpb.TokenAmount, emit rowFunc) {
+func amountRow(id string, amount *spxpb.TokenAmount, emit RowFunc) {
 	owner := id
-	token := hexAddr(amount.GetToken())
+	token := HexAddr(amount.GetToken())
 	value := account.SignedAmount(amount).String()
 
 	if amount.GetKind() == spxpb.TokenAmountKind_TOKEN_AMOUNT_KIND_DISTRIBUTED {
@@ -306,7 +328,7 @@ func amountRow(id string, amount *spxpb.TokenAmount, emit rowFunc) {
 		return
 	}
 
-	contract := hexAddr(amount.GetContract())
+	contract := HexAddr(amount.GetContract())
 
 	emit(target.table, []string{
 		target.prefix + "-" + contract + "-" + token + "-" + owner, token, value, owner, contract,
@@ -315,15 +337,16 @@ func amountRow(id string, amount *spxpb.TokenAmount, emit rowFunc) {
 
 // relationRows turns the folded relations of one account into rows of the
 // relations pseudo-table.
-func relationRows(address []byte, relations []*spxpb.Relation, emit rowFunc) {
+func relationRows(address []byte, relations []*spxpb.Relation, emit RowFunc) {
 	for _, rel := range relations {
-		emit(TableRelations, relationValues(hexAddr(address), rel.GetRole(),
-			hexAddr(rel.GetContract()), uint64(rel.GetIdx()), decimal(rel.GetOwnership()),
+		emit(TableRelations, RelationValues(HexAddr(address), rel.GetRole(),
+			HexAddr(rel.GetContract()), uint64(rel.GetIdx()), decimal(rel.GetOwnership()),
 			rel.GetSinceBlock()))
 	}
 }
 
-func relationValues(
+// RelationValues returns the row of one relation in the relations table.
+func RelationValues(
 	address string,
 	role spxpb.Role,
 	contract string,
@@ -331,55 +354,55 @@ func relationValues(
 	ownership string,
 	since uint64,
 ) []string {
-	return []string{address, role.String(), contract, utoa(idx), ownership, utoa(since)}
+	return []string{address, role.String(), contract, Utoa(idx), ownership, Utoa(since)}
 }
 
 // eventValues returns the account_events row of an event. upstreamID replaces
 // the event's own upstream reference; children embedded in their upstream
 // event do not carry it.
 func eventValues(owner []byte, event *spxpb.Event, upstreamID string) []string {
-	upstreamAccount := null
+	upstreamAccount := Null
 	if event.UpstreamAccount != nil {
-		upstreamAccount = hexAddr(event.GetUpstreamAccount())
+		upstreamAccount = HexAddr(event.GetUpstreamAccount())
 	}
 
-	transaction := null
+	transaction := Null
 	if hash, ok := event.Transaction(); ok {
 		transaction = "0x" + hex.EncodeToString(hash)
 	}
 
-	data := null
+	data := Null
 	if text, ok := event.DataString(); ok {
 		data = text
 	}
 
 	return []string{
-		event.ID(), event.GetType().SubgraphName(), hexAddr(owner), utoa(event.GetTimestamp()),
-		upstreamAccount, orNull(upstreamID), utoa(event.GetLogIndex()), transaction, data,
-		utoa(event.GetBlock()),
+		event.ID(), event.GetType().SubgraphName(), HexAddr(owner), Utoa(event.GetTimestamp()),
+		upstreamAccount, orNull(upstreamID), Utoa(event.GetLogIndex()), transaction, data,
+		Utoa(event.GetBlock()),
 	}
 }
 
 // eventRows turns one stored event into dump rows: its own row, the rows of
 // the children that exist only inside it, and the rows of the three small
 // tables that hang off events.
-func eventRows(owner []byte, event *spxpb.Event, policy account.EventPolicy, emit rowFunc) {
+func eventRows(owner []byte, event *spxpb.Event, policy account.EventPolicy, emit RowFunc) {
 	id := event.ID()
-	block := utoa(event.GetBlock())
+	block := Utoa(event.GetBlock())
 
-	emit(tableEvents, eventValues(owner, event, event.UpstreamID()))
+	emit(TableEvents, eventValues(owner, event, event.UpstreamID()))
 
 	for _, child := range event.GetChildren() {
 		if policy.EmbeddedOnly(child.GetType()) {
-			emit(tableEvents, eventValues(child.GetAccount(), child, id))
+			emit(TableEvents, eventValues(child.GetAccount(), child, id))
 		}
 	}
 
 	for _, call := range event.GetCalls() {
 		callID := call.GetRawId()
 		if callID == "" {
-			callID = "0x" + hex.EncodeToString(event.GetTxHash()) + "-" + hexAddr(call.GetTo()) +
-				"-" + utoa(uint64(call.GetIdx()))
+			callID = "0x" + hex.EncodeToString(event.GetTxHash()) + "-" + HexAddr(call.GetTo()) +
+				"-" + Utoa(uint64(call.GetIdx()))
 		}
 
 		emit("calls", []string{
@@ -388,7 +411,7 @@ func eventRows(owner []byte, event *spxpb.Event, policy account.EventPolicy, emi
 	}
 
 	for _, balance := range event.GetBalances() {
-		token := hexAddr(balance.GetToken())
+		token := HexAddr(balance.GetToken())
 
 		emit("pass_through_funds_balances", []string{
 			id + "-" + token, token, decimal(balance.GetAmount()), id, block,
@@ -402,11 +425,11 @@ func eventRows(owner []byte, event *spxpb.Event, policy account.EventPolicy, emi
 	}
 
 	for _, balance := range event.GetSwapBalances() {
-		in, out := hexAddr(balance.GetInputToken()), hexAddr(balance.GetOutputToken())
+		in, out := HexAddr(balance.GetInputToken()), HexAddr(balance.GetOutputToken())
 
 		balanceID := balance.GetRawId()
 		if balanceID == "" {
-			balanceID = id + "-" + hexAddr(balance.GetAccount()) + "-" + in + "-" + out
+			balanceID = id + "-" + HexAddr(balance.GetAccount()) + "-" + in + "-" + out
 		}
 
 		emit("swap_diversifier_funds_balances", []string{
@@ -416,16 +439,16 @@ func eventRows(owner []byte, event *spxpb.Event, policy account.EventPolicy, emi
 	}
 }
 
-// accountRows decodes one account of the store into rows. embedded is called
+// AccountRows decodes one account of the store into rows. embedded is called
 // for every copy of an event stored inside another event, with the row the
 // copy claims to be a copy of; pair is called once per (upstream id, event
 // id) link, with side +1 from the derived event's entry and -1 from the
 // upstream event's list of children.
-func accountRows(
+func AccountRows(
 	ctx context.Context,
 	snap *account.Snapshot,
 	policy account.EventPolicy,
-	emit rowFunc,
+	emit RowFunc,
 	embedded func(values []string),
 	pair func(upstreamID, eventID string, side int),
 ) error {

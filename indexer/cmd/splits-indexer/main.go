@@ -1,5 +1,6 @@
-// Command splits-indexer imports the Splits dump into an object store,
-// follows the chains, and inspects and verifies the result.
+// Command splits-indexer follows the chains and writes what happens into the
+// object store, and inspects the result. The one-time import of the Splits
+// dump is a separate binary, splits-import.
 package main
 
 import (
@@ -54,8 +55,7 @@ func newRootCommand(log *logrus.Logger) *cobra.Command {
 	}
 
 	root.PersistentFlags().StringVar(&level, "log-level", "info", "log level (debug, info, warn, error)")
-	root.AddCommand(newImportCommand(log), newInspectCommand(log), newVerifyCommand(log),
-		newGoldenCommand(log), newRunCommand(log))
+	root.AddCommand(newRunCommand(log), newInspectCommand(log))
 
 	return root
 }

@@ -1,6 +1,10 @@
 package account
 
-import "github.com/pk910/splits-explorer/indexer/spxpb"
+import (
+	"fmt"
+
+	"github.com/pk910/splits-explorer/indexer/spxpb"
+)
 
 // EventPolicy says which event types are stored and how (decision D14). The
 // importer and the handlers follow the same policy, so that a store built
@@ -47,4 +51,46 @@ func (p EventPolicy) Dropped(typ spxpb.AccountEventType) bool {
 // of their upstream event.
 func (p EventPolicy) EmbeddedOnly(typ spxpb.AccountEventType) bool {
 	return containsType(p.EmbedOnly, typ)
+}
+
+// EventPolicyConfig is the YAML form of account.EventPolicy: event types by
+// their subgraph names.
+type EventPolicyConfig struct {
+	Drop      []string `yaml:"drop"`
+	EmbedOnly []string `yaml:"embedOnly"`
+}
+
+// Policy converts the names into an event policy. A nil receiver gives the
+// default policy.
+func (c *EventPolicyConfig) Policy() (EventPolicy, error) {
+	if c == nil {
+		return DefaultEventPolicy(), nil
+	}
+
+	convert := func(names []string) ([]spxpb.AccountEventType, error) {
+		out := make([]spxpb.AccountEventType, 0, len(names))
+
+		for _, name := range names {
+			typ := spxpb.AccountEventTypeFromName(name)
+			if typ == spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_UNSPECIFIED {
+				return nil, fmt.Errorf("account: unknown event type %q", name)
+			}
+
+			out = append(out, typ)
+		}
+
+		return out, nil
+	}
+
+	drop, err := convert(c.Drop)
+	if err != nil {
+		return EventPolicy{}, err
+	}
+
+	embedOnly, err := convert(c.EmbedOnly)
+	if err != nil {
+		return EventPolicy{}, err
+	}
+
+	return EventPolicy{Drop: drop, EmbedOnly: embedOnly}, nil
 }

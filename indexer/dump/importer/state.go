@@ -13,7 +13,7 @@ import (
 	"strings"
 
 	"github.com/pk910/splits-explorer/indexer/chain"
-	"github.com/pk910/splits-explorer/indexer/pgdump"
+	"github.com/pk910/splits-explorer/indexer/dump/pgdump"
 	"github.com/pk910/splits-explorer/indexer/registry"
 	"github.com/pk910/splits-explorer/indexer/spxpb"
 )

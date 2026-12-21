@@ -32,5 +32,7 @@ jobs:
           working-directory: indexer
       - name: Test
         run: go test -race ./...
+      - name: Indexer binary has no dump tooling
+        run: make check-deps
 
   # The web client gets its own job here (directory web/).

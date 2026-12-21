@@ -52,7 +52,7 @@ func newRunCommand(log *logrus.Logger) *cobra.Command {
 				return err
 			}
 
-			st, err := cfg.openStore(ctx, log)
+			st, err := cfg.OpenStore(ctx, log)
 			if err != nil {
 				return err
 			}

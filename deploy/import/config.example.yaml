@@ -1,0 +1,20 @@
+# Example configuration of splits-import, the one-time dump tooling:
+#
+#   pg_restore -a -f - splits-indexer.dump | splits-import import --config import.yaml
+#   pg_restore -a -f - splits-indexer.dump | splits-import verify dump --config import.yaml
+#
+# The store, format and events settings must be the same as in the indexer's
+# configuration (../indexer/config.example.yaml). Nothing secret belongs here.
+store:
+  type: s3
+  # KEY=value lines: S3_ENDPOINT, S3_REGION, S3_BUCKET, S3_ACCESS_KEY, S3_SECRET_KEY
+  envFile: /etc/splits-indexer/s3.env
+  prefix: ""
+  # Required for OVHcloud Object Storage (see the indexer's example).
+  pathStyle: true
+  writesPerSecond: 200   # OVH allows 300 PUT/s per bucket
+  readsPerSecond: 800    # used by verify dump
+import:
+  # About 4 GB while the import runs; removed afterwards.
+  workDir: ./import-work
+  workers: 64

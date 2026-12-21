@@ -4,12 +4,10 @@
 package importer
 
 import (
-	"fmt"
 	"runtime"
 
 	"github.com/pk910/splits-explorer/indexer/account"
 	"github.com/pk910/splits-explorer/indexer/registry"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
 )
 
 // Config configures an import.
@@ -38,48 +36,6 @@ type Config struct {
 	Limits account.Limits `yaml:"-"`
 	// Events says which event types are stored and how (decision D14).
 	Events account.EventPolicy `yaml:"-"`
-}
-
-// EventPolicyConfig is the YAML form of account.EventPolicy: event types by
-// their subgraph names.
-type EventPolicyConfig struct {
-	Drop      []string `yaml:"drop"`
-	EmbedOnly []string `yaml:"embedOnly"`
-}
-
-// Policy converts the names into an event policy. A nil receiver gives the
-// default policy.
-func (c *EventPolicyConfig) Policy() (account.EventPolicy, error) {
-	if c == nil {
-		return account.DefaultEventPolicy(), nil
-	}
-
-	convert := func(names []string) ([]spxpb.AccountEventType, error) {
-		out := make([]spxpb.AccountEventType, 0, len(names))
-
-		for _, name := range names {
-			typ := spxpb.AccountEventTypeFromName(name)
-			if typ == spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_UNSPECIFIED {
-				return nil, fmt.Errorf("importer: unknown event type %q", name)
-			}
-
-			out = append(out, typ)
-		}
-
-		return out, nil
-	}
-
-	drop, err := convert(c.Drop)
-	if err != nil {
-		return account.EventPolicy{}, err
-	}
-
-	embedOnly, err := convert(c.EmbedOnly)
-	if err != nil {
-		return account.EventPolicy{}, err
-	}
-
-	return account.EventPolicy{Drop: drop, EmbedOnly: embedOnly}, nil
 }
 
 func (c *Config) withDefaults() Config {

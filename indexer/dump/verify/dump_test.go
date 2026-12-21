@@ -13,12 +13,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pk910/splits-explorer/indexer/account"
-	"github.com/pk910/splits-explorer/indexer/importer"
+	"github.com/pk910/splits-explorer/indexer/dump/importer"
+	"github.com/pk910/splits-explorer/indexer/dump/verify"
 	"github.com/pk910/splits-explorer/indexer/registry"
 	"github.com/pk910/splits-explorer/indexer/spx"
 	"github.com/pk910/splits-explorer/indexer/spxpb"
 	"github.com/pk910/splits-explorer/indexer/store"
-	"github.com/pk910/splits-explorer/indexer/verify"
 )
 
 // The tests in this file import a small hand-written dump that has every
