@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -134,6 +135,10 @@ type client struct {
 	endpoints []*endpoint
 	// coolDown is coolDownBase; tests shorten it.
 	coolDown time.Duration
+
+	// requests counts the HTTP requests sent, calls the JSON-RPC calls in
+	// them, failures the requests no endpoint answered usably.
+	requests, calls, failures atomic.Int64
 }
 
 var _ Client = (*client)(nil)
@@ -188,6 +193,12 @@ func (c *client) Start(_ context.Context) error {
 func (c *client) Stop() error {
 	c.http.CloseIdleConnections()
 
+	c.log.WithFields(logrus.Fields{
+		"requests": c.requests.Load(),
+		"calls":    c.calls.Load(),
+		"failed":   c.failures.Load(),
+	}).Info("rpc client stopped")
+
 	return nil
 }
 
@@ -211,7 +222,7 @@ func (c *client) Do(ctx context.Context, calls ...*Call) error {
 func (c *client) send(ctx context.Context, calls []*Call) error {
 	var last error
 
-	for attempt := range c.cfg.MaxAttempts {
+	for attempt := 0; attempt < c.cfg.MaxAttempts; attempt++ {
 		targets, wait := c.candidates()
 		if wait > 0 {
 			if err := sleep(ctx, wait); err != nil {
@@ -240,6 +251,14 @@ func (c *client) send(ctx context.Context, calls []*Call) error {
 				retryAfter = time.Duration(transport.retryAfter) * time.Second
 			}
 
+			// An endpoint that answered part of a batch made progress:
+			// only the rest is asked again, and the attempts start over.
+			var partial *partialError
+			if errors.As(err, &partial) {
+				calls = partial.remaining
+				attempt = -1
+			}
+
 			pause := target.failed(time.Now(), c.coolDown, retryAfter)
 
 			c.log.WithFields(logrus.Fields{
@@ -249,6 +268,10 @@ func (c *client) send(ctx context.Context, calls []*Call) error {
 				"attempt":  attempt + 1,
 				"pause":    pause.String(),
 			}).WithError(err).Warn("rpc endpoint failed")
+
+			if partial != nil {
+				break
+			}
 		}
 	}
 
@@ -332,35 +355,54 @@ func (c *client) exchange(ctx context.Context, target *endpoint, calls []*Call) 
 		return err
 	}
 
+	c.requests.Add(1)
+	c.calls.Add(int64(len(calls)))
+
 	raw, err := c.post(ctx, target, body)
 	if err != nil {
+		c.failures.Add(1)
+
 		return err
 	}
 
-	responses, err := decodeResponses(target.index, raw, len(calls))
+	responses, answered, err := decodeResponses(target.index, raw, len(calls))
 	if err != nil {
 		return err
 	}
 
-	// Look at every answer before any call is touched: one "ask again"
-	// sends the whole request to the next endpoint.
+	// An answer that says "ask again" (a rate limit, a lagging node) is no
+	// answer to its call.
 	failures := make([]*Error, len(calls))
 
+	var refusal *Error
+
 	for i, response := range responses {
-		if response.Error == nil {
+		if !answered[i] || response.Error == nil {
 			continue
 		}
 
 		failure := newError(calls[i].Method, response.Error.Code, response.Error.Message, response.Error.Data)
 		if failure.kind == kindRetry {
-			return &transportError{endpoint: target.index, reason: failure.Error()}
+			answered[i] = false
+			refusal = failure
+
+			continue
 		}
 
 		failures[i] = failure
 	}
 
+	remaining := make([]*Call, 0, len(calls))
+
 	for i, response := range responses {
 		call := calls[i]
+
+		if !answered[i] {
+			remaining = append(remaining, call)
+
+			continue
+		}
+
 		call.Err, call.null = nil, false
 
 		switch {
@@ -375,8 +417,39 @@ func (c *client) exchange(ctx context.Context, target *endpoint, calls []*Call) 
 		}
 	}
 
-	return nil
+	if len(remaining) == 0 {
+		return nil
+	}
+
+	reason := "calls of a batch were not answered"
+	if refusal != nil {
+		reason = refusal.Error()
+	}
+
+	failure := &transportError{endpoint: target.index, reason: reason}
+
+	// Nothing answered: the whole request goes to the next endpoint.
+	if len(remaining) == len(calls) {
+		return failure
+	}
+
+	return &partialError{transportError: failure, remaining: remaining}
 }
+
+// partialError is the failure of a batch of which an endpoint answered a
+// part. The answered calls are filled in; remaining are the others.
+//
+// Infura answers a batch that runs into its rate limit this way: the calls
+// it still served, and for each of the others a bare
+// {"code":-32005,"message":"Too Many Requests"} without an id (measured on
+// BSC, 2026-12-21). Asking for the whole batch again never ends when the
+// batch alone is more than the limit allows.
+type partialError struct {
+	*transportError
+	remaining []*Call
+}
+
+func (e *partialError) Unwrap() error { return e.transportError }
 
 func isNull(raw json.RawMessage) bool {
 	trimmed := bytes.TrimSpace(raw)
@@ -523,23 +596,27 @@ func looksLikeJSONRPC(raw []byte) bool {
 }
 
 // decodeResponses matches the answers to the calls by id and returns them
-// in call order.
-func decodeResponses(index int, raw []byte, count int) ([]wireResponse, error) {
+// in the order of the calls, with a mark for every call that has one. In
+// the answer to a batch, elements without an id are refusals that cannot be
+// told apart; the calls they belong to are the ones left unmarked.
+func decodeResponses(index int, raw []byte, count int) ([]wireResponse, []bool, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
-		return nil, &transportError{endpoint: index, reason: "empty answer"}
+		return nil, nil, &transportError{endpoint: index, reason: "empty answer"}
 	}
 
 	var answers []wireResponse
 
-	if trimmed[0] == '[' {
+	batch := trimmed[0] == '['
+
+	if batch {
 		if err := json.Unmarshal(trimmed, &answers); err != nil {
-			return nil, &transportError{endpoint: index, reason: "answer is not JSON-RPC"}
+			return nil, nil, &transportError{endpoint: index, reason: "answer is not JSON-RPC"}
 		}
 	} else {
 		var single wireResponse
 		if err := json.Unmarshal(trimmed, &single); err != nil {
-			return nil, &transportError{endpoint: index, reason: "answer is not JSON-RPC"}
+			return nil, nil, &transportError{endpoint: index, reason: "answer is not JSON-RPC"}
 		}
 
 		// One error object for a whole batch: the node refused the batch.
@@ -549,7 +626,7 @@ func decodeResponses(index int, raw []byte, count int) ([]wireResponse, error) {
 				reason = fmt.Sprintf("batch refused: error %d: %s", single.Error.Code, single.Error.Message)
 			}
 
-			return nil, &transportError{endpoint: index, reason: reason}
+			return nil, nil, &transportError{endpoint: index, reason: reason}
 		}
 
 		// A node that cannot parse the request answers with a null id.
@@ -562,26 +639,30 @@ func decodeResponses(index int, raw []byte, count int) ([]wireResponse, error) {
 
 	ordered := make([]wireResponse, count)
 	seen := make([]bool, count)
+	found := 0
 
 	for i := range answers {
+		if batch && isNull(answers[i].ID) && answers[i].Result == nil {
+			continue
+		}
+
 		var id int
 		if err := json.Unmarshal(answers[i].ID, &id); err != nil || id < 1 || id > count || seen[id-1] {
-			return nil, &transportError{endpoint: index, reason: "answer with an unexpected id"}
+			return nil, nil, &transportError{endpoint: index, reason: "answer with an unexpected id"}
 		}
 
 		if answers[i].Error == nil && answers[i].Result == nil {
-			return nil, &transportError{endpoint: index, reason: "answer without result"}
+			return nil, nil, &transportError{endpoint: index, reason: "answer without result"}
 		}
 
 		ordered[id-1] = answers[i]
 		seen[id-1] = true
+		found++
 	}
 
-	for _, ok := range seen {
-		if !ok {
-			return nil, &transportError{endpoint: index, reason: "answer is missing calls"}
-		}
+	if found == 0 || (!batch && found < count) {
+		return nil, nil, &transportError{endpoint: index, reason: "answer is missing calls"}
 	}
 
-	return ordered, nil
+	return ordered, seen, nil
 }

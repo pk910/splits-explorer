@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -219,7 +220,17 @@ func buildChain(ctx context.Context, log logrus.FieldLogger, cfg *Config, name s
 		return nil, nil, err
 	}
 
-	fetcher, err := chain.NewLogFetcher(chainLog, client, contracts, protocol.NewDiscoverer(contracts), &fetcherCfg)
+	var source chain.LogSource = client
+
+	if cfg.LogCacheDir != "" {
+		if source, err = chain.NewCachedLogSource(filepath.Join(cfg.LogCacheDir, name), client); err != nil {
+			_ = client.Stop()
+
+			return nil, nil, err
+		}
+	}
+
+	fetcher, err := chain.NewLogFetcher(chainLog, source, contracts, protocol.NewDiscoverer(contracts), &fetcherCfg)
 	if err != nil {
 		_ = client.Stop()
 

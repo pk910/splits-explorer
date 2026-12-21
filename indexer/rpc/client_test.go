@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -489,8 +491,103 @@ func TestClassify(t *testing.T) {
 	assert.False(t, newError("eth_getLogs", -32005, "query returned more than 10000 results", nil).HasSuggestion)
 	assert.False(t, newError("eth_getLogs", -32005, "too many results [0x5, 0x1]", nil).HasSuggestion)
 
+	// The first Gnosis endpoint keeps the message generic and puts the
+	// reason into the data field.
+	gnosis := newError("eth_getLogs", -32602, "invalid params", json.RawMessage(
+		`"Query returned more than 50000 results. Try with this block range [0x207066e, 0x21648ad]."`))
+	require.ErrorIs(t, gnosis, ErrTooManyResults)
+	require.True(t, gnosis.HasSuggestion)
+	assert.Equal(t, uint64(0x207066e), gnosis.SuggestedFrom)
+	assert.Equal(t, uint64(0x21648ad), gnosis.SuggestedTo)
+	assert.Contains(t, gnosis.Error(), "more than 50000 results")
+
+	// Revert data is bytes, not wording.
+	assert.False(t, IsLimit(newError("eth_getLogs", -32602, "invalid params", json.RawMessage(`"0xdead"`))))
+
 	for i := range messagePatterns {
 		assert.Equal(t, strings.ToLower(messagePatterns[i].needle), messagePatterns[i].needle)
 		assert.NotEmpty(t, messagePatterns[i].seenAt)
 	}
+}
+
+// Infura answers a batch that runs into its rate limit with the calls it
+// still served and, for each of the others, a bare error without an id. The
+// client keeps what was answered and asks for the rest again, however many
+// rounds that takes.
+func TestPartiallyAnsweredBatch(t *testing.T) {
+	const perRequest = 2
+
+	var requests, served int
+
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		var calls []struct {
+			ID     int      `json:"id"`
+			Method string   `json:"method"`
+			Params []string `json:"params"`
+		}
+
+		body, err := io.ReadAll(request.Body)
+		if err != nil || json.Unmarshal(body, &calls) != nil {
+			// A single call, not a batch.
+			var one struct {
+				ID     int      `json:"id"`
+				Params []string `json:"params"`
+			}
+
+			_ = json.Unmarshal(body, &one)
+			_, _ = fmt.Fprintf(writer, `{"jsonrpc":"2.0","id":%d,"result":%q}`, one.ID, one.Params[0])
+
+			requests++
+			served++
+
+			return
+		}
+
+		requests++
+
+		parts := make([]string, 0, len(calls))
+
+		for i, call := range calls {
+			if i < perRequest {
+				parts = append(parts, fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"result":%q}`, call.ID, call.Params[0]))
+				served++
+			} else {
+				parts = append(parts, `{"code":-32005,"message":"Too Many Requests","data":{"see":"x"}}`)
+			}
+		}
+
+		// The status of such an answer is 200.
+		_, _ = writer.Write([]byte("[" + strings.Join(parts, ",") + "]"))
+	}))
+	t.Cleanup(server.Close)
+
+	logger, _ := testLogger()
+
+	// Two attempts are far fewer than the rounds needed: progress must
+	// start them over.
+	created, err := NewClient(logger, &Config{
+		Endpoints: []Endpoint{Endpoint(server.URL)}, RequestsPerSecond: -1, MaxAttempts: 2,
+	})
+	require.NoError(t, err)
+	setCoolDown(created, testCoolDown)
+
+	const count = 11
+
+	results := make([]string, count)
+	calls := make([]*Call, count)
+
+	for i := range calls {
+		calls[i] = &Call{Method: "m", Params: []any{fmt.Sprintf("value-%d", i)}, Result: &results[i]}
+	}
+
+	require.NoError(t, created.Do(context.Background(), calls...))
+
+	for i := range results {
+		require.NoError(t, calls[i].Err)
+		assert.Equal(t, fmt.Sprintf("value-%d", i), results[i])
+	}
+
+	// Every call was served once: nothing answered was asked again.
+	assert.Equal(t, count, served)
+	assert.Equal(t, 6, requests)
 }

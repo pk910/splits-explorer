@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"slices"
 
 	"google.golang.org/protobuf/proto"
 
@@ -193,6 +194,9 @@ type File struct {
 	pendState []*spxpb.StateRecord
 	pendRel   []*spxpb.Relation
 	pendEvt   [][]byte
+	// pendPos is the position of each pending event that came through Emit;
+	// it is shorter than pendEvt once EmitEncoded was used.
+	pendPos []eventPos
 
 	committed bool
 }
@@ -326,25 +330,55 @@ func (f *File) RemoveRelation(role spxpb.Role, contract []byte, idx uint32, bloc
 	})
 }
 
-// Emit appends an event to the account's activity.
+// eventPos is where an event stands in the chain.
+type eventPos struct {
+	block, logIndex uint64
+}
+
+func (p eventPos) after(other eventPos) bool {
+	return p.block > other.block || (p.block == other.block && p.logIndex > other.logIndex)
+}
+
+// Emit adds an event to the account's activity. The events of an account are
+// stored in the order of their block and log index; events of the same log
+// keep the order in which they were emitted. That holds no matter in which
+// order the logs of a batch were handled: a log of a contract that is
+// created later in its block runs after the log that creates it, and its
+// events still belong before that log's.
 func (f *File) Emit(event *spxpb.Event) error {
 	encoded, err := marshal.Marshal(event)
 	if err != nil {
 		return fmt.Errorf("account: encode event: %w", err)
 	}
 
-	f.pendEvt = append(f.pendEvt, encoded)
+	pos := eventPos{block: event.GetBlock(), logIndex: event.GetLogIndex()}
+
+	// Without a position for every pending event there is no order to keep.
+	if len(f.pendPos) != len(f.pendEvt) {
+		f.pendEvt = append(f.pendEvt, encoded)
+
+		return nil
+	}
+
+	at := len(f.pendEvt)
+	for at > 0 && f.pendPos[at-1].after(pos) {
+		at--
+	}
+
+	f.pendEvt = slices.Insert(f.pendEvt, at, encoded)
+	f.pendPos = slices.Insert(f.pendPos, at, pos)
 
 	return nil
 }
 
 // PendingEvents returns the events emitted through this file that are not
-// committed yet, encoded, in the order they were emitted.
+// committed yet, encoded, in the order they will be stored in.
 func (f *File) PendingEvents() [][]byte {
 	return f.pendEvt
 }
 
-// EmitEncoded appends an event that is already encoded.
+// EmitEncoded appends an event that is already encoded. The caller is
+// responsible for the order.
 func (f *File) EmitEncoded(event []byte) {
 	f.pendEvt = append(f.pendEvt, event)
 }

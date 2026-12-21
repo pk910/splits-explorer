@@ -32,6 +32,12 @@ type Config struct {
 	// there or in the environment rather than in this file.
 	RPCEnvFile string `yaml:"rpcEnvFile"`
 
+	// LogCacheDir, if set, keeps every answer to a log query in this
+	// directory, per chain, and serves a repeated query from there. It is
+	// for indexing a chain's history more than once (validation, a handler
+	// fix); a running indexer does not need it.
+	LogCacheDir string `yaml:"logCacheDir"`
+
 	// Indexer holds the loop settings: pollInterval, maxBatchBlocks,
 	// maxBatchLogs, writeConcurrency, stallTimeout, retryInterval.
 	Indexer engine.Config `yaml:",inline"`

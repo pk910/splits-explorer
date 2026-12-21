@@ -699,3 +699,38 @@ func TestRewriteKeepsUnknownStreams(t *testing.T) {
 	assert.True(t, found)
 	requireEvents(t, read(t, st), 1000)
 }
+
+// A log of a contract that is created later in its block is handled after
+// the log that creates it; its events still come first in the account.
+func TestEventsAreStoredInChainOrder(t *testing.T) {
+	at := func(block, logIndex uint64, prefix string) *spxpb.Event {
+		return &spxpb.Event{
+			Type:  spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_DISTRIBUTION,
+			Block: block, Timestamp: block, LogIndex: logIndex, IdPrefix: prefix,
+			TxHash: make([]byte, 32),
+		}
+	}
+
+	st := newStore(t)
+	file := load(t, st, DefaultLimits())
+
+	// Emitted in the order of handling: log 8 creates the contract, the
+	// contract's own log 7 runs after it; then the next block.
+	for _, event := range []*spxpb.Event{
+		at(10, 2, "a"), at(11, 8, "b"), at(11, 8, "c"), at(11, 7, "d"), at(11, 7, "e"), at(12, 0, "f"),
+	} {
+		require.NoError(t, file.Emit(event))
+	}
+
+	commit(t, st, file, 1)
+
+	var got []string
+
+	require.NoError(t, read(t, st).Events(context.Background(), func(event *spxpb.Event) error {
+		got = append(got, event.GetIdPrefix())
+
+		return nil
+	}))
+
+	assert.Equal(t, []string{"a", "d", "e", "b", "c", "f"}, got)
+}

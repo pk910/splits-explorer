@@ -1,0 +1,64 @@
+# Accepted differences between a store written by splits-indexer (a) and a
+# reference store imported from the Splits dump (b).
+#
+# "verify stores" reports a difference that matches an entry under the
+# entry's name and does not fail for it. An entry is as narrow as its
+# explanation. Every reason names the mapping code or the chain data it
+# rests on; an entry is never a way to make a bug disappear.
+#
+# Fields: name, reason, chains (optional), table, difference (changed,
+# missing or extra, seen from a), columns (changed rows: the only columns
+# that may differ), ids (first column of the row), where (column: value on
+# the reference's row, or on a's row for an extra one), a and b (values the
+# changed columns must have on either side; NULL is written '\N').
+#
+# State after the genesis re-index of Gnosis (2026-12-21): 5,889 of 5,889
+# rows equal, no entry needed. Two classes that are expected have no
+# entry yet, because an entry names rows and no run has shown any:
+#
+# - Distributor credit on Ethereum mainnet where the subgraph's call handler
+#   fell back to call.from for a zero distributor address
+#   (ethereum.mapping.ts); the event-based handlers give no credit there.
+#   Expect changed or missing rows of contract_account_balances and
+#   contract_account_earnings for the caller's address.
+# - Values read at the latest block instead of the event's block: token
+#   symbol and decimals (table tokens), Uniswap pool fee
+#   (uniswap_v3twap_pair_details.fee), Chaos and non-factory liquid split
+#   shares (holders.ownership). On Gnosis all 11 tokens and all 9 holders
+#   are equal.
+accepted:
+  - name: mainnet-waterfall-module-lost-by-subgraph
+    reason: >
+      The dump has waterfall_tranches rows for these two Ethereum waterfalls
+      but no waterfall_modules row (the Splits indexer lost the module
+      entities: "parent row is missing from the dump"
+      in verify dump). The import therefore has no module, and a re-index
+      from the WaterfallModuleFactory's CreateWaterfallModule logs has one.
+    chains: [mainnet]
+    table: waterfall_modules
+    difference: extra
+    ids:
+      - "0x74154e3b16f1a6a6caf14647d27d6fcf4da55ff4"
+      - "0x39a7e25f0eea8b257fe1a901f8c68cc2a693fca8"
+  - name: mainnet-waterfall-tranches-of-lost-module-1
+    reason: >
+      Tranches of the waterfall 0x74154e3b16f1a6a6caf14647d27d6fcf4da55ff4,
+      whose module row the dump lacks (see
+      mainnet-waterfall-module-lost-by-subgraph): the store keeps tranches
+      inside their module, so the import could not hold them and a re-index
+      does.
+    chains: [mainnet]
+    table: waterfall_tranches
+    difference: extra
+    where: {account: "0x74154e3b16f1a6a6caf14647d27d6fcf4da55ff4"}
+  - name: mainnet-waterfall-tranches-of-lost-module-2
+    reason: >
+      Tranches of the waterfall 0x39a7e25f0eea8b257fe1a901f8c68cc2a693fca8,
+      whose module row the dump lacks (see
+      mainnet-waterfall-module-lost-by-subgraph): the store keeps tranches
+      inside their module, so the import could not hold them and a re-index
+      does.
+    chains: [mainnet]
+    table: waterfall_tranches
+    difference: extra
+    where: {account: "0x39a7e25f0eea8b257fe1a901f8c68cc2a693fca8"}

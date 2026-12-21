@@ -777,11 +777,12 @@ func TestDispatchUnhandled(t *testing.T) {
 		tx := hexAddress(creation[0].TxHash)
 
 		// SplitCreated (log 41) ran first: SplitUpdated (39) found the
-		// split and its recipients unchanged, OwnershipTransferred (40)
-		// found the split.
+		// split and its recipients unchanged (no children below),
+		// OwnershipTransferred (40) found the split. The account keeps its
+		// events in the order of the logs all the same.
 		assert.Equal(t, []string{
-			"sse-" + tx + "-41", "dfe-" + tx + "-39", "sse-" + tx + "-39",
-			"ct-" + tx + "-40", "ote-" + tx + "-40",
+			"dfe-" + tx + "-39", "sse-" + tx + "-39",
+			"ct-" + tx + "-40", "ote-" + tx + "-40", "sse-" + tx + "-41",
 		}, env.eventIDs(wallet))
 		assert.Empty(t, env.event(wallet, "sse-"+tx+"-39").GetChildren())
 		assert.Len(t, env.event(wallet, "sse-"+tx+"-41").GetChildren(), 2)

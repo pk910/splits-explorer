@@ -895,7 +895,9 @@ func TestDispatchLiquidSplitOfAnyContract(t *testing.T) {
 		env.commit(txn)
 
 		assert.Equal(t, []string{"a1=1000000@101"}, env.holderSince(liquidSplit))
-		assert.Equal(t, []string{"clse-" + txHex(2) + "-4", "tne-" + txHex(2) + "-3"},
+		// Handled second, stored first: an account's events are in the
+		// order of the logs.
+		assert.Equal(t, []string{"tne-" + txHex(2) + "-3", "clse-" + txHex(2) + "-4"},
 			env.eventIDs(liquidSplit))
 	})
 

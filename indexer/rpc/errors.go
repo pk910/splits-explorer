@@ -41,7 +41,30 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
+	if detail := dataText(e.Data); detail != "" {
+		return fmt.Sprintf("rpc: %s: error %d: %s: %s", e.Method, e.Code, e.Message, detail)
+	}
+
 	return fmt.Sprintf("rpc: %s: error %d: %s", e.Method, e.Code, e.Message)
+}
+
+// dataText returns the data of an error object if it is a sentence rather
+// than bytes. Some nodes put the reason there and keep the message generic:
+// the first Gnosis endpoint answers a log query that matches too much with
+// the message "invalid params" and the data "Query returned more than 50000
+// results. Try with this block range [0x207066e, 0x21648ad]." (measured
+// 2026-12-21). Revert data, a hex string, is not text.
+func dataText(data json.RawMessage) string {
+	var text string
+	if len(data) == 0 || json.Unmarshal(data, &text) != nil || strings.HasPrefix(text, "0x") {
+		return ""
+	}
+
+	if len(text) > 300 {
+		text = text[:300]
+	}
+
+	return text
 }
 
 // Is maps the error onto the sentinel errors of this package.
@@ -208,19 +231,26 @@ var suggestionPattern = regexp.MustCompile(`\[\s*(0x[0-9a-fA-F]+)\s*,\s*(0x[0-9a
 
 // newError builds the error of an answer.
 func newError(method string, code int, message string, data json.RawMessage) *Error {
+	// What the error means is looked for in the message and in a textual
+	// data field alike.
+	wording := message
+	if detail := dataText(data); detail != "" {
+		wording += " " + detail
+	}
+
 	failure := &Error{
 		Method:  method,
 		Code:    code,
 		Message: message,
 		Data:    data,
-		kind:    classify(method, code, message),
+		kind:    classify(method, code, wording),
 	}
 
 	if failure.kind != kindResults {
 		return failure
 	}
 
-	match := suggestionPattern.FindStringSubmatch(message)
+	match := suggestionPattern.FindStringSubmatch(wording)
 	if match == nil {
 		return failure
 	}
