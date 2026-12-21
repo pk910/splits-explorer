@@ -1,0 +1,69 @@
+// Package chain describes the chains the indexer knows: their names in the
+// Splits indexer, their chain ids and whether they are followed.
+package chain
+
+import (
+	"fmt"
+	"sort"
+)
+
+// Info identifies one chain.
+type Info struct {
+	// Name is the chain's name in the Splits subgraph and in the dump's
+	// _gs_chain column ("mainnet", "matic", "xdai", "arbitrum-one", ...).
+	Name string
+	// ID is the EIP-155 chain id.
+	ID uint64
+	// Frozen chains are imported once and not indexed afterwards
+	// (decision D6): the chain is shut down or Splits published no subgraph
+	// configuration for it.
+	Frozen bool
+}
+
+// known lists every chain of the Splits dump (architecture.md 3).
+var known = []Info{
+	{Name: "mainnet", ID: 1},
+	{Name: "optimism", ID: 10},
+	{Name: "bsc", ID: 56},
+	{Name: "xdai", ID: 100},
+	{Name: "matic", ID: 137},
+	{Name: "base", ID: 8453},
+	{Name: "holesky", ID: 17000, Frozen: true},
+	{Name: "arbitrum-one", ID: 42161},
+	{Name: "blast", ID: 81457, Frozen: true},
+	{Name: "base-sepolia", ID: 84532},
+	{Name: "zora", ID: 7777777},
+	{Name: "sepolia", ID: 11155111},
+	{Name: "optimism-sepolia", ID: 11155420, Frozen: true},
+	{Name: "zora-sepolia", ID: 999999999, Frozen: true},
+}
+
+// All returns every known chain, ordered by chain id.
+func All() []Info {
+	out := append([]Info(nil), known...)
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+
+	return out
+}
+
+// ByName returns the chain with the given indexer name.
+func ByName(name string) (Info, error) {
+	for _, info := range known {
+		if info.Name == name {
+			return info, nil
+		}
+	}
+
+	return Info{}, fmt.Errorf("chain: unknown chain %q", name)
+}
+
+// ByID returns the chain with the given chain id.
+func ByID(id uint64) (Info, error) {
+	for _, info := range known {
+		if info.ID == id {
+			return info, nil
+		}
+	}
+
+	return Info{}, fmt.Errorf("chain: unknown chain id %d", id)
+}
