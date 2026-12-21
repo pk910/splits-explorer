@@ -18,6 +18,7 @@ func newImportCommand(log *logrus.Logger) *cobra.Command {
 		inputPath  string
 		reuseSplit bool
 		keepWork   bool
+		cursors    bool
 		reportPath string
 	)
 
@@ -46,6 +47,7 @@ func newImportCommand(log *logrus.Logger) *cobra.Command {
 			importCfg.Limits = cfg.Format
 			importCfg.Events = policy
 			importCfg.KeepWork = importCfg.KeepWork || keepWork
+			importCfg.CursorsOnly = cursors
 
 			var input io.Reader
 
@@ -74,6 +76,10 @@ func newImportCommand(log *logrus.Logger) *cobra.Command {
 				return err
 			}
 
+			if cursors {
+				return nil
+			}
+
 			if err := report.WriteText(cmd.OutOrStdout()); err != nil {
 				return err
 			}
@@ -94,6 +100,8 @@ func newImportCommand(log *logrus.Logger) *cobra.Command {
 	cmd.Flags().BoolVar(&reuseSplit, "reuse-split", false,
 		"skip the first pass and reuse the table files of an earlier run that kept its work directory")
 	cmd.Flags().BoolVar(&keepWork, "keep-work", false, "keep the work directory after the import")
+	cmd.Flags().BoolVar(&cursors, "cursors-only", false,
+		"rewrite only the cursors of an existing import from the dump (block and blockTime)")
 	cmd.Flags().StringVar(&reportPath, "report", "", "also write the report to this path (.txt and .json)")
 
 	return cmd

@@ -19,6 +19,11 @@ type Config struct {
 	// KeepWork keeps the work directory, so that a later import can reuse
 	// the split table files.
 	KeepWork bool `yaml:"keepWork"`
+	// CursorsOnly reads the dump for its per-chain statistics and rewrites
+	// only the cursors of chains that were imported and not indexed since:
+	// the way to bring the cursors of an existing import up to date without
+	// importing again.
+	CursorsOnly bool `yaml:"-"`
 	// Chains limits the import to the named chains. Empty means all.
 	Chains []string `yaml:"-"`
 	// Workers is the number of accounts built and written in parallel.

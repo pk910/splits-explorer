@@ -165,7 +165,7 @@ func TestCursorAndManifest(t *testing.T) {
 	_, err = ReadCursor(ctx, st, 1)
 	require.ErrorIs(t, err, store.ErrNotFound)
 
-	want := &Cursor{Block: 26637819, Batch: 0, Time: time.Unix(1_797_000_000, 0).UTC(), Frozen: true}
+	want := &Cursor{Block: 26637819, BlockTime: 1797369563, Batch: 0, Time: time.Unix(1_797_000_000, 0).UTC(), Frozen: true}
 	require.NoError(t, WriteCursor(ctx, st, 1, want))
 
 	got, err := ReadCursor(ctx, st, 1)
@@ -174,7 +174,7 @@ func TestCursorAndManifest(t *testing.T) {
 
 	raw, _, err := st.Get(ctx, spx.CursorKey(1))
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"block":26637819,"batch":0,"time":"2026-12-11T14:40:00Z","frozen":true}`,
+	assert.JSONEq(t, `{"block":26637819,"blockTime":1797369563,"batch":0,"time":"2026-12-11T14:40:00Z","frozen":true}`,
 		string(raw))
 
 	manifest, err := ReadManifest(ctx, st)

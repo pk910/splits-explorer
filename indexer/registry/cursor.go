@@ -18,10 +18,14 @@ import (
 type Cursor struct {
 	// Block is the last block whose logs are in the store.
 	Block uint64 `json:"block"`
+	// BlockTime is the Unix time, in seconds, of the block the cursor stands
+	// at: the age of the data. After the dump import it is the time of the
+	// chain's latest activity in the dump.
+	BlockTime uint64 `json:"blockTime"`
 	// Batch is the number of the last committed batch; 0 right after the
 	// dump import.
 	Batch uint64 `json:"batch"`
-	// Time is when the cursor was last written.
+	// Time is when the cursor was last written (the last commit).
 	Time time.Time `json:"time"`
 	// Frozen chains are not indexed any further.
 	Frozen bool `json:"frozen"`

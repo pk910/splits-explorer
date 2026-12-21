@@ -618,6 +618,7 @@ func TestImportedAccountContent(t *testing.T) {
 	cursor, err := registry.ReadCursor(ctx, f.st, 100)
 	require.NoError(t, err)
 	assert.Equal(t, uint64(999), cursor.Block)
+	assert.Equal(t, uint64(1700000324), cursor.BlockTime, "the chain's latest activity in the dump")
 	assert.Zero(t, cursor.Batch)
 
 	manifest, err := registry.ReadManifest(ctx, f.st)
@@ -754,4 +755,44 @@ func TestImportRefusesIndexedChain(t *testing.T) {
 
 	_, err = registry.ReadCursor(context.Background(), st, 100)
 	require.ErrorIs(t, err, store.ErrNotFound)
+}
+
+// The cursors of an existing import can be brought up to date from the dump
+// without importing again, as long as the indexer has not moved the chain.
+func TestRewriteCursors(t *testing.T) {
+	text := buildDump().out.Bytes()
+	f := importDump(t, text, account.DefaultLimits(), account.DefaultEventPolicy())
+	ctx := context.Background()
+
+	// An import made before cursors had a block time.
+	old := &registry.Cursor{Block: 999, Frozen: true}
+	require.NoError(t, registry.WriteCursor(ctx, f.st, 100, old))
+
+	before := 0
+	require.NoError(t, f.st.List(ctx, "", func(string) error { before++; return nil }))
+
+	cfg := &importer.Config{WorkDir: t.TempDir(), CursorsOnly: true}
+
+	_, err := importer.New(quietLog(), cfg, f.st).Run(ctx, bytes.NewReader(text))
+	require.NoError(t, err)
+
+	cursor, err := registry.ReadCursor(ctx, f.st, 100)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(1700000324), cursor.BlockTime)
+	assert.Equal(t, uint64(999), cursor.Block)
+	assert.True(t, cursor.Frozen, "everything else in the cursor is kept")
+
+	after := 0
+	require.NoError(t, f.st.List(ctx, "", func(string) error { after++; return nil }))
+	assert.Equal(t, before, after, "no other object is written")
+	assert.True(t, f.verify(t, text).OK())
+
+	// A chain the indexer has moved on is refused.
+	require.NoError(t, registry.WriteCursor(ctx, f.st, 100, &registry.Cursor{Block: 1500, Batch: 3}))
+
+	_, err = importer.New(quietLog(), cfg, f.st).Run(ctx, bytes.NewReader(text))
+	require.ErrorIs(t, err, importer.ErrChainIndexed)
+
+	_, err = importer.New(quietLog(), cfg, f.st).Run(ctx, nil)
+	require.Error(t, err)
 }

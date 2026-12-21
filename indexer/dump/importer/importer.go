@@ -71,10 +71,14 @@ func (i *importer) Run(ctx context.Context, input io.Reader) (*Report, error) {
 		err   error
 	)
 
+	if i.cfg.CursorsOnly {
+		return i.rewriteCursors(ctx, input, report)
+	}
+
 	if input != nil {
 		i.log.Info("pass 1: splitting the dump by chain and table")
 
-		if stats, err = splitDump(ctx, input, i.cfg.WorkDir); err != nil {
+		if stats, err = splitDump(ctx, input, i.cfg.WorkDir, false); err != nil {
 			return nil, err
 		}
 	} else {
@@ -124,6 +128,56 @@ func (i *importer) Run(ctx context.Context, input io.Reader) (*Report, error) {
 		if err := os.RemoveAll(i.cfg.WorkDir); err != nil {
 			return nil, fmt.Errorf("importer: remove work directory: %w", err)
 		}
+	}
+
+	report.Duration = time.Since(report.Started)
+
+	return report, nil
+}
+
+// ErrChainIndexed is returned when the cursors of an import are to be
+// rewritten for a chain that the indexer has moved on since.
+var ErrChainIndexed = errors.New("importer: the chain was indexed after its import")
+
+// rewriteCursors brings the cursors of imported chains up to date with what
+// the dump says, leaving every other object alone.
+func (i *importer) rewriteCursors(ctx context.Context, input io.Reader, report *Report) (*Report, error) {
+	if input == nil {
+		return nil, errors.New("importer: rewriting cursors needs the dump as input")
+	}
+
+	stats, err := splitDump(ctx, input, i.cfg.WorkDir, true)
+	if err != nil {
+		return nil, err
+	}
+
+	report.RowsInDump = stats.Total
+
+	chains, err := i.selectChains(stats)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, info := range chains {
+		cursor, err := registry.ReadCursor(ctx, i.st, info.ID)
+		if err != nil {
+			return nil, fmt.Errorf("importer: cursor of chain %s: %w", info.Name, err)
+		}
+
+		if cursor.Batch != 0 || cursor.Block != stats.MaxBlock[info.Name] {
+			return nil, fmt.Errorf("%w: %s (cursor at block %d, batch %d)", ErrChainIndexed,
+				info.Name, cursor.Block, cursor.Batch)
+		}
+
+		cursor.BlockTime = stats.MaxTime[info.Name]
+
+		if err := registry.WriteCursor(ctx, i.st, info.ID, cursor); err != nil {
+			return nil, err
+		}
+
+		i.log.WithFields(logrus.Fields{
+			"chain": info.Name, "block": cursor.Block, "blockTime": cursor.BlockTime,
+		}).Info("cursor rewritten")
 	}
 
 	report.Duration = time.Since(report.Started)
@@ -323,7 +377,7 @@ func (i *importer) importChain(ctx context.Context, info chain.Info, stats *spli
 	}
 
 	cursor := &registry.Cursor{
-		Block: report.CursorBlock, Batch: 0, Time: time.Now().UTC().Truncate(time.Second),
+		Block: report.CursorBlock, BlockTime: stats.MaxTime[info.Name], Batch: 0, Time: time.Now().UTC().Truncate(time.Second),
 		Frozen: info.Frozen,
 	}
 

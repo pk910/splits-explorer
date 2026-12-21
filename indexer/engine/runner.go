@@ -60,9 +60,13 @@ func newRunner(svc *service, c Chain) *runner {
 	}
 }
 
+func (r *runner) cursors() Cursors {
+	return Cursors{BlockTimes: r.chain.BlockTimes}
+}
+
 func (r *runner) journalOptions() journal.Options {
 	return journal.Options{
-		Cursors:     Cursors{},
+		Cursors:     r.cursors(),
 		Concurrency: r.svc.cfg.WriteConcurrency,
 		Now:         r.svc.now,
 	}
@@ -225,7 +229,7 @@ func (r *runner) writeCursor(ctx context.Context) error {
 	now := r.svc.now()
 	pos := journal.Position{Block: r.next - 1, Batch: r.batch}
 
-	if err := (Cursors{}).Write(ctx, r.svc.store, r.chain.Info.ID, pos, now.UTC()); err != nil {
+	if err := r.cursors().Write(ctx, r.svc.store, r.chain.Info.ID, pos, now.UTC()); err != nil {
 		return err
 	}
 

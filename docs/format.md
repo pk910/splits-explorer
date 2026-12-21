@@ -38,10 +38,12 @@ head says.
 
 ```json
 {"formatVersion":1,"chains":[{"id":1,"name":"mainnet","frozen":false}]}
-{"block":26637819,"batch":0,"time":"2026-12-21T17:25:00Z","frozen":false}
+{"block":26637819,"blockTime":1797369563,"batch":0,"time":"2026-12-21T17:25:00Z","frozen":false}
 ```
 
-`batch` is 0 right after the import of the Splits dump. `frozen` marks a chain that is
+`blockTime` is the Unix time, in seconds, of the block the cursor stands at: the age of
+the data. `time` is when the cursor was last written (the last commit). `batch` is 0 right after the import of the Splits dump; then `blockTime` is the time of the
+chain's latest activity in the dump. `frozen` marks a chain that is
 not indexed any further.
 
 ## 2. The container

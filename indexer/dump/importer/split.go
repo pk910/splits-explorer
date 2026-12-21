@@ -28,12 +28,22 @@ const (
 	reasonNotImported = "table is not imported"
 )
 
+// activityColumns names, per table, the column that holds the time of an
+// activity on the chain.
+var activityColumns = map[string]string{
+	"accounts":       "latest_activity",
+	"account_events": "timestamp",
+}
+
 // splitStats is what the first pass learns about the dump.
 type splitStats struct {
 	// Rows counts the rows per chain and table.
 	Rows map[string]map[string]int64 `json:"rows"`
 	// MaxBlock is the highest block any row of a chain mentions.
 	MaxBlock map[string]uint64 `json:"maxBlock"`
+	// MaxTime is the latest activity of a chain: the highest Unix time in
+	// accounts.latest_activity and account_events.timestamp.
+	MaxTime map[string]uint64 `json:"maxTime"`
 	// Total is the number of rows read.
 	Total int64 `json:"total"`
 }
@@ -47,10 +57,11 @@ type tableWriter struct {
 // into one file per chain and table under dir, each a COPY block of its own.
 // Tables arrive in table order, not chain order, so this is what lets the
 // second pass work one chain at a time.
-func splitDump(ctx context.Context, input io.Reader, dir string) (*splitStats, error) {
+func splitDump(ctx context.Context, input io.Reader, dir string, statsOnly bool) (*splitStats, error) {
 	stats := &splitStats{
 		Rows:     make(map[string]map[string]int64, 16),
 		MaxBlock: make(map[string]uint64, 16),
+		MaxTime:  make(map[string]uint64, 16),
 	}
 
 	reader := pgdump.NewReader(input)
@@ -85,6 +96,7 @@ func splitDump(ctx context.Context, input io.Reader, dir string) (*splitStats, e
 		chainIdx int
 		rangeIdx int
 		blockIdx int
+		timeIdx  int
 	)
 
 	for count := 0; ; count++ {
@@ -124,6 +136,16 @@ func splitDump(ctx context.Context, input io.Reader, dir string) (*splitStats, e
 			if blockIdx, ok = table.Index(blockColumn); !ok {
 				blockIdx = -1
 			}
+
+			timeIdx = -1
+
+			for name, column := range activityColumns {
+				if table.Name == name {
+					if timeIdx, ok = table.Index(column); !ok {
+						timeIdx = -1
+					}
+				}
+			}
 		}
 
 		chainRaw, ok := pgdump.RawField(line, chainIdx)
@@ -146,7 +168,15 @@ func splitDump(ctx context.Context, input io.Reader, dir string) (*splitStats, e
 			stats.MaxBlock[chainName] = block
 		}
 
-		if table.Name == tableTransactions {
+		if timeIdx >= 0 {
+			if raw, ok := pgdump.RawField(line, timeIdx); ok {
+				if at, err := strconv.ParseUint(string(raw), 10, 64); err == nil && at > stats.MaxTime[chainName] {
+					stats.MaxTime[chainName] = at
+				}
+			}
+		}
+
+		if statsOnly || table.Name == tableTransactions {
 			continue
 		}
 
@@ -170,6 +200,10 @@ func splitDump(ctx context.Context, input io.Reader, dir string) (*splitStats, e
 
 	if err := closeAll(); err != nil {
 		return nil, fmt.Errorf("importer: write table file: %w", err)
+	}
+
+	if statsOnly {
+		return stats, nil
 	}
 
 	marker, err := json.Marshal(stats)

@@ -39,6 +39,8 @@ type Chain struct {
 	Head chain.HeadReader
 	// Caller performs contract reads.
 	Caller chain.Caller
+	// BlockTimes returns the time of a block, for the cursor. Optional.
+	BlockTimes chain.BlockTimeReader
 	// Receipts returns the logs of a transaction, for the handlers that
 	// need more than the event they handle. Optional.
 	Receipts chain.ReceiptReader

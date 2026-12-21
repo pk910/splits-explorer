@@ -706,3 +706,24 @@ func TestReceiptReader(t *testing.T) {
 	_, err = NewReceiptReader(&fakeReceiptSource{}).TransactionLogs(context.Background(), []byte{0xaa})
 	require.ErrorIs(t, err, rpc.ErrNotFound)
 }
+
+type fakeBlockSource struct{}
+
+func (fakeBlockSource) BlockByNumber(_ context.Context, number uint64) (*rpc.Block, error) {
+	if number == 0 {
+		return nil, rpc.ErrNotFound
+	}
+
+	return &rpc.Block{Number: number, Timestamp: 1000 + number}, nil
+}
+
+func TestBlockTimeReader(t *testing.T) {
+	reader := NewBlockTimeReader(fakeBlockSource{})
+
+	at, err := reader.BlockTime(context.Background(), 7)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(1007), at)
+
+	_, err = reader.BlockTime(context.Background(), 0)
+	require.ErrorIs(t, err, rpc.ErrNotFound)
+}

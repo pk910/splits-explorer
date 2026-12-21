@@ -221,7 +221,7 @@ func TestSplitDump(t *testing.T) {
 
 	dir := t.TempDir()
 
-	stats, err := splitDump(context.Background(), strings.NewReader(input), dir)
+	stats, err := splitDump(context.Background(), strings.NewReader(input), dir, false)
 	require.NoError(t, err)
 
 	assert.Equal(t, int64(5), stats.Total)
@@ -252,7 +252,7 @@ func TestSplitDump(t *testing.T) {
 	require.Error(t, err)
 
 	_, err = splitDump(context.Background(),
-		strings.NewReader("COPY public.t (a) FROM stdin;\n1\n\\.\n"), t.TempDir())
+		strings.NewReader("COPY public.t (a) FROM stdin;\n1\n\\.\n"), t.TempDir(), false)
 	require.ErrorContains(t, err, "_gs_chain")
 }
 

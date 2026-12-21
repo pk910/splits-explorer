@@ -17,6 +17,38 @@ type ReceiptReader interface {
 	TransactionLogs(ctx context.Context, txHash []byte) ([]Log, error)
 }
 
+// BlockTimeReader returns the time of a block. The engine writes it into the
+// cursor, so that readers of the store know how old its data is.
+type BlockTimeReader interface {
+	// BlockTime returns the Unix time of a block, in seconds.
+	BlockTime(ctx context.Context, number uint64) (uint64, error)
+}
+
+// BlockTimeSource is the part of rpc.Client the block time reader uses.
+type BlockTimeSource interface {
+	BlockByNumber(ctx context.Context, number uint64) (*rpc.Block, error)
+}
+
+type blockTimeReader struct {
+	source BlockTimeSource
+}
+
+var _ BlockTimeReader = (*blockTimeReader)(nil)
+
+// NewBlockTimeReader returns a BlockTimeReader on top of an RPC client.
+func NewBlockTimeReader(source BlockTimeSource) BlockTimeReader {
+	return &blockTimeReader{source: source}
+}
+
+func (r *blockTimeReader) BlockTime(ctx context.Context, number uint64) (uint64, error) {
+	block, err := r.source.BlockByNumber(ctx, number)
+	if err != nil {
+		return 0, fmt.Errorf("chain: time of block %d: %w", number, err)
+	}
+
+	return block.Timestamp, nil
+}
+
 // ReceiptSource is the part of rpc.Client the receipt reader uses.
 type ReceiptSource interface {
 	TransactionReceipt(ctx context.Context, hash []byte) (*rpc.Receipt, error)
