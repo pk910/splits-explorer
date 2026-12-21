@@ -233,19 +233,19 @@ func testContract(t *testing.T, st Store) {
 	// A key that is a prefix of other keys, as heads are of their chunks.
 	keys := []string{
 		"v1/1/a/aa",
-		"v1/1/a/aa/e/000000",
-		"v1/1/a/aa/e/000001",
+		"v1/1/a/aa/e/0",
+		"v1/1/a/aa/e/1",
 		"v1/1/a/ab",
-		"v1/1/cursor",
+		"v1/1/x/cursor",
 		"v1/10/a/aa",
-		"v1/manifest",
+		"v1/status",
 	}
 
 	versions := make(map[string]string, len(keys))
 
 	for i := len(keys) - 1; i >= 0; i-- {
 		version, putErr := st.Put(ctx, keys[i], []byte("data of "+keys[i]),
-			PutOptions{CacheControl: CacheHead})
+			PutOptions{CacheControl: CacheFile})
 		require.NoError(t, putErr)
 		require.NotEmpty(t, version)
 
@@ -267,19 +267,19 @@ func testContract(t *testing.T, st Store) {
 	assert.Empty(t, listKeys(t, st, "v1/2/"))
 
 	// Overwrite changes the version.
-	version, err := st.Put(ctx, "v1/1/cursor", []byte("new"), PutOptions{})
+	version, err := st.Put(ctx, "v1/1/x/cursor", []byte("new"), PutOptions{})
 	require.NoError(t, err)
-	assert.NotEqual(t, versions["v1/1/cursor"], version)
+	assert.NotEqual(t, versions["v1/1/x/cursor"], version)
 
 	if st.Capabilities().ConditionalPut {
-		_, err = st.Put(ctx, "v1/1/cursor", []byte("x"),
-			PutOptions{IfVersion: versions["v1/1/cursor"]})
+		_, err = st.Put(ctx, "v1/1/x/cursor", []byte("x"),
+			PutOptions{IfVersion: versions["v1/1/x/cursor"]})
 		require.ErrorIs(t, err, ErrVersionMismatch)
 
-		_, err = st.Put(ctx, "v1/1/cursor", []byte("newer"), PutOptions{IfVersion: version})
+		_, err = st.Put(ctx, "v1/1/x/cursor", []byte("newer"), PutOptions{IfVersion: version})
 		require.NoError(t, err)
 
-		data, _, getErr := st.Get(ctx, "v1/1/cursor")
+		data, _, getErr := st.Get(ctx, "v1/1/x/cursor")
 		require.NoError(t, getErr)
 		assert.Equal(t, "newer", string(data))
 	}
@@ -306,7 +306,7 @@ func testContract(t *testing.T, st Store) {
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
 
-	_, _, err = st.Get(cancelled, "v1/manifest")
+	_, _, err = st.Get(cancelled, "v1/status")
 	require.ErrorIs(t, err, context.Canceled)
 }
 
@@ -363,9 +363,9 @@ func TestS3SetsCacheControl(t *testing.T) {
 	ctx := context.Background()
 
 	classes := map[string]string{
-		"v1/1/a/aa":          CacheHead,
-		"v1/1/a/aa/e/000000": CacheImmutable,
-		"v1/1/cursor":        CacheCursor,
+		"v1/1/a/aa":     CacheFile,
+		"v1/1/a/aa/e/0": CacheSealed,
+		"v1/status":     CacheStatus,
 	}
 
 	for key, class := range classes {
@@ -385,7 +385,7 @@ func TestS3SetsCacheControl(t *testing.T) {
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
 
-	assert.Equal(t, CacheImmutable, fake.cache["pre/v1/1/a/aa/e/000000"], "prefix is applied")
+	assert.Equal(t, CacheSealed, fake.cache["pre/v1/1/a/aa/e/0"], "prefix is applied")
 }
 
 func TestS3RetriesThenSucceeds(t *testing.T) {
@@ -539,11 +539,14 @@ func TestCachedServesFromCacheAndEvicts(t *testing.T) {
 
 	cacheDir := t.TempDir()
 
-	st, err := NewCached(ctx, backing, cacheDir, 1000, HeadsOnly)
+	// Only heads are cached here.
+	heads := func(key string) bool { return !strings.Contains(key, "/e/") }
+
+	st, err := NewCached(ctx, backing, cacheDir, 1000, heads)
 	require.NoError(t, err)
 
 	head := "v1/1/a/00000000000000000000000000000000000000aa"
-	chunk := head + "/e/000000"
+	chunk := head + "/e/0"
 
 	version, err := st.Put(ctx, head, []byte("head-1"), PutOptions{})
 	require.NoError(t, err)
@@ -572,7 +575,7 @@ func TestCachedServesFromCacheAndEvicts(t *testing.T) {
 	assert.Equal(t, "changed", string(data))
 
 	// A new instance over the same directory picks the entry up.
-	again, err := NewCached(ctx, backing, cacheDir, 1000, HeadsOnly)
+	again, err := NewCached(ctx, backing, cacheDir, 1000, heads)
 	require.NoError(t, err)
 
 	data, gotVersion, err = again.Get(ctx, head)
@@ -608,15 +611,61 @@ func TestCachedServesFromCacheAndEvicts(t *testing.T) {
 	require.ErrorIs(t, err, ErrNotFound)
 }
 
-func TestHeadsOnly(t *testing.T) {
-	assert.True(t, HeadsOnly("v1/1/a/00aa"))
-	assert.True(t, HeadsOnly("v1/8453/reg/contracts"))
-	assert.False(t, HeadsOnly("v1/1/a/00aa/e/000001"))
-	assert.False(t, HeadsOnly("v1/1/reg/contracts/000001"))
-	assert.False(t, HeadsOnly("v1/1/cursor"))
-	assert.True(t, HeadsOnly("v1/1/feed"))
-	assert.False(t, HeadsOnly("v1/1/feed/000003"))
-	assert.False(t, HeadsOnly("v1/1/j/0000000001"))
+// TestCachedReconcile: a cache that was filled against another state of
+// the store gives up what it holds of a chain, and only of that chain.
+func TestCachedReconcile(t *testing.T) {
+	ctx := context.Background()
+
+	backing, err := NewFS(t.TempDir())
+	require.NoError(t, err)
+
+	st, err := NewCached(ctx, backing, t.TempDir(), 1<<20, nil)
+	require.NoError(t, err)
+
+	const (
+		cursor = "v1/1/x/cursor"
+		head   = "v1/1/a/aa"
+		other  = "v1/10/a/aa"
+	)
+
+	for _, key := range []string{head, other, cursor} {
+		_, err = st.Put(ctx, key, []byte("first"), PutOptions{})
+		require.NoError(t, err)
+	}
+
+	read := func(key string) string {
+		data, _, getErr := st.Get(ctx, key)
+		require.NoError(t, getErr)
+
+		return string(data)
+	}
+
+	// The cursor is the one the cache knows: nothing is dropped, whatever
+	// the store holds elsewhere.
+	_, err = backing.Put(ctx, head, []byte("second"), PutOptions{})
+	require.NoError(t, err)
+	require.NoError(t, st.Reconcile(ctx, cursor, "v1/1/"))
+	assert.Equal(t, "first", read(head))
+
+	// Another writer moved the cursor.
+	_, err = backing.Put(ctx, cursor, []byte("second"), PutOptions{})
+	require.NoError(t, err)
+
+	_, err = backing.Put(ctx, other, []byte("second"), PutOptions{})
+	require.NoError(t, err)
+
+	require.NoError(t, st.Reconcile(ctx, cursor, "v1/1/"))
+	assert.Equal(t, "second", read(head))
+	assert.Equal(t, "second", read(cursor))
+	assert.Equal(t, "first", read(other), "the other chain keeps its copies")
+
+	// The cursor is gone from the store: so is the chain from the cache.
+	require.NoError(t, backing.Delete(ctx, cursor))
+	require.NoError(t, backing.Delete(ctx, head))
+	require.NoError(t, st.Reconcile(ctx, cursor, "v1/1/"))
+
+	_, _, err = st.Get(ctx, head)
+	require.ErrorIs(t, err, ErrNotFound)
 }
 
 func TestConfigResolvesCredentials(t *testing.T) {

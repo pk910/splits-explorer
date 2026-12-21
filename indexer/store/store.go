@@ -1,5 +1,5 @@
 // Package store is the object store the indexer writes to and everything else
-// reads from: a flat key space of immutable or small rewritable objects.
+// reads from: a flat key space of objects that are read and written whole.
 //
 // Two backends exist: a directory tree (development, tests) and an
 // S3-compatible bucket. Cached wraps either one with a local on-disk cache.
@@ -22,17 +22,17 @@ var (
 	ErrVersionMismatch = errors.New("store: object version mismatch")
 )
 
-// Cache-Control values the indexer sets on what it writes. The caching proxy
-// in front of the bucket caches by them.
+// Cache-Control values the indexer sets on what browsers read. The caching
+// proxy in front of the bucket caches by them.
 const (
-	// CacheImmutable is for objects that are written once: sealed chunks,
-	// large state objects, journals.
-	CacheImmutable = "public, max-age=31536000, immutable"
-	// CacheHead is for objects that are rewritten: heads, registries, the
-	// manifest.
-	CacheHead = "public, max-age=30"
-	// CacheCursor is for the per-chain cursor.
-	CacheCursor = "public, max-age=10"
+	// CacheSealed is for files that are never written again: chunks that
+	// are full and the details of events.
+	CacheSealed = "public, max-age=31536000, immutable"
+	// CacheFile is for files that are rewritten: heads, the numbered files
+	// of an address that are not full, feeds.
+	CacheFile = "public, max-age=30"
+	// CacheStatus is for the status of all chains.
+	CacheStatus = "public, max-age=10"
 )
 
 // PutOptions modify a Put.
@@ -42,9 +42,9 @@ type PutOptions struct {
 	// Public makes the object readable without credentials. The s3 backend
 	// sends the canned ACL "public-read" for it; OVHcloud Object Storage has
 	// no bucket policies, so public access is granted per object.
-	// Everything browsers read is public: heads,
-	// sealed chunks, large state objects, registries, cursor and manifest.
-	// Journals are not.
+	// Everything browsers read is public: heads, the numbered files of an
+	// address, details, feeds and the status. The indexer's own state
+	// (cursor, catalog, journals) is not.
 	Public bool
 	// IfVersion makes the write conditional: it succeeds only if the stored
 	// object has this version. Backends without conditional writes ignore it;

@@ -2,134 +2,39 @@ package journal_test
 
 import (
 	"context"
-	"encoding/binary"
 	"fmt"
-	"math/big"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/pk910/splits-explorer/indexer/account"
+	"github.com/pk910/splits-explorer/indexer/files"
 	"github.com/pk910/splits-explorer/indexer/journal"
-	"github.com/pk910/splits-explorer/indexer/registry"
-	"github.com/pk910/splits-explorer/indexer/spx"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/ledger"
+	"github.com/pk910/splits-explorer/indexer/status"
 	"github.com/pk910/splits-explorer/indexer/store"
 )
 
-const testChain = 8453
+const batches = 4
 
-// testLimits make accounts seal after a handful of events, so that a small
-// batch holds every kind of mutation.
-var testLimits = account.Limits{EventsPerChunk: 8}
-
-func addr(n uint32) []byte {
-	out := make([]byte, 20)
-	binary.BigEndian.PutUint32(out[16:], n)
-
-	return out
-}
-
-func event(block uint64, n int) *spxpb.Event {
-	return &spxpb.Event{
-		Type:     spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_DISTRIBUTION,
-		Block:    block,
-		LogIndex: uint64(n),
-		IdPrefix: "de",
-		Data:     []*spxpb.KeyValue{{Key: "amount", Value: fmt.Sprint(n * 1_000_003)}},
-	}
-}
-
-// buildBatch computes a batch against the current content of the store, the
-// way the indexer does: it loads the accounts it touches, changes them and
-// collects their mutations. The amounts accumulate, so a batch computed over
-// half-applied state would give different bytes.
-func buildBatch(t *testing.T, st store.Store, number uint64) *journal.Batch {
+// reference commits the test batches without interruption.
+func reference(t *testing.T) map[string][]byte {
 	t.Helper()
 
-	ctx := context.Background()
-	block := 100 + number*10
-	batch := &journal.Batch{ChainID: testChain, Number: number, FromBlock: block - 9, ToBlock: block}
-	token := addr(0x70)
+	st := newStore(t)
+	seed(t, st)
 
-	// Accounts 1..6 exist from the start and get one event per batch; account
-	// 1 gets six, so it seals a chunk in the second batch. One account is
-	// new in every batch.
-	touched := []uint32{1, 2, 3, 4, 5, 6, 100 + uint32(number)}
-
-	for _, n := range touched {
-		file, err := account.Load(ctx, st, testLimits, testChain, addr(n))
-		require.NoError(t, err)
-
-		file.AddAmount(spxpb.TokenAmountKind_TOKEN_AMOUNT_KIND_BALANCE, addr(0x50), token,
-			big.NewInt(int64(n)*1000+int64(number)))
-
-		events := 1
-		if n == 1 {
-			events = 6
-		}
-
-		for i := range events {
-			require.NoError(t, file.Emit(event(block, i)))
-		}
-
-		result, err := file.Commit(number)
-		require.NoError(t, err)
-
-		batch.Mutations = append(batch.Mutations, result.Mutations...)
+	for number := uint64(1); number <= batches; number++ {
+		require.NoError(t, journal.Commit(context.Background(), st, buildBatch(t, st, number),
+			journal.Options{}))
 	}
 
-	reg, err := registry.Load(ctx, st, testChain, 0)
-	require.NoError(t, err)
-	require.NoError(t, reg.AddContract(&spxpb.Contract{
-		Address: addr(100 + uint32(number)), Type: spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2,
-		CreatedBlock: block,
-	}))
-
-	mutations, err := reg.Commit(number)
-	require.NoError(t, err)
-
-	batch.Mutations = append(batch.Mutations, mutations...)
-
-	return batch
+	return dump(t, st)
 }
 
-// seed writes what an import leaves behind: six accounts and the cursor of
-// batch 0.
-func seed(t *testing.T, st store.Store) {
-	t.Helper()
-
-	ctx := context.Background()
-
-	for n := uint32(1); n <= 6; n++ {
-		file := account.New(testChain, addr(n), testLimits)
-		file.SetAccount(&spxpb.Account{Type: spxpb.AccountType_ACCOUNT_TYPE_USER, CreatedBlock: 1})
-
-		result, err := file.Commit(0)
-		require.NoError(t, err)
-
-		for _, m := range result.Mutations {
-			require.NoError(t, journal.Apply(ctx, st, m, 0))
-		}
-	}
-
-	require.NoError(t, registry.WriteCursor(ctx, st, testChain,
-		&registry.Cursor{Block: 100, Batch: 0, Time: fixedTime}))
-}
-
-func kinds(batch *journal.Batch) (appends, replaces int) {
-	for _, m := range batch.Mutations {
-		if m.Op == journal.OpAppend {
-			appends++
-		} else {
-			replaces++
-		}
-	}
-
-	return appends, replaces
+func isJournal(key string) bool {
+	return strings.HasPrefix(key, files.PrivatePrefix(testChain)+"j/")
 }
 
 func TestCommit(t *testing.T) {
@@ -139,367 +44,301 @@ func TestCommit(t *testing.T) {
 
 	st := &crashStore{Store: backing}
 
-	for number := uint64(1); number <= 2; number++ {
-		batch := buildBatch(t, st, number)
-		require.NoError(t, journal.Commit(ctx, st, batch, options()))
-	}
+	batch := buildBatch(t, st, 1)
+	require.NoError(t, journal.Commit(ctx, st, batch, journal.Options{Concurrency: 3}))
 
-	puts := st.recorded()
-	require.NotEmpty(t, puts)
+	writes := st.recorded()
+	require.Len(t, writes, len(batch.Files)+3)
 
-	// The journal is the first write of a batch and stays private.
-	assert.Equal(t, spx.JournalKey(testChain, 1), puts[0].key)
+	// The journal first, the cursor after every file, then the journal goes.
+	journalKey := files.JournalKey(testChain, 1)
+	assert.Equal(t, write{key: journalKey}, writes[0])
+	assert.Equal(t, write{key: files.CursorKey(testChain)}, writes[len(writes)-2])
+	assert.Equal(t, write{key: journalKey, remove: true}, writes[len(writes)-1])
 
-	chunkAt, headAt, journals, cursorWrites := -1, -1, 0, 0
-	chunkKey := spx.EventChunkKey(testChain, addr(1), 0)
+	position := make(map[string]int, len(writes))
+	for i, w := range writes[1 : len(writes)-2] {
+		position[w.key] = i
 
-	for i, p := range puts {
 		switch {
-		case strings.HasPrefix(p.key, fmt.Sprintf("v1/%d/j/", testChain)):
-			journals++
-
-			assert.False(t, p.opts.Public, "journals stay private")
-			assert.Equal(t, store.CacheImmutable, p.opts.CacheControl)
-		case p.key == spx.CursorKey(testChain):
-			cursorWrites++
-
-			assert.True(t, p.opts.Public)
-			assert.Equal(t, store.CacheCursor, p.opts.CacheControl)
+		case strings.Contains(w.key, "/x/"):
+			assert.Equal(t, store.PutOptions{}, w.opts, "%s is the indexer's own", w.key)
+		case strings.Contains(w.key, "/d/"):
+			assert.Equal(t, store.PutOptions{Public: true, CacheControl: store.CacheSealed}, w.opts, w.key)
 		default:
-			assert.True(t, p.opts.Public, p.key)
-		}
-
-		if p.key == chunkKey {
-			chunkAt = i
-		}
-
-		if p.key == spx.HeadKey(testChain, addr(1)) {
-			headAt = i
+			assert.Equal(t, store.PutOptions{Public: true, CacheControl: store.CacheFile}, w.opts, w.key)
 		}
 	}
 
-	assert.Equal(t, 2, journals)
-	assert.Equal(t, 2, cursorWrites)
-	assert.Equal(t, spx.CursorKey(testChain), puts[len(puts)-1].key, "the cursor is written last")
+	// A head is written after the files it counts.
+	head := files.HeadKey(testChain, addr(1))
+	assert.Less(t, position[files.DetailKey(testChain, addr(1), 0)], position[head])
 
-	require.GreaterOrEqual(t, chunkAt, 0, "the second batch seals a chunk")
-	assert.Less(t, chunkAt, headAt, "a sealed chunk is written before the head that names it")
-
-	cursor, err := registry.ReadCursor(ctx, backing, testChain)
+	cursor, err := journal.ReadCursor(ctx, backing, testChain)
 	require.NoError(t, err)
-	assert.Equal(t, &registry.Cursor{Block: 120, Batch: 2, Time: fixedTime}, cursor)
+	assert.Equal(t, batch.Cursor, cursor)
 
-	snap, err := account.Read(ctx, backing, testChain, addr(1))
+	_, _, err = backing.Get(ctx, journalKey)
+	require.ErrorIs(t, err, store.ErrNotFound)
+
+	// Recover finds nothing to do.
+	before := dump(t, backing)
+
+	recovery, err := journal.Recover(ctx, backing, testChain, journal.Options{})
 	require.NoError(t, err)
-	assert.Equal(t, uint64(12), snap.EventCount())
-	assert.Equal(t, uint32(1), snap.EventChunks())
-
-	amount, ok := snap.State.Amount(spxpb.TokenAmountKind_TOKEN_AMOUNT_KIND_BALANCE, addr(0x50), addr(0x70))
-	require.True(t, ok)
-	assert.Equal(t, int64(2003), amount.Int64())
-
-	reg, err := registry.Load(ctx, backing, testChain, 0)
-	require.NoError(t, err)
-	assert.Equal(t, 2, reg.ContractCount())
+	assert.Nil(t, recovery.Applied)
+	assert.Equal(t, batch.Cursor, recovery.Cursor)
+	requireSameStore(t, before, dump(t, backing))
 }
 
-func TestCommitRejectsUnsafeBatches(t *testing.T) {
-	head := journal.Mutation{Op: journal.OpReplace, Key: "v1/1/a/aa", CacheControl: store.CacheHead}
-
-	tests := []struct {
-		name  string
-		batch journal.Batch
-	}{
-		{name: "batch number 0", batch: journal.Batch{ChainID: 1, FromBlock: 1, ToBlock: 2}},
-		{name: "reversed range", batch: journal.Batch{ChainID: 1, Number: 1, FromBlock: 3, ToBlock: 2}},
-		{
-			name: "a key written twice",
-			batch: journal.Batch{
-				ChainID: 1, Number: 1, FromBlock: 1, ToBlock: 2,
-				Mutations: []journal.Mutation{head, {Op: journal.OpAppend, Key: head.Key}},
-			},
-		},
-		{
-			name: "unknown kind",
-			batch: journal.Batch{
-				ChainID: 1, Number: 1, FromBlock: 1, ToBlock: 2,
-				Mutations: []journal.Mutation{{Op: 5, Key: "k"}},
-			},
-		},
-		{
-			name: "no key",
-			batch: journal.Batch{
-				ChainID: 1, Number: 1, FromBlock: 1, ToBlock: 2,
-				Mutations: []journal.Mutation{{Op: journal.OpReplace}},
-			},
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			st := newStore(t)
-
-			err := journal.Commit(context.Background(), st, &test.batch, options())
-			require.ErrorIs(t, err, journal.ErrInvalidBatch)
-			assert.Empty(t, dump(t, st), "nothing is written")
-		})
-	}
-}
-
-func TestCommitNeedsCursors(t *testing.T) {
-	batch := &journal.Batch{ChainID: 1, Number: 1, FromBlock: 1, ToBlock: 2}
-
-	require.Error(t, journal.Commit(context.Background(), newStore(t), batch, journal.Options{}))
-
-	_, err := journal.Recover(context.Background(), newStore(t), 1, journal.Options{})
-	require.Error(t, err)
-}
-
-// TestCrashRecovery kills a commit at different points and checks that
-// Recover leaves the store exactly as an uninterrupted commit does.
-func TestCrashRecovery(t *testing.T) {
+// TestApplyTwice: every entry of a batch replaces or removes a whole file,
+// so a second application changes nothing.
+func TestApplyTwice(t *testing.T) {
 	ctx := context.Background()
+	st := newStore(t)
+	seed(t, st)
 
-	isMutation := func(key string) bool {
-		return key != spx.CursorKey(testChain) && !strings.Contains(key, "/j/")
+	batch := buildBatch(t, st, 1)
+	stale := files.MembersPageKey(testChain, addr(1), 0)
+
+	_, err := st.Put(ctx, stale, []byte("page"), store.PutOptions{})
+	require.NoError(t, err)
+
+	batch.Files = append(batch.Files, ledger.Output{Key: stale, Remove: true})
+
+	for i := range batch.Files {
+		require.NoError(t, journal.Apply(ctx, st, &batch.Files[i]))
 	}
 
-	countMutations := func(done []put) int {
-		count := 0
+	once := dump(t, st)
+	assert.NotContains(t, once, stale)
 
-		for _, p := range done {
-			if isMutation(p.key) {
-				count++
-			}
-		}
-
-		return count
+	for i := range batch.Files {
+		require.NoError(t, journal.Apply(ctx, st, &batch.Files[i]))
 	}
+
+	requireSameStore(t, once, dump(t, st))
+}
+
+// TestCrashRecovery kills a commit at each of its points, in every batch,
+// recovers and commits the remaining batches. The store must end up as that
+// of an uninterrupted run, byte for byte.
+func TestCrashRecovery(t *testing.T) {
+	want := reference(t)
 
 	type crashPoint struct {
 		name string
-		// crashBefore gets the number of mutations of the batch.
-		crashBefore func(total int) func(key string, done []put) bool
-		// committed is false if the crash hits before the commit point.
-		committed bool
+		// committed: the journal was written, so the batch must be applied
+		// from it and not computed again.
+		committed   bool
+		crashBefore func(batch *journal.Batch) func(next write, done []write) bool
+	}
+
+	since := func(done []write, batch *journal.Batch) ([]write, bool) {
+		key := files.JournalKey(batch.Chain, batch.Number)
+
+		for i, w := range done {
+			if w.key == key && !w.remove {
+				return done[i+1:], true
+			}
+		}
+
+		return nil, false
 	}
 
 	points := []crashPoint{
 		{
-			name: "before the journal PUT",
-			crashBefore: func(int) func(string, []put) bool {
-				return func(string, []put) bool { return true }
+			name: "before the journal",
+			crashBefore: func(batch *journal.Batch) func(write, []write) bool {
+				return func(next write, _ []write) bool {
+					return next.key == files.JournalKey(batch.Chain, batch.Number)
+				}
 			},
 		},
 		{
-			name: "after the journal PUT",
-			crashBefore: func(int) func(string, []put) bool {
-				return func(_ string, done []put) bool { return len(done) >= 1 }
+			name: "between the journal and the files", committed: true,
+			crashBefore: func(batch *journal.Batch) func(write, []write) bool {
+				return func(_ write, done []write) bool {
+					_, committed := since(done, batch)
+
+					return committed
+				}
 			},
-			committed: true,
 		},
 		{
-			name: "after half the mutations",
-			crashBefore: func(total int) func(string, []put) bool {
-				return func(_ string, done []put) bool { return countMutations(done) >= total/2 }
+			name: "after half the files", committed: true,
+			crashBefore: func(batch *journal.Batch) func(write, []write) bool {
+				return func(_ write, done []write) bool {
+					applied, committed := since(done, batch)
+
+					return committed && len(applied) >= len(batch.Files)/2
+				}
 			},
-			committed: true,
 		},
 		{
-			name: "before the cursor",
-			crashBefore: func(int) func(string, []put) bool {
-				return func(key string, _ []put) bool { return key == spx.CursorKey(testChain) }
+			name: "between the files and the cursor", committed: true,
+			crashBefore: func(batch *journal.Batch) func(write, []write) bool {
+				return func(next write, done []write) bool {
+					_, committed := since(done, batch)
+
+					return committed && next.key == files.CursorKey(batch.Chain)
+				}
 			},
-			committed: true,
+		},
+		{
+			name: "between the cursor and the removal of the journal",
+			crashBefore: func(batch *journal.Batch) func(write, []write) bool {
+				return func(next write, done []write) bool {
+					_, committed := since(done, batch)
+
+					return committed && next.remove && isJournal(next.key)
+				}
+			},
 		},
 	}
 
-	for _, concurrency := range []int{1, 4, 32} {
-		// The reference: two batches, no crash.
-		reference := newStore(t)
-		seed(t, reference)
+	for _, point := range points {
+		for crashAt := uint64(1); crashAt <= batches; crashAt++ {
+			t.Run(fmt.Sprintf("%s/batch %d", point.name, crashAt), func(t *testing.T) {
+				t.Parallel()
 
-		opts := options()
-		opts.Concurrency = concurrency
+				ctx := context.Background()
+				backing := newStore(t)
+				seed(t, backing)
 
-		for number := uint64(1); number <= 2; number++ {
-			require.NoError(t, journal.Commit(ctx, reference, buildBatch(t, reference, number), opts))
-		}
+				// First life.
+				for number := uint64(1); number < crashAt; number++ {
+					require.NoError(t, journal.Commit(ctx, backing, buildBatch(t, backing, number),
+						journal.Options{}))
+				}
 
-		want := dump(t, reference)
+				batch := buildBatch(t, backing, crashAt)
+				dying := &crashStore{Store: backing, crashBefore: point.crashBefore(batch)}
+				require.ErrorIs(t, journal.Commit(ctx, dying, batch, journal.Options{Concurrency: 2}),
+					errCrash)
 
-		for _, point := range points {
-			// The crash hits the first batch (appends only) or the second
-			// (which also seals a chunk and rewrites a head).
-			for crashAt := uint64(1); crashAt <= 2; crashAt++ {
-				name := fmt.Sprintf("%s/batch %d/concurrency %d", point.name, crashAt, concurrency)
+				// Second life.
+				recovery, err := journal.Recover(ctx, backing, testChain, journal.Options{})
+				require.NoError(t, err)
+				require.NotNil(t, recovery.Cursor)
 
-				t.Run(name, func(t *testing.T) {
-					backing := newStore(t)
-					seed(t, backing)
+				if point.committed {
+					require.NotNil(t, recovery.Applied)
+					assert.Equal(t, batch, recovery.Applied)
+				} else {
+					assert.Nil(t, recovery.Applied)
+				}
 
-					for number := uint64(1); number < crashAt; number++ {
-						require.NoError(t, journal.Commit(ctx, backing, buildBatch(t, backing, number), opts))
-					}
+				for number := recovery.Cursor.Batch + 1; number <= batches; number++ {
+					require.NoError(t, journal.Commit(ctx, backing, buildBatch(t, backing, number),
+						journal.Options{}))
+				}
 
-					before := dump(t, backing)
-					batch := buildBatch(t, backing, crashAt)
-					appends, replaces := kinds(batch)
-					require.Positive(t, appends)
-					require.Positive(t, replaces)
-
-					crashing := &crashStore{Store: backing, crashBefore: point.crashBefore(len(batch.Mutations))}
-					require.ErrorIs(t, journal.Commit(ctx, crashing, batch, opts), errCrash)
-
-					if point.committed {
-						assert.NotEqual(t, before, dump(t, backing))
-					}
-
-					// Restart: recover, then go on computing.
-					recovery, err := journal.Recover(ctx, backing, testChain, opts)
-					require.NoError(t, err)
-					assert.Equal(t, point.committed, recovery.Applied)
-					assert.True(t, recovery.HasCursor)
-
-					if !point.committed {
-						assert.Equal(t, before, dump(t, backing), "an uncommitted batch leaves no trace")
-						assert.Equal(t, crashAt-1, recovery.Cursor.Batch)
-					} else {
-						assert.Equal(t, journal.Position{Block: 100 + crashAt*10, Batch: crashAt}, recovery.Cursor)
-					}
-
-					// A second recovery finds nothing to do.
-					again, err := journal.Recover(ctx, backing, testChain, opts)
-					require.NoError(t, err)
-					assert.False(t, again.Applied)
-					assert.Equal(t, recovery.Cursor, again.Cursor)
-
-					for number := recovery.Cursor.Batch + 1; number <= 2; number++ {
-						require.NoError(t, journal.Commit(ctx, backing, buildBatch(t, backing, number), opts))
-					}
-
-					got := dump(t, backing)
-					require.Equal(t, sortedKeys(want), sortedKeys(got))
-
-					for key, data := range want {
-						assert.Equal(t, data, got[key], "object %s differs", key)
-					}
-				})
-			}
+				requireSameStore(t, want, dump(t, backing))
+			})
 		}
 	}
-}
-
-func sortedKeys(objects map[string][]byte) []string {
-	keys := make([]string, 0, len(objects))
-	for key := range objects {
-		keys = append(keys, key)
-	}
-
-	slices.Sort(keys)
-
-	return keys
 }
 
 func TestRecover(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("nothing was ever committed", func(t *testing.T) {
-		recovery, err := journal.Recover(ctx, newStore(t), testChain, options())
+	writeJournal := func(t *testing.T, st store.Store, batch *journal.Batch, as uint64) {
+		t.Helper()
+
+		encoded, err := batch.Encode()
+		require.NoError(t, err)
+
+		_, err = st.Put(ctx, files.JournalKey(testChain, as), encoded, store.PutOptions{})
+		require.NoError(t, err)
+	}
+
+	t.Run("a chain of which nothing was committed", func(t *testing.T) {
+		recovery, err := journal.Recover(ctx, newStore(t), testChain, journal.Options{})
 		require.NoError(t, err)
 		assert.Equal(t, journal.Recovery{}, recovery)
 	})
 
-	t.Run("first batch of a chain without a cursor", func(t *testing.T) {
+	t.Run("the first batch of a chain without a cursor", func(t *testing.T) {
 		st := newStore(t)
-		batch := &journal.Batch{
-			ChainID: testChain, Number: 1, FromBlock: 5, ToBlock: 9,
-			Mutations: []journal.Mutation{{
-				Op: journal.OpReplace, Key: "v1/8453/a/aa", Data: []byte("x"),
-				CacheControl: store.CacheHead, Public: true,
-			}},
+
+		batch := buildBatch(t, st, 1)
+		writeJournal(t, st, batch, 1)
+
+		recovery, err := journal.Recover(ctx, st, testChain, journal.Options{})
+		require.NoError(t, err)
+		assert.Equal(t, batch.Cursor, recovery.Cursor)
+		assert.NotNil(t, recovery.Applied)
+
+		_, _, err = st.Get(ctx, files.HeadKey(testChain, addr(1)))
+		require.NoError(t, err)
+	})
+
+	t.Run("a frozen chain is left alone", func(t *testing.T) {
+		st := newStore(t)
+		frozen := &status.Cursor{Block: 100, Batch: 3, Frozen: true}
+		require.NoError(t, journal.WriteCursor(ctx, st, testChain, frozen))
+
+		_, err := st.Put(ctx, files.JournalKey(testChain, 4), []byte("not read"), store.PutOptions{})
+		require.NoError(t, err)
+
+		before := dump(t, st)
+
+		recovery, err := journal.Recover(ctx, st, testChain, journal.Options{})
+		require.NoError(t, err)
+		assert.Equal(t, journal.Recovery{Cursor: frozen}, recovery)
+		requireSameStore(t, before, dump(t, st))
+	})
+
+	t.Run("a journal that does not continue the cursor", func(t *testing.T) {
+		tests := []struct {
+			name   string
+			change func(*journal.Batch)
+			as     uint64
+			want   string
+		}{
+			{"another chain", func(b *journal.Batch) {
+				b.Chain = 1
+				b.Files = nil
+			}, 1, "it belongs to chain 1"},
+			{"another batch", func(b *journal.Batch) { b.Number, b.Cursor.Batch = 2, 2 }, 1, "it holds batch 2"},
+			{"blocks the cursor has passed", func(b *journal.Batch) { b.FromBlock = 100 }, 1,
+				"it starts at block 100, the cursor is at 100"},
 		}
 
-		crashing := &crashStore{Store: st, crashBefore: func(_ string, done []put) bool {
-			return len(done) >= 1
-		}}
-		require.ErrorIs(t, journal.Commit(ctx, crashing, batch, options()), errCrash)
+		for _, test := range tests {
+			t.Run(test.name, func(t *testing.T) {
+				st := newStore(t)
+				seed(t, st)
 
-		recovery, err := journal.Recover(ctx, st, testChain, options())
-		require.NoError(t, err)
-		assert.Equal(t, journal.Recovery{
-			Cursor: journal.Position{Block: 9, Batch: 1}, HasCursor: true, Applied: true,
-		}, recovery)
+				batch := buildBatch(t, st, 1)
+				test.change(batch)
+				writeJournal(t, st, batch, test.as)
 
-		data, _, err := st.Get(ctx, "v1/8453/a/aa")
-		require.NoError(t, err)
-		assert.Equal(t, []byte("x"), data)
+				before := dump(t, st)
+
+				_, err := journal.Recover(ctx, st, testChain, journal.Options{})
+				require.ErrorContains(t, err, test.want)
+				requireSameStore(t, before, dump(t, st))
+			})
+		}
 	})
 
-	t.Run("frozen chain is left alone", func(t *testing.T) {
+	t.Run("a journal that cannot be read", func(t *testing.T) {
 		st := newStore(t)
-		require.NoError(t, registry.WriteCursor(ctx, st, testChain,
-			&registry.Cursor{Block: 7, Batch: 0, Time: fixedTime, Frozen: true}))
+		seed(t, st)
 
-		// Even a journal that would continue the cursor is not applied.
-		object, err := (&journal.Batch{ChainID: testChain, Number: 1, FromBlock: 8, ToBlock: 9}).Encode()
+		_, err := st.Put(ctx, files.JournalKey(testChain, 1), []byte("damaged"), store.PutOptions{})
 		require.NoError(t, err)
 
-		_, err = st.Put(ctx, spx.JournalKey(testChain, 1), object, store.PutOptions{})
-		require.NoError(t, err)
-
-		recovery, err := journal.Recover(ctx, st, testChain, options())
-		require.NoError(t, err)
-		assert.Equal(t, journal.Recovery{
-			Cursor: journal.Position{Block: 7, Frozen: true}, HasCursor: true,
-		}, recovery)
-
-		cursor, err := registry.ReadCursor(ctx, st, testChain)
-		require.NoError(t, err)
-		assert.True(t, cursor.Frozen)
+		_, err = journal.Recover(ctx, st, testChain, journal.Options{})
+		require.ErrorIs(t, err, journal.ErrMalformed)
 	})
 
-	mismatches := []struct {
-		name  string
-		batch journal.Batch
-	}{
-		{name: "another chain", batch: journal.Batch{ChainID: 1, Number: 4, FromBlock: 51, ToBlock: 60}},
-		{name: "another batch", batch: journal.Batch{ChainID: testChain, Number: 5, FromBlock: 51, ToBlock: 60}},
-		{
-			name:  "blocks the cursor already covers",
-			batch: journal.Batch{ChainID: testChain, Number: 4, FromBlock: 50, ToBlock: 60},
-		},
-	}
+	t.Run("a store that fails", func(t *testing.T) {
+		st := &crashStore{Store: newStore(t), crashed: true}
 
-	for _, test := range mismatches {
-		t.Run("journal of "+test.name+" is refused", func(t *testing.T) {
-			st := newStore(t)
-			require.NoError(t, registry.WriteCursor(ctx, st, testChain,
-				&registry.Cursor{Block: 50, Batch: 3, Time: fixedTime}))
-
-			object, err := test.batch.Encode()
-			require.NoError(t, err)
-
-			_, err = st.Put(ctx, spx.JournalKey(testChain, 4), object, store.PutOptions{})
-			require.NoError(t, err)
-
-			before := dump(t, st)
-
-			_, err = journal.Recover(ctx, st, testChain, options())
-			require.Error(t, err)
-			assert.Equal(t, before, dump(t, st))
-		})
-	}
-
-	t.Run("corrupt journal is an error", func(t *testing.T) {
-		st := newStore(t)
-		require.NoError(t, registry.WriteCursor(ctx, st, testChain,
-			&registry.Cursor{Block: 50, Batch: 3, Time: fixedTime}))
-
-		_, err := st.Put(ctx, spx.JournalKey(testChain, 4), []byte("garbage"), store.PutOptions{})
-		require.NoError(t, err)
-
-		_, err = journal.Recover(ctx, st, testChain, options())
-		require.ErrorIs(t, err, journal.ErrBadJournal)
+		_, err := journal.Recover(ctx, st, testChain, journal.Options{})
+		require.ErrorIs(t, err, errCrash)
 	})
 }

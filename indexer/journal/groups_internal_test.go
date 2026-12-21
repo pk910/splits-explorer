@@ -4,54 +4,28 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/pk910/splits-explorer/indexer/ledger"
 )
 
 func TestApplyGroups(t *testing.T) {
-	tests := []struct {
-		name string
-		keys []string
-		want [][]int
-	}{
-		{name: "empty", keys: nil, want: [][]int{}},
-		{
-			name: "independent heads",
-			keys: []string{"v1/1/a/aa", "v1/1/a/bb", "v1/1/a/cc"},
-			want: [][]int{{0}, {1}, {2}},
-		},
-		{
-			name: "chunks stay in front of their head",
-			keys: []string{
-				"v1/1/a/aa/e/000000", "v1/1/a/aa/s/000000", "v1/1/a/aa",
-				"v1/1/a/bb",
-				"v1/1/reg/contracts/000000", "v1/1/reg/contracts",
-			},
-			want: [][]int{{0, 1, 2}, {3}, {4, 5}},
-		},
-		{
-			name: "a chunk without its head is on its own",
-			keys: []string{"v1/1/a/aa/e/000000", "v1/1/a/aa/e/000001"},
-			want: [][]int{{0}, {1}},
-		},
-		{
-			name: "a shared text prefix is not a parent",
-			keys: []string{"v1/1/a/aa", "v1/1/a/aabb", "v1/1/reg/tokens", "v1/1/reg/tokens2"},
-			want: [][]int{{0}, {1}, {2}, {3}},
-		},
-		{
-			name: "head listed before its chunk still shares the group",
-			keys: []string{"v1/1/a/aa", "v1/1/a/bb", "v1/1/a/aa/r/000000"},
-			want: [][]int{{0, 2}, {1}},
-		},
+	keys := []string{
+		"v1/1/a/aa/e/0",
+		"v1/1/a/aa/d/7",
+		"v1/1/a/aa",
+		"v1/1/a/ab",
+		"v1/1/a/ac/m/0", // its head is not part of the batch
+		"v1/1/feed/3",
+		"v1/1/feed",
+		"v1/1/x/contracts/0",
+		"v1/1/a/aab", // shares a prefix with aa, but is not below it
 	}
 
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			mutations := make([]Mutation, 0, len(test.keys))
-			for _, key := range test.keys {
-				mutations = append(mutations, Mutation{Op: OpReplace, Key: key})
-			}
-
-			assert.Equal(t, test.want, applyGroups(mutations))
-		})
+	batch := make([]ledger.Output, 0, len(keys))
+	for _, key := range keys {
+		batch = append(batch, ledger.Output{Key: key})
 	}
+
+	assert.Equal(t, [][]int{{0, 1, 2}, {3}, {4}, {5, 6}, {7}, {8}}, applyGroups(batch))
+	assert.Empty(t, applyGroups(nil))
 }

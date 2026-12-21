@@ -5,56 +5,24 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"golang.org/x/sync/errgroup"
 
-	"github.com/pk910/splits-explorer/indexer/spx"
+	"github.com/pk910/splits-explorer/indexer/files"
+	"github.com/pk910/splits-explorer/indexer/ledger"
+	"github.com/pk910/splits-explorer/indexer/status"
 	"github.com/pk910/splits-explorer/indexer/store"
 )
 
-// DefaultConcurrency is the number of mutations that are applied at the same
+// DefaultConcurrency is the number of files that are written at the same
 // time unless Options says otherwise.
 const DefaultConcurrency = 32
 
-// ErrInvalidBatch is returned by Commit for a batch that cannot be committed
-// safely. Nothing has been written when it is returned.
-var ErrInvalidBatch = errors.New("journal: invalid batch")
-
-var errNoCursors = errors.New("journal: Options.Cursors is not set")
-
-// Position is where the cursor of a chain stands.
-type Position struct {
-	// Block is the last block whose logs are in the store.
-	Block uint64
-	// Batch is the number of the last committed batch.
-	Batch uint64
-	// Frozen chains are not indexed any further.
-	Frozen bool
-}
-
-// Cursors reads and writes the cursor objects of chains.
-//
-// The cursor object and its encoding belong to package registry, and registry
-// imports this package for the Mutation type, so this package cannot call
-// registry.ReadCursor and registry.WriteCursor itself. The caller hands them
-// in through this interface.
-type Cursors interface {
-	// Read returns the cursor of a chain; found is false if it has none.
-	Read(ctx context.Context, st store.Store, chainID uint64) (pos Position, found bool, err error)
-	// Write stores the cursor of a chain, with at as its time.
-	Write(ctx context.Context, st store.Store, chainID uint64, pos Position, at time.Time) error
-}
-
 // Options tune Commit and Recover.
 type Options struct {
-	// Cursors gives access to the cursor objects. It is required.
-	Cursors Cursors
-	// Concurrency is the number of mutations applied at the same time;
+	// Concurrency is the number of files written at the same time;
 	// DefaultConcurrency if it is not positive.
 	Concurrency int
-	// Now gives the time that is written into the cursor; time.Now if nil.
-	Now func() time.Time
 }
 
 func (o Options) concurrency() int {
@@ -65,77 +33,56 @@ func (o Options) concurrency() int {
 	return DefaultConcurrency
 }
 
-func (o Options) now() time.Time {
-	if o.Now != nil {
-		return o.Now().UTC()
+// PutOptions returns how a file of a batch is written: with the public-read
+// grant unless it is the indexer's own, and with the cache lifetime of its
+// kind. A file that is full is never written again and served as
+// never-changing.
+func PutOptions(file *ledger.Output) store.PutOptions {
+	switch {
+	case files.IsPrivate(file.Key):
+		return store.PutOptions{}
+	case file.Sealed:
+		return store.PutOptions{Public: true, CacheControl: store.CacheSealed}
+	default:
+		return store.PutOptions{Public: true, CacheControl: store.CacheFile}
 	}
-
-	return time.Now().UTC()
 }
 
-// validate checks what Commit relies on.
-//
-// A batch may name a key only once. Apply skips an append when the object
-// already carries the batch number, which is what makes a replay after a
-// crash harmless; a second append to the same key, or an append after a
-// replace that stamped the object with the batch number, would be skipped
-// for the same reason and its frames would be lost. One mutation per key
-// rules that out, and it is what the producers (account.File.Commit,
-// registry.Registry.Commit) emit.
-func (b *Batch) validate() error {
-	if b.Number == 0 {
-		return fmt.Errorf("%w: batch number 0 is the dump import", ErrInvalidBatch)
+// Apply writes or removes one file of a batch. Doing it twice leaves the
+// store as doing it once.
+func Apply(ctx context.Context, st store.Store, file *ledger.Output) error {
+	if file.Remove {
+		if err := st.Delete(ctx, file.Key); err != nil {
+			return fmt.Errorf("journal: remove %s: %w", file.Key, err)
+		}
+
+		return nil
 	}
 
-	if b.ToBlock < b.FromBlock {
-		return fmt.Errorf("%w: block range %d..%d", ErrInvalidBatch, b.FromBlock, b.ToBlock)
-	}
-
-	seen := make(map[string]struct{}, len(b.Mutations))
-
-	for i := range b.Mutations {
-		m := &b.Mutations[i]
-
-		if m.Key == "" {
-			return fmt.Errorf("%w: mutation %d has no key", ErrInvalidBatch, i)
-		}
-
-		if m.Op != OpAppend && m.Op != OpReplace {
-			return fmt.Errorf("%w: mutation kind %d for %s", ErrInvalidBatch, m.Op, m.Key)
-		}
-
-		if _, dup := seen[m.Key]; dup {
-			return fmt.Errorf("%w: key %s is written twice", ErrInvalidBatch, m.Key)
-		}
-
-		seen[m.Key] = struct{}{}
+	if _, err := st.Put(ctx, file.Key, file.Body, PutOptions(file)); err != nil {
+		return fmt.Errorf("journal: write %s: %w", file.Key, err)
 	}
 
 	return nil
 }
 
-// applyGroups splits the mutations of a batch into groups that may be applied
-// concurrently; the mutations of one group are applied one after the other,
-// in the order of the batch. The result holds indexes into mutations.
+// applyGroups splits the files of a batch into groups that may be applied
+// concurrently; the files of one group are applied one after the other, in
+// the order of the batch. The result holds indexes into the files.
 //
-// Ordering constraints between mutations:
+// Files of different keys are independent: each entry replaces its own file.
+// But a file and the files below its key belong together: a head
+// (v1/{chain}/a/{addr}) says how many numbered files (.../e/3, .../m/0)
+// there are, and a feed how many chunks. Their producers list the numbered
+// files before the file that counts them; keeping that order means a
+// browser never reads a head that names a file which is not there yet.
 //
-//   - Different objects are independent: every mutation reads and writes its
-//     own key only, so their order does not change the result.
-//   - An object and the objects below its key belong together: a head
-//     (v1/{chain}/a/{address}) and its sealed chunks and large state object
-//     (v1/{chain}/a/{address}/e/000003, .../s/000001), a registry head and its
-//     chunks. The producer lists the chunks before the head that points at
-//     them. Keeping that order means a reader never sees a head whose
-//     directory names an object that is not there yet. It matters to readers
-//     only; a replay after a crash rewrites all of them anyway.
-//
-// So the group of a mutation is the shortest key of the batch that is its own
+// So the group of a file is the shortest key of the batch that is its own
 // key or a parent of it (a prefix that ends where a "/" follows).
-func applyGroups(mutations []Mutation) [][]int {
-	keys := make(map[string]struct{}, len(mutations))
-	for i := range mutations {
-		keys[mutations[i].Key] = struct{}{}
+func applyGroups(batch []ledger.Output) [][]int {
+	keys := make(map[string]struct{}, len(batch))
+	for i := range batch {
+		keys[batch[i].Key] = struct{}{}
 	}
 
 	root := func(key string) string {
@@ -152,11 +99,11 @@ func applyGroups(mutations []Mutation) [][]int {
 		return key
 	}
 
-	position := make(map[string]int, len(mutations))
-	groups := make([][]int, 0, len(mutations))
+	position := make(map[string]int, len(batch))
+	groups := make([][]int, 0, len(batch))
 
-	for i := range mutations {
-		name := root(mutations[i].Key)
+	for i := range batch {
+		name := root(batch[i].Key)
 
 		at, ok := position[name]
 		if !ok {
@@ -171,20 +118,20 @@ func applyGroups(mutations []Mutation) [][]int {
 	return groups
 }
 
-// applyAll applies every mutation of the batch, up to concurrency groups at a
+// applyAll applies every file of the batch, up to concurrency groups at a
 // time (see applyGroups).
 func applyAll(ctx context.Context, st store.Store, b *Batch, concurrency int) error {
 	group, groupCtx := errgroup.WithContext(ctx)
 	group.SetLimit(concurrency)
 
-	for _, members := range applyGroups(b.Mutations) {
+	for _, members := range applyGroups(b.Files) {
 		group.Go(func() error {
 			for _, index := range members {
 				if err := groupCtx.Err(); err != nil {
 					return err
 				}
 
-				if err := Apply(groupCtx, st, b.Mutations[index], b.Number); err != nil {
+				if err := Apply(groupCtx, st, &b.Files[index]); err != nil {
 					return err
 				}
 			}
@@ -196,136 +143,176 @@ func applyAll(ctx context.Context, st store.Store, b *Batch, concurrency int) er
 	return group.Wait()
 }
 
-// finish does everything of a commit that follows the journal PUT.
-func finish(ctx context.Context, st store.Store, b *Batch, opts Options) (Position, error) {
+// WriteCursor stores the cursor of a chain. A range of blocks without
+// events moves the cursor this way, without a journal.
+func WriteCursor(ctx context.Context, st store.Store, chain uint64, cursor *status.Cursor) error {
+	body, err := status.EncodeCursor(cursor)
+	if err != nil {
+		return err
+	}
+
+	key := files.CursorKey(chain)
+	if _, err := st.Put(ctx, key, body, store.PutOptions{}); err != nil {
+		return fmt.Errorf("journal: write %s: %w", key, err)
+	}
+
+	return nil
+}
+
+// ReadCursor returns the cursor of a chain; nil, without an error, if it has
+// none.
+func ReadCursor(ctx context.Context, st store.Store, chain uint64) (*status.Cursor, error) {
+	key := files.CursorKey(chain)
+
+	body, _, err := st.Get(ctx, key)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("journal: read %s: %w", key, err)
+	}
+
+	cursor, err := status.DecodeCursor(body)
+	if err != nil {
+		return nil, fmt.Errorf("journal: %s: %w", key, err)
+	}
+
+	return cursor, nil
+}
+
+// finish does everything of a commit that follows the write of the journal:
+// the files, then the cursor, then the journal is removed. A journal that
+// is still there after its cursor was written is never applied again
+// (Recover looks for the batch after the cursor) and is removed by the next
+// Recover.
+func finish(ctx context.Context, st store.Store, b *Batch, opts Options) error {
 	if err := applyAll(ctx, st, b, opts.concurrency()); err != nil {
-		return Position{}, fmt.Errorf("journal: apply batch %d of chain %d: %w",
-			b.Number, b.ChainID, err)
+		return fmt.Errorf("journal: apply batch %d of chain %d: %w", b.Number, b.Chain, err)
 	}
 
-	pos := Position{Block: b.ToBlock, Batch: b.Number}
-	if err := opts.Cursors.Write(ctx, st, b.ChainID, pos, opts.now()); err != nil {
-		return Position{}, fmt.Errorf("journal: cursor of batch %d of chain %d: %w",
-			b.Number, b.ChainID, err)
+	if err := WriteCursor(ctx, st, b.Chain, b.Cursor); err != nil {
+		return fmt.Errorf("journal: batch %d of chain %d: %w", b.Number, b.Chain, err)
 	}
 
-	return pos, nil
+	return discard(ctx, st, b.Chain, b.Number)
+}
+
+func discard(ctx context.Context, st store.Store, chain, batch uint64) error {
+	key := files.JournalKey(chain, batch)
+	if err := st.Delete(ctx, key); err != nil {
+		return fmt.Errorf("journal: remove %s: %w", key, err)
+	}
+
+	return nil
 }
 
 // Commit makes a batch durable and applies it:
 //
-//  1. PUT the journal object. This single write is the commit point. Journals
-//     are private: they are written without the public flag.
-//  2. Apply every mutation, with bounded concurrency.
+//  1. Write the journal. This single write is the commit point.
+//  2. Write or remove every file, with bounded concurrency.
 //  3. Write the cursor.
+//  4. Remove the journal.
 //
 // If Commit returns an error after step 1 succeeded, the batch is committed
 // but not fully applied; Recover completes it. Callers must therefore run
 // Recover after a failed Commit before they compute anything new, and must
-// not recompute the batch themselves.
+// not compute the batch again themselves. ErrInvalidBatch and ErrTooLarge
+// are returned before step 1.
 func Commit(ctx context.Context, st store.Store, b *Batch, opts Options) error {
-	if opts.Cursors == nil {
-		return errNoCursors
-	}
-
-	if err := b.validate(); err != nil {
-		return err
-	}
-
-	object, err := b.Encode()
+	journal, err := b.Encode()
 	if err != nil {
 		return err
 	}
 
-	key := spx.JournalKey(b.ChainID, b.Number)
-
-	_, err = st.Put(ctx, key, object, store.PutOptions{CacheControl: store.CacheImmutable})
-	if err != nil {
+	key := files.JournalKey(b.Chain, b.Number)
+	if _, err := st.Put(ctx, key, journal, store.PutOptions{}); err != nil {
 		return fmt.Errorf("journal: write %s: %w", key, err)
 	}
 
-	_, err = finish(ctx, st, b, opts)
-
-	return err
+	return finish(ctx, st, b, opts)
 }
 
 // Recovery is what Recover found and did.
 type Recovery struct {
-	// Cursor is the chain's cursor as it stands after the recovery.
-	Cursor Position
-	// HasCursor is false if the chain has neither a cursor nor a first
-	// journal: nothing of it was ever committed.
-	HasCursor bool
-	// Applied is true if a committed batch was applied.
-	Applied bool
+	// Cursor is the chain's cursor as it stands after the recovery; nil if
+	// nothing of the chain was ever committed.
+	Cursor *status.Cursor
+	// Applied is the batch that was applied from its journal, or nil.
+	Applied *Batch
 }
 
 // Recover completes a batch that was committed but not fully applied. It
 // reads the chain's cursor and looks for the journal of the batch after it;
-// if that journal exists, its mutations are applied again (which is safe, see
-// Apply) and the cursor moves to it. Run it at every start and after every
-// failed Commit.
+// if that journal exists, its files are applied again and the cursor moves
+// to it. Run it at every start and after every failed Commit.
 //
 // A chain without a cursor is one that is indexed from its first block and
-// has not finished its first batch; the journal looked for is then batch 1.
-// The cursor of a frozen chain is returned untouched.
-func Recover(ctx context.Context, st store.Store, chainID uint64, opts Options) (Recovery, error) {
-	if opts.Cursors == nil {
-		return Recovery{}, errNoCursors
-	}
-
-	cursor, found, err := opts.Cursors.Read(ctx, st, chainID)
+// has not finished its first batch; the journal looked for is then that of
+// batch 1. The cursor of a frozen chain is returned untouched.
+func Recover(ctx context.Context, st store.Store, chain uint64, opts Options) (Recovery, error) {
+	cursor, err := ReadCursor(ctx, st, chain)
 	if err != nil {
-		return Recovery{}, fmt.Errorf("journal: recover chain %d: %w", chainID, err)
+		return Recovery{}, fmt.Errorf("journal: recover chain %d: %w", chain, err)
 	}
 
-	if found && cursor.Frozen {
-		return Recovery{Cursor: cursor, HasCursor: true}, nil
+	if cursor != nil && cursor.Frozen {
+		return Recovery{Cursor: cursor}, nil
 	}
 
-	// Without a cursor, cursor.Batch is 0 and the first journal is batch 1.
-	next := cursor.Batch + 1
-	key := spx.JournalKey(chainID, next)
+	var done, block uint64
+	if cursor != nil {
+		done, block = cursor.Batch, cursor.Block
+	}
 
-	object, _, err := st.Get(ctx, key)
+	// The journal of the batch the cursor names is left over if the commit
+	// was interrupted after the cursor.
+	if done > 0 {
+		if err := discard(ctx, st, chain, done); err != nil {
+			return Recovery{}, fmt.Errorf("journal: recover chain %d: %w", chain, err)
+		}
+	}
+
+	key := files.JournalKey(chain, done+1)
+
+	journal, _, err := st.Get(ctx, key)
 	if errors.Is(err, store.ErrNotFound) {
-		return Recovery{Cursor: cursor, HasCursor: found}, nil
+		return Recovery{Cursor: cursor}, nil
 	}
 
 	if err != nil {
-		return Recovery{}, fmt.Errorf("journal: recover chain %d: read %s: %w", chainID, key, err)
+		return Recovery{}, fmt.Errorf("journal: recover chain %d: read %s: %w", chain, key, err)
 	}
 
-	batch, err := Decode(object)
+	batch, err := Decode(journal)
 	if err != nil {
-		return Recovery{}, fmt.Errorf("journal: recover chain %d: %s: %w", chainID, key, err)
+		return Recovery{}, fmt.Errorf("journal: recover chain %d: %s: %w", chain, key, err)
 	}
 
 	problems := make([]string, 0, 3)
 
-	if batch.ChainID != chainID {
-		problems = append(problems, fmt.Sprintf("it belongs to chain %d", batch.ChainID))
+	if batch.Chain != chain {
+		problems = append(problems, fmt.Sprintf("it belongs to chain %d", batch.Chain))
 	}
 
-	if batch.Number != next {
+	if batch.Number != done+1 {
 		problems = append(problems, fmt.Sprintf("it holds batch %d", batch.Number))
 	}
 
-	if found && batch.FromBlock <= cursor.Block {
+	if cursor != nil && batch.FromBlock <= block {
 		problems = append(problems, fmt.Sprintf("it starts at block %d, the cursor is at %d",
-			batch.FromBlock, cursor.Block))
+			batch.FromBlock, block))
 	}
 
 	if len(problems) > 0 {
 		return Recovery{}, fmt.Errorf(
 			"journal: recover chain %d: %s does not continue the cursor: %s",
-			chainID, key, strings.Join(problems, "; "))
+			chain, key, strings.Join(problems, "; "))
 	}
 
-	cursor, err = finish(ctx, st, batch, opts)
-	if err != nil {
+	if err := finish(ctx, st, batch, opts); err != nil {
 		return Recovery{}, err
 	}
 
-	return Recovery{Cursor: cursor, HasCursor: true, Applied: true}, nil
+	return Recovery{Cursor: batch.Cursor, Applied: batch}, nil
 }

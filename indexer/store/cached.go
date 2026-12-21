@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -15,9 +16,11 @@ import (
 // updates it, a Delete drops the entry.
 //
 // The indexer is the only writer of its store, so what it wrote last is what
-// the store holds; that is why serving reads from the cache is correct. After
+// the store holds; that is why serving reads from the cache is correct, and
+// why a batch does not read the bucket for files this process wrote. After
 // a crash between a Put to the store and the cache update the cache may be
-// one write behind; the journal re-applies that write.
+// one write behind; the journal of the batch writes that file again.
+// Reconcile guards against a store that was written by something else.
 type Cached struct {
 	backing Store
 	disk    *FS
@@ -264,16 +267,48 @@ func (c *Cached) Stats() (objects int, bytes int64) {
 	return len(c.entries), c.used
 }
 
-// HeadsOnly is a cache filter that accepts account heads, registry heads and
-// feed heads: the objects the indexer reads before it appends to them. It
-// recognises them by shape: "v1/{chain}/a/{address}", "v1/{chain}/reg/{name}"
-// and "v1/{chain}/feed".
-func HeadsOnly(key string) bool {
-	parts := strings.Split(key, "/")
+// Reconcile checks that the cache still describes the store, by the one
+// object under key that every writer of the objects below prefix rewrites
+// last (a chain's cursor). If the cached copy of it is not what the store
+// holds, the store was written without this cache, and every cached object
+// below prefix is dropped. key must be a key the filter accepts.
+func (c *Cached) Reconcile(ctx context.Context, key, prefix string) error {
+	data, version, err := c.backing.Get(ctx, key)
+	stored := err == nil
 
-	if len(parts) == 3 {
-		return parts[2] == "feed"
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return err
 	}
 
-	return len(parts) == 4 && (parts[2] == "a" || parts[2] == "reg")
+	if stored {
+		file, _, err := c.disk.Get(ctx, key)
+		if err == nil {
+			if _, cached, ok := decodeCacheFile(file); ok && bytes.Equal(cached, data) {
+				return nil
+			}
+		} else if !errors.Is(err, ErrNotFound) {
+			return err
+		}
+	}
+
+	c.mu.Lock()
+
+	stale := make([]string, 0, 64)
+
+	for cached := range c.entries {
+		if strings.HasPrefix(cached, prefix) {
+			stale = append(stale, cached)
+		}
+	}
+	c.mu.Unlock()
+
+	for _, cached := range stale {
+		c.drop(ctx, cached)
+	}
+
+	if !stored {
+		return nil
+	}
+
+	return c.remember(ctx, key, version, data)
 }
