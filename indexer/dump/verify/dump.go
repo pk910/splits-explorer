@@ -22,6 +22,7 @@ import (
 	"github.com/pk910/splits-explorer/indexer/spx"
 	"github.com/pk910/splits-explorer/indexer/spxpb"
 	"github.com/pk910/splits-explorer/indexer/store"
+	rows "github.com/pk910/splits-explorer/indexer/verify"
 )
 
 // Config configures a verification.
@@ -85,6 +86,11 @@ type ChainResult struct {
 	// side only: an event that carries a copy of its upstream event without
 	// being among that event's children, or the reverse.
 	UnpairedLinks int64 `json:"unpairedLinks"`
+	// CopyDifferences counts the copies of other accounts' data (account
+	// types, recipient amounts, relation copies) that differ from their
+	// original; CopySamples describes some of them.
+	CopyDifferences int64    `json:"copyDifferences"`
+	CopySamples     []string `json:"copySamples,omitempty"`
 
 	Tables []*TableResult `json:"tables"`
 }
@@ -92,6 +98,7 @@ type ChainResult struct {
 // OK reports whether the chain matches the dump.
 func (c *ChainResult) OK() bool {
 	if c.CursorBlock != c.DumpBlock || c.BadCopies != 0 || c.UnpairedLinks != 0 ||
+		c.CopyDifferences != 0 ||
 		c.Unreferenced != 0 {
 		return false
 	}
@@ -370,6 +377,8 @@ func (v *verifier) readStore(ctx context.Context, state *chainState, explain row
 		state.addStoreRow(table, v.hash(values))
 	}
 
+	check := rows.NewCopies()
+
 	group, groupCtx := errgroup.WithContext(ctx)
 	group.SetLimit(v.cfg.Workers)
 
@@ -379,6 +388,8 @@ func (v *verifier) readStore(ctx context.Context, state *chainState, explain row
 			if err != nil {
 				return err
 			}
+
+			check.Account(snap)
 
 			type row struct {
 				table  string
@@ -480,6 +491,7 @@ func (v *verifier) readStore(ctx context.Context, state *chainState, explain row
 	state.result.Accounts = int64(len(heads))
 	state.result.Objects = objects
 	state.result.Unreferenced = objects - referenced
+	state.result.CopyDifferences, state.result.CopySamples = check.Differences(v.cfg.Samples * 2)
 
 	return nil
 }
@@ -812,6 +824,7 @@ func (v *verifier) derived(state *chainState, row *pgdump.Row, lower uint64, par
 		relation(row.Text("account"), spxpb.Role_ROLE_HOLDER, row.Text("liquid_split"), 0,
 			row.Text("ownership"))
 	case "swappers":
+		optional(row.Text("oracle"), spxpb.Role_ROLE_ORACLE, id)
 		optional(row.Text("owner"), spxpb.Role_ROLE_OWNER, id)
 		relation(row.Text("beneficiary"), spxpb.Role_ROLE_BENEFICIARY, id, 0, "0")
 	case "pass_through_wallets":

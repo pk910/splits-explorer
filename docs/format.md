@@ -118,6 +118,7 @@ removes a key.
   `univ3_oracle`, `chainlink_oracle`, `unknown_oracle`, `withdraw_config`,
   `basic_contract`.
 - `token_amount` records are keyed by (kind, contract, token).
+- `recipient_amount` records are keyed by (recipient, token).
 - Order: the records of the large state object first (if the directory names one), then
   the state frames of the head in order.
 
@@ -129,13 +130,72 @@ contract such as SplitMain or the warehouse, `EARNINGS`, `WITHDRAWN`, `DEPOSITED
 `DISTRIBUTED` (by the account itself, without contract). An amount can be negative, as
 the subgraph had it: `negative` is set and `amount` is the absolute value.
 
+#### Copies of other accounts' data
+
+A page reads the objects of the address it shows and the chain's registries, and
+nothing per related address. So an account carries copies of what its page lists
+about others. The writer keeps every copy current in the batch that changes the
+original, and `verify` checks that every copy equals its original.
+
+In the state of a contract account:
+
+- **Account types and recipient counts.** Next to every address a contract record
+  names there is that address's account type, and for recipients, holders, tranche
+  recipients and a vesting beneficiary also the number of its recipients if it is a
+  split: `Recipient.account_type` and `.recipient_count`, the same on `Holder` and
+  `Tranche` (`recipient_type`), `Vesting.beneficiary_type` and
+  `.beneficiary_recipient_count`, and the plain types `Split.controller_type`,
+  `Split.pending_controller_type`, `Waterfall.non_waterfall_recipient_type`,
+  `Swapper.owner_type`, `Swapper.beneficiary_type`, `PassThroughWallet.owner_type`,
+  `PassThroughWallet.pass_through_account_type`. The type is unspecified for an
+  address without an account record. When an address turns from a user into a
+  contract, or a split's number of recipients changes, the records that name it are
+  rewritten.
+- **Recipient amounts.** In a split, one `RecipientAmount` per (recipient, token):
+  what that address has earned from the split and withdrawn from it, copied from the
+  address's own `EARNINGS` and `WITHDRAWN` token amounts whose contract is the split.
+  A liquid split carries the same records for the split behind it. They are state
+  records, so with many recipients they move into the large state object with the
+  rest of the state. v2 push splits have none: the subgraph never recorded their
+  recipients' earnings under the recipient's address.
+- **A split's liquid split.** `Split.liquid_split` names the liquid split a split is
+  the payout split of.
+- **A liquid split's distributions.** `LiquidSplit.split_distributions`: what the
+  split behind it has distributed, per token.
+- **A swapper's oracle.** `Swapper.oracle_type` and `Swapper.oracle_pairs`: the type
+  of its oracle and the token pairs (base, quote) that oracle knows.
+
+`changed_block` on a contract record is the block in which the contract's own settings
+last changed; `since_block` on a recipient, holder or tranche is the block in which
+that entry last changed. The relations of section 3.3 take their `since_block` from
+these.
+
 ### 3.3 rel
 
 Relations are the reverse index: the contracts in which this address has a role. They
 are keyed by (role, contract, idx). A later record replaces an earlier one; a record with
 `removed` set deletes the key.
 
-Order: sealed relation chunks `000000`, `000001`, ... then the rel frames of the head.
+Every relation follows from the contract's own records: the contract's page and the
+related address's list say the same thing. A relation carries copies of the contract's
+facts, so that a list of an address's contracts needs no other object:
+
+| Field | Copy of |
+|---|---|
+| `contract_type`, `parent` | the contract's account type and parent kind |
+| `latest_activity` | the Unix time of the contract's latest activity |
+| `paused` | whether a split, swapper or pass-through wallet is paused |
+| `ownership`, `total_ownership` | for a recipient its allocation and the sum of the split's allocations; for a holder its holding and the sum of all holdings |
+| `distributor_fee`, `direction` | a split's distributor fee and push or pull; a liquid split's distributor fee |
+| `split` | for a holder: the split behind the liquid split |
+| `since_block` | the block in which the entry (for recipients, holders, tranches) or the contract's settings (for all other roles) last changed |
+
+Because `latest_activity` is copied, a relation is rewritten whenever its contract has
+activity. Not copied: the contract's balances and distribution totals.
+
+Role `ORACLE` is the reverse link from an oracle's address to the swappers that use
+it. Oracles are not accounts; the relation exists so that a change of an oracle finds
+the swappers that carry a copy of its pairs.
 
 ### 3.4 evt
 
@@ -161,7 +221,19 @@ accounts is needed:
 - `children` are copies of the events that derive from this one.
 
 Copies carry `account` (the address whose event it is) and have no `upstream_event` and
-no `children` of their own. An event type that is stored only inside its upstream event
+no `children` of their own. 
+
+A derived event also says what a line about it needs without another account's object:
+
+| Event | What it carries |
+|---|---|
+| any derived event | `upstream_account` and `upstream_account_type`: for a receive or distribute-distribution event that is the distributing split and which kind of split it is |
+| `fromUserControlTransferEvent`, `toUserControlTransferEvent` | `counterparty`: the new controller on the event filed under the old one, and the reverse |
+| `nftAddedEvent`, `nftRemovedEvent` | `counterparty`: the sender on an added event, the receiver on a removed one (absent for a mint or burn) |
+| `receiveWaterfallFundsEvent` | the token in `data` |
+| `receivePassThroughFundsEvent` | tokens and amounts in `upstream_event.balances` |
+| `receiveOwnerSwappedDiversifierFundsEvent` | the swapped amount in `swap_balances`; the owner's event is `osdfe-0x{tx_hash}-{log_index}` in the object of `upstream_account`, with the same transaction |
+ An event type that is stored only inside its upstream event
 (`tokenWithdrawalEvent`) appears only as a child.
 
 ### 3.5 feed

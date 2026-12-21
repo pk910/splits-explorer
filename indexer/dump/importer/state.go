@@ -45,6 +45,16 @@ type chainImport struct {
 	accounts map[string]*builder
 	reg      *registry.Registry
 	feed     *feedSeed
+	// accountRecords holds the account record of every address that has
+	// an account row.
+	accountRecords map[string]*spxpb.Account
+	// distributed holds, per account, its token distribution rows.
+	distributed map[string][]*spxpb.TokenValue
+	// unknownOracles holds the oracles the subgraph only saw by address.
+	unknownOracles map[string]*spxpb.UnknownOracle
+	// recipientAmounts holds, per contract, the earnings and withdrawals
+	// rows that name it.
+	recipientAmounts map[string]map[string]*spxpb.RecipientAmount
 
 	splits         map[string]*spxpb.Split
 	waterfalls     map[string]*spxpb.Waterfall
@@ -225,6 +235,8 @@ func (c *chainImport) loadAccounts(ctx context.Context) error {
 			return skipRow(reasonUnknownType)
 		}
 
+		c.accountRecords[string(address)] = record
+
 		b := c.builder(address)
 		b.records = append(b.records, &spxpb.StateRecord{
 			Record: &spxpb.StateRecord_Account{Account: record},
@@ -299,19 +311,8 @@ func (c *chainImport) loadSplits(ctx context.Context) error {
 			return skipRow(reasonUnknownType)
 		}
 
+		split.ChangedBlock = lower
 		c.splits[string(address)] = split
-
-		if !isZeroAddress(split.GetController()) {
-			c.relation(split.GetController(), &spxpb.Relation{
-				Role: spxpb.Role_ROLE_CONTROLLER, Contract: address, SinceBlock: lower,
-			})
-		}
-
-		if !isZeroAddress(split.GetPendingController()) {
-			c.relation(split.GetPendingController(), &spxpb.Relation{
-				Role: spxpb.Role_ROLE_PENDING_CONTROLLER, Contract: address, SinceBlock: lower,
-			})
-		}
 
 		return nil
 	})
@@ -340,12 +341,8 @@ func (c *chainImport) loadSplits(ctx context.Context) error {
 			return skipRow(reasonNoParentRow)
 		}
 
+		recipient.SinceBlock = lower
 		split.Recipients = append(split.Recipients, recipient)
-		c.relation(recipient.GetAccount(), &spxpb.Relation{
-			Role: spxpb.Role_ROLE_RECIPIENT, Contract: splitAddress, SinceBlock: lower,
-			Idx: recipient.GetIdx(), Ownership: recipient.GetOwnership(),
-		})
-
 		return nil
 	})
 }
@@ -368,13 +365,8 @@ func (c *chainImport) loadWaterfalls(ctx context.Context) error {
 			return err
 		}
 
+		waterfall.ChangedBlock = lower
 		c.waterfalls[string(address)] = waterfall
-
-		if !isZeroAddress(waterfall.GetNonWaterfallRecipient()) {
-			c.relation(waterfall.GetNonWaterfallRecipient(), &spxpb.Relation{
-				Role: spxpb.Role_ROLE_NON_WATERFALL_RECIPIENT, Contract: address, SinceBlock: lower,
-			})
-		}
 
 		return nil
 	})
@@ -413,12 +405,8 @@ func (c *chainImport) loadWaterfalls(ctx context.Context) error {
 			return skipRow(reasonNoParentRow)
 		}
 
+		tranche.SinceBlock = lower
 		waterfall.Tranches = append(waterfall.Tranches, tranche)
-		c.relation(tranche.GetRecipient(), &spxpb.Relation{
-			Role: spxpb.Role_ROLE_TRANCHE_RECIPIENT, Contract: address, SinceBlock: lower,
-			Idx: tranche.GetIdx(),
-		})
-
 		return nil
 	})
 }
@@ -440,11 +428,8 @@ func (c *chainImport) loadVestings(ctx context.Context) error {
 			return err
 		}
 
+		vesting.ChangedBlock = lower
 		c.vestings[string(address)] = vesting
-		c.relation(vesting.GetBeneficiary(), &spxpb.Relation{
-			Role: spxpb.Role_ROLE_BENEFICIARY, Contract: address, SinceBlock: lower,
-		})
-
 		return nil
 	})
 	if err != nil {
@@ -481,7 +466,7 @@ func (c *chainImport) loadVestings(ctx context.Context) error {
 }
 
 func (c *chainImport) loadLiquidSplits(ctx context.Context) error {
-	err := c.eachRow(ctx, "liquid_splits", func(f *fields, _ uint64) error {
+	err := c.eachRow(ctx, "liquid_splits", func(f *fields, lower uint64) error {
 		address, parent, err := contractRow(f)
 		if err != nil {
 			return err
@@ -498,6 +483,7 @@ func (c *chainImport) loadLiquidSplits(ctx context.Context) error {
 			return err
 		}
 
+		liquid.ChangedBlock = lower
 		c.liquidSplits[string(address)] = liquid
 
 		return nil
@@ -526,12 +512,8 @@ func (c *chainImport) loadLiquidSplits(ctx context.Context) error {
 			return skipRow(reasonNoParentRow)
 		}
 
+		holder.SinceBlock = lower
 		liquid.Holders = append(liquid.Holders, holder)
-		c.relation(holder.GetAccount(), &spxpb.Relation{
-			Role: spxpb.Role_ROLE_HOLDER, Contract: address, SinceBlock: lower,
-			Ownership: holder.GetOwnership(),
-		})
-
 		return nil
 	})
 }
@@ -557,17 +539,8 @@ func (c *chainImport) loadSwappers(ctx context.Context) error {
 			return err
 		}
 
+		swapper.ChangedBlock = lower
 		c.swappers[string(address)] = swapper
-
-		if !isZeroAddress(swapper.GetOwner()) {
-			c.relation(swapper.GetOwner(), &spxpb.Relation{
-				Role: spxpb.Role_ROLE_OWNER, Contract: address, SinceBlock: lower,
-			})
-		}
-
-		c.relation(swapper.GetBeneficiary(), &spxpb.Relation{
-			Role: spxpb.Role_ROLE_BENEFICIARY, Contract: address, SinceBlock: lower,
-		})
 
 		return nil
 	})
@@ -651,17 +624,8 @@ func (c *chainImport) loadWallets(ctx context.Context) error {
 			return err
 		}
 
+		wallet.ChangedBlock = lower
 		c.wallets[string(address)] = wallet
-
-		if !isZeroAddress(wallet.GetOwner()) {
-			c.relation(wallet.GetOwner(), &spxpb.Relation{
-				Role: spxpb.Role_ROLE_OWNER, Contract: address, SinceBlock: lower,
-			})
-		}
-
-		c.relation(wallet.GetPassThroughAccount(), &spxpb.Relation{
-			Role: spxpb.Role_ROLE_PASS_THROUGH, Contract: address, SinceBlock: lower,
-		})
 
 		return nil
 	})
@@ -895,11 +859,12 @@ func (c *chainImport) loadOracles(ctx context.Context) error {
 			return err
 		}
 
+		oracle := &spxpb.UnknownOracle{Base: base}
+		c.unknownOracles[string(address)] = oracle
+
 		b := c.builder(address)
 		b.records = append(b.records, &spxpb.StateRecord{
-			Record: &spxpb.StateRecord_UnknownOracle{
-				UnknownOracle: &spxpb.UnknownOracle{Base: base},
-			},
+			Record: &spxpb.StateRecord_UnknownOracle{UnknownOracle: oracle},
 		})
 
 		return nil
@@ -977,6 +942,8 @@ func (c *chainImport) loadAmounts(ctx context.Context) error {
 				c.report.anomaly(anomalyNegativeAmount + " (" + table.name + ")")
 			}
 
+			c.noteRecipientAmount(amount, owner)
+
 			b := c.builder(owner)
 			b.records = append(b.records, &spxpb.StateRecord{
 				Record: &spxpb.StateRecord_TokenAmount{TokenAmount: amount},
@@ -1004,6 +971,8 @@ func (c *chainImport) loadAmounts(ctx context.Context) error {
 		if err := expectID(f, "d", f.text("account"), f.text("token")); err != nil {
 			return err
 		}
+
+		c.noteDistributed(owner, amount)
 
 		b := c.builder(owner)
 		b.records = append(b.records, &spxpb.StateRecord{
@@ -1063,6 +1032,8 @@ func (c *chainImport) loadTokens(ctx context.Context) error {
 // finishState puts the contract records, whose child rows are complete now,
 // into the builders of their addresses, in a fixed order.
 func (c *chainImport) finishState() {
+	c.fillCopies()
+
 	for address, split := range c.splits {
 		sort.SliceStable(split.Recipients, func(i, j int) bool {
 			return split.Recipients[i].GetIdx() < split.Recipients[j].GetIdx()

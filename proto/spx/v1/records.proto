@@ -144,7 +144,7 @@ message Directory {
 // StateRecord is one record of the state stream. Records are folded by key:
 // the last record per key wins and Delete removes a key. The key of a record
 // is its oneof case; TokenAmount records are additionally keyed by
-// (kind, contract, token).
+// (kind, contract, token) and RecipientAmount records by (recipient, token).
 message StateRecord {
   oneof record {
     Account account = 1;
@@ -161,6 +161,7 @@ message StateRecord {
     WithdrawConfig withdraw_config = 12;
     BasicContract basic_contract = 13;
     Delete delete = 14;
+    RecipientAmount recipient_amount = 15;
   }
 }
 
@@ -171,7 +172,10 @@ message StateKey {
   // Only for token amounts.
   TokenAmountKind kind = 2;
   bytes contract = 3;
+  // For token amounts and recipient amounts.
   bytes token = 4;
+  // Only for recipient amounts.
+  bytes recipient = 5;
 }
 
 // Delete removes a key from the folded state.
@@ -191,6 +195,13 @@ message Recipient {
   bytes account = 1;
   uint32 idx = 2;
   bytes ownership = 3;
+  // Account type of the recipient when this record was written, kept current when the
+  // address changes type. Unspecified if the address has no account record.
+  AccountType account_type = 4;
+  // Number of recipients of that address if it is a split.
+  uint32 recipient_count = 5;
+  // Block in which this recipient's entry last changed.
+  uint64 since_block = 6;
 }
 
 message Split {
@@ -209,6 +220,15 @@ message Split {
   // Set when the recipients of a mainnet v1 split could not be recovered.
   bool recipients_unknown = 10;
   repeated Recipient recipients = 11;
+  // Account types of the controller and the pending controller, kept
+  // current like Recipient.account_type.
+  AccountType controller_type = 12;
+  AccountType pending_controller_type = 13;
+  // The liquid split this split is the payout split of, if any.
+  bytes liquid_split = 14;
+  // Block in which the split's own settings (everything but its recipients)
+  // last changed.
+  uint64 changed_block = 15;
 }
 
 message Tranche {
@@ -218,6 +238,12 @@ message Tranche {
   optional bytes size = 3;
   bytes claimed_amount = 4;
   bytes recipient = 5;
+  // Account type of the recipient when this record was written, kept current when the
+  // address changes type. Unspecified if the address has no account record.
+  AccountType recipient_type = 6;
+  uint32 recipient_count = 7;
+  // Block in which this tranche last changed.
+  uint64 since_block = 8;
 }
 
 message Waterfall {
@@ -226,6 +252,9 @@ message Waterfall {
   bytes total_claimed = 3;
   bytes non_waterfall_recipient = 4;
   repeated Tranche tranches = 5;
+  AccountType non_waterfall_recipient_type = 6;
+  // Block in which the module's own settings last changed.
+  uint64 changed_block = 7;
 }
 
 message VestingStream {
@@ -241,11 +270,20 @@ message Vesting {
   bytes period = 2;
   bytes beneficiary = 3;
   repeated VestingStream streams = 4;
+  AccountType beneficiary_type = 5;
+  uint32 beneficiary_recipient_count = 6;
+  uint64 changed_block = 7;
 }
 
 message Holder {
   bytes account = 1;
   bytes ownership = 2;
+  // Account type of the holder when this record was written, kept current when the
+  // address changes type. Unspecified if the address has no account record.
+  AccountType account_type = 3;
+  uint32 recipient_count = 4;
+  // Block in which this holder's entry last changed.
+  uint64 since_block = 5;
 }
 
 message LiquidSplit {
@@ -254,6 +292,10 @@ message LiquidSplit {
   bytes split = 3;
   bool factory_generated = 4;
   repeated Holder holders = 5;
+  uint64 changed_block = 6;
+  // What the payout split has distributed, per token: a copy of that
+  // split's DISTRIBUTED token amounts.
+  repeated TokenValue split_distributions = 7;
 }
 
 message PairOverride {
@@ -279,6 +321,18 @@ message Swapper {
   bytes oracle = 7;
   repeated PairOverride overrides = 8;
   repeated SwapBalance swap_balances = 9;
+  AccountType owner_type = 10;
+  AccountType beneficiary_type = 11;
+  // The oracle's type and the token pairs it knows: a copy from the
+  // oracle's own record.
+  OracleType oracle_type = 12;
+  repeated TokenPair oracle_pairs = 13;
+  uint64 changed_block = 14;
+}
+
+message TokenPair {
+  bytes base = 1;
+  bytes quote = 2;
 }
 
 message TokenValue {
@@ -298,6 +352,9 @@ message PassThroughWallet {
   bool paused = 3;
   bytes pass_through_account = 4;
   repeated PassThroughSwapBalance swap_balances = 5;
+  AccountType owner_type = 6;
+  AccountType pass_through_account_type = 7;
+  uint64 changed_block = 8;
 }
 
 // OracleBase holds the columns all oracle kinds share. Everything is optional
@@ -371,6 +428,22 @@ message TokenAmount {
   bool negative = 5;
 }
 
+// RecipientAmount is, in the state of a contract account, what one address
+// has earned from that contract and withdrawn from it in one token: a copy of
+// the address's own EARNINGS and WITHDRAWN token amounts whose contract is
+// this account. It is keyed by (recipient, token) and kept current in the
+// batch that changes the original, so that the contract's page lists its
+// recipients' amounts without reading their objects.
+message RecipientAmount {
+  bytes recipient = 1;
+  bytes token = 2;
+  // Absolute values; the flags say which of them are negative.
+  bytes earned = 3;
+  bytes withdrawn = 4;
+  bool earned_negative = 5;
+  bool withdrawn_negative = 6;
+}
+
 message WithdrawConfig {
   bytes incentive = 1;
   bool paused = 2;
@@ -395,6 +468,10 @@ enum Role {
   ROLE_HOLDER = 7;
   ROLE_TRANCHE_RECIPIENT = 8;
   ROLE_NON_WATERFALL_RECIPIENT = 9;
+  // The address is the oracle a swapper uses. Oracles are not accounts;
+  // this relation is how a change of an oracle finds the swappers that
+  // carry a copy of its pairs.
+  ROLE_ORACLE = 10;
 }
 
 // Relation says that this address has a role in a contract. Relations are
@@ -409,6 +486,25 @@ message Relation {
   uint32 idx = 5;
   // Recipient allocation or holder ownership.
   bytes ownership = 6;
+  // Copies of what the contract's own records say, so that a list of an
+  // address's contracts needs no other object. They are kept current in the
+  // batch that changes the contract.
+  //
+  // The contract's account type and parent kind.
+  AccountType contract_type = 7;
+  ParentEntityType parent = 8;
+  // For recipients and holders: the total that ownership is a share of (the
+  // sum of the split's allocations or of the liquid split's holdings).
+  bytes total_ownership = 9;
+  // Unix time of the contract's latest activity.
+  uint64 latest_activity = 10;
+  // Whether the contract is paused (splits, swappers, pass-through wallets).
+  bool paused = 11;
+  // For a split: its distributor fee and whether it pushes or is pulled from.
+  bytes distributor_fee = 12;
+  DistributeDirection direction = 13;
+  // For a holder: the split behind the liquid split.
+  bytes split = 14;
 }
 
 // ---------------------------------------------------------------------------
@@ -490,6 +586,14 @@ message Event {
   bool no_transaction = 19;
   // Transaction reference of the source row where it differs from tx_hash.
   bytes transaction_override = 20;
+  // On a derived event: the account type of upstream_account when the event
+  // happened, for example which kind of split distributed.
+  AccountType upstream_account_type = 21;
+  // The other party of an event that has one and does not name it in its
+  // data: on a control transfer filed under the old controller the new one
+  // and the reverse; on an NFT added event the sender, on an NFT removed
+  // event the receiver.
+  bytes counterparty = 22;
 }
 
 // ---------------------------------------------------------------------------

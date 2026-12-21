@@ -27,8 +27,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// CacheClass selects the Cache-Control value an object is written with
-// (architecture.md 8.3).
+// CacheClass selects the Cache-Control value an object is written with.
 type CacheClass int32
 
 const (

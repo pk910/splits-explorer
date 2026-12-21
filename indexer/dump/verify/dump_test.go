@@ -890,3 +890,128 @@ func TestFeedSeed(t *testing.T) {
 	_, err = importer.New(quietLog(), cfg, f.st).Run(ctx, bytes.NewReader(text))
 	require.Error(t, err)
 }
+
+// The import writes the copies a page needs about other addresses: in the
+// contract's records, in the relations and on derived events.
+func TestImportedCopies(t *testing.T) {
+	text := buildDump().out.Bytes()
+	f := importDump(t, text, account.DefaultLimits(), account.DefaultEventPolicy())
+	ctx := context.Background()
+
+	read := func(hexAddress string) *account.Snapshot {
+		var address []byte
+
+		_, err := fmt.Sscanf(hexAddress, "0x%x", &address)
+		require.NoError(t, err)
+
+		snap, err := account.Read(ctx, f.st, 100, address)
+		require.NoError(t, err)
+
+		return snap
+	}
+
+	// The split names its recipients' types, its controller's type and its
+	// liquid split, and carries what its recipients earned.
+	split := read(split1)
+	record := split.State.Split()
+	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_USER, record.GetRecipients()[0].GetAccountType())
+	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_USER, record.GetControllerType())
+	assert.Equal(t, uint64(130), record.GetChangedBlock())
+	assert.Equal(t, uint64(100), record.GetRecipients()[0].GetSinceBlock())
+	assert.Equal(t, liquid1, fmt.Sprintf("0x%x", record.GetLiquidSplit()))
+
+	amounts := split.State.RecipientAmounts()
+	require.Len(t, amounts, 1)
+	assert.Equal(t, user1, fmt.Sprintf("0x%x", amounts[0].GetRecipient()))
+	assert.Equal(t, []byte{0x02, 0x58}, amounts[0].GetEarned(), "600")
+
+	// The liquid split carries the same amounts and the split's
+	// distributions, and its holders' types.
+	liquid := read(liquid1)
+	require.Len(t, liquid.State.RecipientAmounts(), 1)
+	require.Len(t, liquid.State.LiquidSplit().GetSplitDistributions(), 1)
+	assert.Equal(t, []byte{0x03, 0xe8}, liquid.State.LiquidSplit().GetSplitDistributions()[0].GetAmount())
+	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_USER,
+		liquid.State.LiquidSplit().GetHolders()[0].GetAccountType())
+
+	// The vesting module's beneficiary is a user; the wallet's pass-through
+	// account too.
+	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_USER, read(vesting1).State.Vesting().GetBeneficiaryType())
+	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_USER,
+		read(wallet1).State.PassThroughWallet().GetPassThroughAccountType())
+
+	// The swapper carries its oracle's type and pair.
+	swapper := read(swapper1).State.Swapper()
+	assert.Equal(t, spxpb.OracleType_ORACLE_TYPE_UNISWAP_V3_TWAP, swapper.GetOracleType())
+	require.Len(t, swapper.GetOraclePairs(), 1)
+	assert.Equal(t, token1, fmt.Sprintf("0x%x", swapper.GetOraclePairs()[0].GetBase()))
+
+	// A recipient's relation carries the split's facts.
+	user := read(user1)
+
+	var recipient, holder *spxpb.Relation
+
+	for _, rel := range user.Relations {
+		switch rel.GetRole() {
+		case spxpb.Role_ROLE_RECIPIENT:
+			recipient = rel
+		case spxpb.Role_ROLE_HOLDER:
+			holder = rel
+		}
+	}
+
+	require.NotNil(t, recipient)
+	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_SPLIT, recipient.GetContractType())
+	assert.Equal(t, uint64(1700000324), recipient.GetLatestActivity())
+	assert.Equal(t, []byte{0x09, 0x27, 0xc0}, recipient.GetOwnership(), "600000")
+	assert.Equal(t, []byte{0x0f, 0x42, 0x40}, recipient.GetTotalOwnership(), "1000000")
+	assert.Equal(t, []byte{0x27, 0x10}, recipient.GetDistributorFee(), "10000")
+	assert.Equal(t, spxpb.DistributeDirection_DISTRIBUTE_DIRECTION_PULL, recipient.GetDirection())
+	assert.False(t, recipient.GetPaused())
+
+	require.NotNil(t, holder)
+	assert.Equal(t, split1, fmt.Sprintf("0x%x", holder.GetSplit()))
+	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_LIQUID_SPLIT, holder.GetContractType())
+
+	// The oracle's address has the reverse link to the swapper.
+	oracle := read(uniOracle)
+	require.Len(t, oracle.Relations, 1)
+	assert.Equal(t, spxpb.Role_ROLE_ORACLE, oracle.Relations[0].GetRole())
+
+	// Derived events: the distributing split's kind, and the other party of
+	// a control transfer.
+	var received, fromUser *spxpb.Event
+
+	require.NoError(t, user.Events(ctx, func(e *spxpb.Event) error {
+		switch e.GetType() {
+		case spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_RECEIVE_DISTRIBUTION:
+			received = e
+		case spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_FROM_USER_CONTROL_TRANSFER:
+			fromUser = e
+		}
+
+		return nil
+	}))
+
+	require.NotNil(t, received)
+	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_SPLIT, received.GetUpstreamAccountType())
+
+	require.NotNil(t, fromUser)
+	assert.Equal(t, user2, fmt.Sprintf("0x%x", fromUser.GetCounterparty()), "the new controller")
+
+	// The same on the copy inside the control transfer event.
+	var transfer *spxpb.Event
+
+	require.NoError(t, split.Events(ctx, func(e *spxpb.Event) error {
+		if e.GetType() == spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_CONTROL_TRANSFER {
+			transfer = e
+		}
+
+		return nil
+	}))
+
+	require.NotNil(t, transfer)
+	require.Len(t, transfer.GetChildren(), 2)
+	assert.Equal(t, user2, fmt.Sprintf("0x%x", transfer.GetChildren()[0].GetCounterparty()))
+	assert.Equal(t, user1, fmt.Sprintf("0x%x", transfer.GetChildren()[1].GetCounterparty()))
+}

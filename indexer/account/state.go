@@ -27,6 +27,7 @@ const (
 	recWithdrawConfig    = 12
 	recBasicContract     = 13
 	recDelete            = 14
+	recRecipientAmount   = 15
 )
 
 // State is the folded state stream of an account: the last record per key.
@@ -43,6 +44,15 @@ func amountKey(kind spxpb.TokenAmountKind, contract, token []byte) string {
 	key := make([]byte, 0, 4+len(contract)+len(token))
 	key = append(key, recTokenAmount, byte(kind), byte(len(contract)), byte(len(token)))
 	key = append(key, contract...)
+	key = append(key, token...)
+
+	return string(key)
+}
+
+func recipientAmountKey(recipient, token []byte) string {
+	key := make([]byte, 0, 2+len(recipient)+len(token))
+	key = append(key, recRecipientAmount, byte(len(recipient)))
+	key = append(key, recipient...)
 	key = append(key, token...)
 
 	return string(key)
@@ -76,6 +86,8 @@ func keyOf(rec *spxpb.StateRecord) (key string, ok bool) {
 		return string([]byte{recWithdrawConfig}), true
 	case *spxpb.StateRecord_BasicContract:
 		return string([]byte{recBasicContract}), true
+	case *spxpb.StateRecord_RecipientAmount:
+		return recipientAmountKey(r.RecipientAmount.GetRecipient(), r.RecipientAmount.GetToken()), true
 	case *spxpb.StateRecord_TokenAmount:
 		amount := r.TokenAmount
 
@@ -86,6 +98,10 @@ func keyOf(rec *spxpb.StateRecord) (key string, ok bool) {
 }
 
 func stateKeyString(key *spxpb.StateKey) string {
+	if key.GetRecord() == recRecipientAmount {
+		return recipientAmountKey(key.GetRecipient(), key.GetToken())
+	}
+
 	if key.GetRecord() == recTokenAmount {
 		return amountKey(key.GetKind(), key.GetContract(), key.GetToken())
 	}
@@ -203,6 +219,26 @@ func (s *State) Amount(kind spxpb.TokenAmountKind, contract, token []byte) (*big
 	}
 
 	return SignedAmount(rec.GetTokenAmount()), true
+}
+
+// RecipientAmount returns what one address earned from and withdrew from
+// this contract account in one token, or nil.
+func (s *State) RecipientAmount(recipient, token []byte) *spxpb.RecipientAmount {
+	return s.records[recipientAmountKey(recipient, token)].GetRecipientAmount()
+}
+
+// RecipientAmounts returns all recipient amount records, by recipient and
+// token.
+func (s *State) RecipientAmounts() []*spxpb.RecipientAmount {
+	out := make([]*spxpb.RecipientAmount, 0, 8)
+
+	for _, rec := range s.Records() {
+		if amount := rec.GetRecipientAmount(); amount != nil {
+			out = append(out, amount)
+		}
+	}
+
+	return out
 }
 
 // Amounts returns all token amount records in key order.

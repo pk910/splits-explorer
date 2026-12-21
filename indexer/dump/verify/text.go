@@ -63,6 +63,14 @@ func (r *DumpResult) WriteText(out io.Writer) error {
 				c.BadCopies, c.EmbeddedCopies, c.UnpairedLinks)
 		}
 
+		if c.CopyDifferences != 0 {
+			w.f("     %d copies of other accounts' data differ from their original\n", c.CopyDifferences)
+
+			for _, sample := range c.CopySamples {
+				w.f("       %s\n", sample)
+			}
+		}
+
 		if c.Unreferenced != 0 {
 			w.f("     %d objects are referenced by no head\n", c.Unreferenced)
 		}

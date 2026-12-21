@@ -108,6 +108,15 @@ func (r *StoresResult) WriteText(out io.Writer) error {
 				"%d upstream/derived links are one-sided, %d objects belong to no head\n",
 				side.name, side.stats.BadCopies, side.stats.EmbeddedCopies, side.stats.UnpairedLinks,
 				side.stats.Unreferenced)
+
+			if side.stats.CopyDifferences != 0 {
+				w.f("  store %s: %d copies of other accounts' data differ from their original\n",
+					side.name, side.stats.CopyDifferences)
+
+				for _, sample := range side.stats.CopySamples {
+					w.f("    %s\n", sample)
+				}
+			}
 		}
 
 		w.f("  %-42s %8s %8s %8s %8s %8s %8s %8s\n", "table", "a", "b", "equal", "changed",

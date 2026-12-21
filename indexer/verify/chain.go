@@ -44,12 +44,20 @@ type ChainStats struct {
 	// UnpairedLinks counts upstream/derived links that are present on one
 	// side only.
 	UnpairedLinks int64 `json:"unpairedLinks"`
+	// CopyDifferences counts the copies of other accounts' data (account
+	// types, recipient amounts, relation copies) that differ from their
+	// original; CopySamples describes some of them.
+	CopyDifferences int64    `json:"copyDifferences"`
+	CopySamples     []string `json:"copySamples,omitempty"`
 }
 
 // Consistent reports whether the chain's objects agree with each other.
 func (s *ChainStats) Consistent() bool {
-	return s.BadCopies == 0 && s.UnpairedLinks == 0 && s.Unreferenced == 0
+	return s.BadCopies == 0 && s.UnpairedLinks == 0 && s.Unreferenced == 0 && s.CopyDifferences == 0
 }
+
+// copySamples is the number of differing copies described in a result.
+const copySamples = 10
 
 // hashRow hashes a row for a multiset comparison.
 func hashRow(seed maphash.Seed, values []string) uint64 {
@@ -85,11 +93,14 @@ func decodeAccount(
 	address []byte,
 	policy account.EventPolicy,
 	seed maphash.Seed,
+	check *Copies,
 ) (*accountResult, error) {
 	snap, err := account.Read(ctx, st, chainID, address)
 	if err != nil {
 		return nil, err
 	}
+
+	check.Account(snap)
 
 	out := &accountResult{links: make(map[uint64]int32, 4)}
 	ids := make([]string, 0, 8)
@@ -194,6 +205,7 @@ func ChainRows(
 		copies     = make([]uint64, 0, 1<<12)
 		links      = make(map[uint64]int32, 1<<10)
 		referenced int64
+		check      = NewCopies()
 	)
 
 	group, groupCtx := errgroup.WithContext(ctx)
@@ -201,7 +213,7 @@ func ChainRows(
 
 	for _, address := range heads {
 		group.Go(func() error {
-			decoded, err := decodeAccount(groupCtx, st, chainID, address, policy, seed)
+			decoded, err := decodeAccount(groupCtx, st, chainID, address, policy, seed, check)
 			if err != nil {
 				return err
 			}
@@ -250,6 +262,7 @@ func ChainRows(
 	stats.Accounts = int64(len(heads))
 	stats.Unreferenced = stats.Objects - referenced
 	stats.EmbeddedCopies = int64(len(copies))
+	stats.CopyDifferences, stats.CopySamples = check.Differences(copySamples)
 
 	for _, hash := range copies {
 		if _, ok := events[hash]; !ok {

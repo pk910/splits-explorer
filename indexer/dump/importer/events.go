@@ -42,6 +42,8 @@ const (
 const (
 	kindBase     byte = 0
 	kindUpstream byte = 1
+	// kindPatch carries fields of an event that only its siblings know.
+	kindPatch byte = 2
 )
 
 // eventSatellites are the rows of the three small tables that belong to
@@ -257,6 +259,10 @@ func (c *chainImport) eventFromRow(f *fields, lower uint64, sat *eventSatellites
 		event.UpstreamRawId = *upstream
 	}
 
+	if event.UpstreamAccount != nil {
+		event.UpstreamAccountType = c.accountRecords[string(event.GetUpstreamAccount())].GetType()
+	}
+
 	attach(c, "calls", sat.calls[id], event, func(call *spxpb.Call) {
 		event.Calls = append(event.Calls, call)
 	})
@@ -340,6 +346,32 @@ func embedded(event *spxpb.Event, keepUpstreamID bool) *spxpb.Event {
 	}
 
 	return out
+}
+
+// counterpartTypes pairs the event types whose events name each other's
+// account as the other party.
+var counterpartTypes = map[spxpb.AccountEventType]spxpb.AccountEventType{
+	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_FROM_USER_CONTROL_TRANSFER: spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_TO_USER_CONTROL_TRANSFER,
+	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_TO_USER_CONTROL_TRANSFER:   spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_FROM_USER_CONTROL_TRANSFER,
+	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_NFT_ADDED:                  spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_NFT_REMOVED,
+	spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_NFT_REMOVED:                spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_NFT_ADDED,
+}
+
+// counterparty returns the account of the sibling that is the other party of
+// an event, or nil if the event has none.
+func counterparty(event *spxpb.Event, siblings []*spxpb.Event) []byte {
+	want, ok := counterpartTypes[event.GetType()]
+	if !ok {
+		return nil
+	}
+
+	for _, sibling := range siblings {
+		if sibling.GetType() == want {
+			return sibling.GetAccount()
+		}
+	}
+
+	return nil
 }
 
 // importEvents reads the chain's events, joins every event with the event it
@@ -475,6 +507,20 @@ func (c *chainImport) joinByID(ctx context.Context, byID, byPosition *sorter) er
 
 			return children[i].ID() < children[j].ID()
 		})
+
+		// Some derived events come in pairs that name each other's account:
+		// the two sides of a control transfer, the two sides of an NFT
+		// transfer. Each learns the other party here, where both are at hand.
+		for _, child := range children {
+			if party := counterparty(child, children); party != nil {
+				child.Counterparty = party
+
+				patch := &spxpb.Event{Counterparty: party}
+				if err := c.addPosition(byPosition, child, kindPatch, patch); err != nil {
+					return err
+				}
+			}
+		}
 
 		if len(children) > 0 {
 			copyOfParent := embedded(parent, true)
@@ -653,6 +699,12 @@ func (c *chainImport) joinByPosition(
 
 		if pending == nil || !bytes.Equal(position, pendingKey) {
 			c.report.anomaly(anomalyUpstreamWithoutRow)
+
+			return nil
+		}
+
+		if kind == kindPatch {
+			pending.Counterparty = event.GetCounterparty()
 
 			return nil
 		}
