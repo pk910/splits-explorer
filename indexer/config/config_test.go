@@ -29,29 +29,26 @@ func TestLoad(t *testing.T) {
 	cfg := &sample{}
 	require.NoError(t, Load(write(t, `
 store: {type: fs, path: ./data}
-format: {eventsPerChunk: 500}
-events: {drop: [setSplitEvent]}
 writesPerSecond: 50
 extra: yes
 `), cfg))
 	cfg.Normalize()
 
 	assert.Equal(t, store.TypeFS, cfg.Store.Type)
-	assert.Equal(t, 500, cfg.Format.EventsPerChunk)
 	assert.InDelta(t, 50, cfg.Store.WritesPerSecond, 0)
 	assert.Equal(t, "yes", cfg.Extra)
-
-	policy, err := cfg.Events.Policy()
-	require.NoError(t, err)
-	assert.Len(t, policy.Drop, 1)
 
 	st, err := (&Shared{Store: store.Config{Type: store.TypeFS, Path: t.TempDir()}}).OpenStore(t.Context(), nil)
 	require.NoError(t, err)
 	assert.NotNil(t, st)
 
-	// A key the binary does not know is refused, not ignored.
+	// A key the binary does not know is refused, not ignored. The sizes of
+	// files are part of the format and cannot be configured.
 	err = Load(write(t, "store: {type: fs}\nimport: {workDir: x}\n"), &sample{})
 	require.ErrorContains(t, err, "import")
+
+	err = Load(write(t, "store: {type: fs}\nformat: {eventsPerChunk: 500}\n"), &sample{})
+	require.ErrorContains(t, err, "format")
 
 	require.Error(t, Load("", cfg))
 	require.Error(t, Load(filepath.Join(t.TempDir(), "missing.yaml"), cfg))

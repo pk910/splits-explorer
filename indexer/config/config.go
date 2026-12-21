@@ -1,6 +1,6 @@
 // Package config holds the configuration that every splits binary shares:
-// where the store is and how objects are laid out in it. Each binary embeds
-// Shared in its own configuration and adds what only it needs.
+// where the store is. Each binary embeds Shared in its own configuration
+// and adds what only it needs.
 package config
 
 import (
@@ -12,21 +12,13 @@ import (
 	"github.com/sirupsen/logrus"
 	"gopkg.in/yaml.v3"
 
-	"github.com/pk910/splits-explorer/indexer/account"
 	"github.com/pk910/splits-explorer/indexer/store"
 )
 
 // Shared is the part of the configuration file that the indexer and the dump
-// tooling have in common. A store written with one set of these values must
-// be read and extended with the same set.
+// tooling have in common.
 type Shared struct {
 	Store store.Config `yaml:"store"`
-
-	// Format holds the object size thresholds.
-	Format account.Limits `yaml:"format"`
-	// Events says which event types are stored and how. Left out, the
-	// default policy applies.
-	Events *account.EventPolicyConfig `yaml:"events"`
 
 	// WritesPerSecond bounds the write rate against an s3 store. It is the
 	// same setting as store.writesPerSecond and wins over it when both are
