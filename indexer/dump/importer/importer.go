@@ -71,8 +71,23 @@ func (i *importer) Run(ctx context.Context, input io.Reader) (*Report, error) {
 		err   error
 	)
 
+	if i.cfg.CursorsOnly && i.cfg.FeedOnly {
+		return nil, errors.New("importer: choose one of cursors-only and feed-only")
+	}
+
 	if i.cfg.CursorsOnly {
 		return i.rewriteCursors(ctx, input, report)
+	}
+
+	if i.cfg.FeedOnly {
+		report, err := i.rewriteFeeds(ctx, input, report)
+		if err != nil {
+			return nil, err
+		}
+
+		report.Duration = time.Since(report.Started)
+
+		return report, nil
 	}
 
 	if input != nil {
@@ -263,6 +278,7 @@ func (i *importer) importChain(ctx context.Context, info chain.Info, stats *spli
 		report:         report,
 		accounts:       make(map[string]*builder, 1<<16),
 		reg:            registry.New(info.ID, i.cfg.RegistryRecordsPerChunk),
+		feed:           newFeedSeed(),
 		splits:         make(map[string]*spxpb.Split, 1<<12),
 		waterfalls:     make(map[string]*spxpb.Waterfall, 16),
 		vestings:       make(map[string]*spxpb.Vesting, 64),
@@ -369,6 +385,15 @@ func (i *importer) importChain(ctx context.Context, info chain.Info, stats *spli
 	if err != nil {
 		return nil, err
 	}
+
+	// The activity feed starts with the chain's newest entries; older
+	// history stays reachable through the account pages.
+	feedMutations, err := c.feed.mutations(info.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	mutations = append(mutations, feedMutations...)
 
 	for _, m := range mutations {
 		if err := c.put(ctx, m); err != nil {

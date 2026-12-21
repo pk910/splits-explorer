@@ -22,6 +22,8 @@ v1/{chainId}/a/{address}/r/{seq}         sealed relation chunk
 v1/{chainId}/a/{address}/s/{gen}         large state object      (gen: 6 digits, from 000000)
 v1/{chainId}/reg/contracts[/{seq}]       tracked contracts: address, type, created block
 v1/{chainId}/reg/tokens[/{seq}]          tokens: address, symbol, decimals
+v1/{chainId}/feed                        activity feed head: newest events of all contract accounts
+v1/{chainId}/feed/{seq}                  sealed feed chunk       (seq: 6 digits, from 000000)
 v1/{chainId}/j/{batch}                   journal of one batch    (batch: 10 digits)
 ```
 
@@ -93,6 +95,7 @@ does not make smaller.
 | 4 | contracts | `Contract` | contract registry (contract accounts, and oracles by `oracle`) |
 | 5 | tokens | `Token` | token registry |
 | 6 | journal | `JournalHeader`, `JournalMutation` | journals |
+| 7 | feed | `FeedEntry` | feed heads, feed chunks |
 
 ### 3.1 dir
 
@@ -160,6 +163,31 @@ accounts is needed:
 Copies carry `account` (the address whose event it is) and have no `upstream_event` and
 no `children` of their own. An event type that is stored only inside its upstream event
 (`tokenWithdrawalEvent`) appears only as a child.
+
+### 3.5 feed
+
+Each chain has one activity feed: the newest events of all its contract accounts, for
+pages that show activity across accounts. The head (`v1/{chainId}/feed`, container kind
+1) holds the newest entries, sealed chunks (`feed/{seq}`, kind 2) hold 1,000 older ones
+each. The head's `Directory` record gives the number of sealed chunks and of the entries
+in them under stream 7; a head without one has no chunks.
+
+A `FeedEntry` is a reference, not a copy: the contract's address, its account type, and
+the event's id, timestamp and log index. The id is in the same parts as in `Event`
+(`id_prefix`, `tx_hash`, `log_index`, `id_suffix`, or `raw_id`). The event itself is in the
+account object of `contract`; find it there by timestamp and id.
+
+- Listed: events filed under an account of type split, splitV2, splitV2o1, splitV2o2,
+  vesting, waterfall, liquidSplit, swapper or passThroughWallet. Events filed under
+  users are not listed, and neither are `warehouseTransferEvent`,
+  `warehouseReceivedTransferEvent` and `tokenWithdrawalEvent`.
+- Order: oldest first, by (timestamp, log index, event id, contract). Read the head
+  backwards, then the chunks from the highest number down. A feed spans chains only in
+  the reader, which merges the feeds of the chains it shows by time.
+- The dump import seeds a feed with the chain's newest 5,000 entries; older history is
+  reachable through the account objects. The indexer appends to it in the batch that
+  writes the events.
+- `account_type` is the type at the time the entry was written.
 
 ## 4. Sizes
 

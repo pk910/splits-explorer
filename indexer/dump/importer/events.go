@@ -11,6 +11,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/pk910/splits-explorer/indexer/feed"
 	"github.com/pk910/splits-explorer/indexer/spxpb"
 )
 
@@ -373,6 +374,11 @@ func (c *chainImport) importEvents(
 		encoded, err := marshal.Marshal(event)
 		if err != nil {
 			return fmt.Errorf("encode event: %w", err)
+		}
+
+		if !policy.EmbeddedOnly(event.GetType()) {
+			contract, _ := c.reg.Contract(event.GetAccount())
+			c.feed.add(feed.EntryOf(event.GetAccount(), contract.GetType(), event))
 		}
 
 		upstream := event.GetUpstreamRawId()

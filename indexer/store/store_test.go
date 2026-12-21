@@ -614,6 +614,8 @@ func TestHeadsOnly(t *testing.T) {
 	assert.False(t, HeadsOnly("v1/1/a/00aa/e/000001"))
 	assert.False(t, HeadsOnly("v1/1/reg/contracts/000001"))
 	assert.False(t, HeadsOnly("v1/1/cursor"))
+	assert.True(t, HeadsOnly("v1/1/feed"))
+	assert.False(t, HeadsOnly("v1/1/feed/000003"))
 	assert.False(t, HeadsOnly("v1/1/j/0000000001"))
 }
 

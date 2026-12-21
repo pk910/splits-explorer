@@ -338,6 +338,12 @@ func (f *File) Emit(event *spxpb.Event) error {
 	return nil
 }
 
+// PendingEvents returns the events emitted through this file that are not
+// committed yet, encoded, in the order they were emitted.
+func (f *File) PendingEvents() [][]byte {
+	return f.pendEvt
+}
+
 // EmitEncoded appends an event that is already encoded.
 func (f *File) EmitEncoded(event []byte) {
 	f.pendEvt = append(f.pendEvt, event)

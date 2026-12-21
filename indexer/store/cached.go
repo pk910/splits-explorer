@@ -264,11 +264,16 @@ func (c *Cached) Stats() (objects int, bytes int64) {
 	return len(c.entries), c.used
 }
 
-// HeadsOnly is a cache filter that accepts account heads and registry heads:
-// the objects the indexer reads before it appends to them. It recognises them
-// by shape: "v1/{chain}/a/{address}" and "v1/{chain}/reg/{name}".
+// HeadsOnly is a cache filter that accepts account heads, registry heads and
+// feed heads: the objects the indexer reads before it appends to them. It
+// recognises them by shape: "v1/{chain}/a/{address}", "v1/{chain}/reg/{name}"
+// and "v1/{chain}/feed".
 func HeadsOnly(key string) bool {
 	parts := strings.Split(key, "/")
+
+	if len(parts) == 3 {
+		return parts[2] == "feed"
+	}
 
 	return len(parts) == 4 && (parts[2] == "a" || parts[2] == "reg")
 }

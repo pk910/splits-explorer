@@ -9,6 +9,7 @@ import (
 	"github.com/sirupsen/logrus"
 
 	"github.com/pk910/splits-explorer/indexer/chain"
+	"github.com/pk910/splits-explorer/indexer/feed"
 	"github.com/pk910/splits-explorer/indexer/journal"
 	"github.com/pk910/splits-explorer/indexer/registry"
 )
@@ -402,6 +403,26 @@ func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 	batch, err := txn.Batch(r.batch+1, from, to)
 	if err != nil {
 		return 0, err
+	}
+
+	// The activity feed gets its entries in the batch that writes the
+	// events they point to.
+	if entries := txn.FeedEntries(); len(entries) > 0 {
+		chainFeed, err := feed.Load(ctx, r.svc.store, r.chain.Info.ID)
+		if err != nil {
+			return 0, err
+		}
+
+		if err := chainFeed.Append(entries...); err != nil {
+			return 0, err
+		}
+
+		mutations, err := chainFeed.Commit(batch.Number)
+		if err != nil {
+			return 0, err
+		}
+
+		batch.Mutations = append(batch.Mutations, mutations...)
 	}
 
 	fields := logrus.Fields{

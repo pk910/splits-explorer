@@ -19,6 +19,7 @@ func newImportCommand(log *logrus.Logger) *cobra.Command {
 		reuseSplit bool
 		keepWork   bool
 		cursors    bool
+		feedOnly   bool
 		reportPath string
 	)
 
@@ -48,6 +49,7 @@ func newImportCommand(log *logrus.Logger) *cobra.Command {
 			importCfg.Events = policy
 			importCfg.KeepWork = importCfg.KeepWork || keepWork
 			importCfg.CursorsOnly = cursors
+			importCfg.FeedOnly = feedOnly
 
 			var input io.Reader
 
@@ -76,7 +78,7 @@ func newImportCommand(log *logrus.Logger) *cobra.Command {
 				return err
 			}
 
-			if cursors {
+			if cursors || feedOnly {
 				return nil
 			}
 
@@ -102,6 +104,8 @@ func newImportCommand(log *logrus.Logger) *cobra.Command {
 	cmd.Flags().BoolVar(&keepWork, "keep-work", false, "keep the work directory after the import")
 	cmd.Flags().BoolVar(&cursors, "cursors-only", false,
 		"rewrite only the cursors of an existing import from the dump (block and blockTime)")
+	cmd.Flags().BoolVar(&feedOnly, "feed-only", false,
+		"write only the activity feeds of an existing import from the dump (newest 5,000 entries per chain)")
 	cmd.Flags().StringVar(&reportPath, "report", "", "also write the report to this path (.txt and .json)")
 
 	return cmd

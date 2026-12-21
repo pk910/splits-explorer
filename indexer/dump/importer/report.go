@@ -19,6 +19,8 @@ const (
 	KindRegistryChunk = "registry chunk"
 	KindCursor        = "cursor"
 	KindManifest      = "manifest"
+	KindFeedHead      = "feed head"
+	KindFeedChunk     = "feed chunk"
 	KindOther         = "other"
 )
 
@@ -31,6 +33,10 @@ func kindOfKey(key string) string {
 		return KindManifest
 	case len(parts) == 3 && parts[2] == "cursor":
 		return KindCursor
+	case len(parts) == 3 && parts[2] == "feed":
+		return KindFeedHead
+	case len(parts) == 4 && parts[2] == "feed":
+		return KindFeedChunk
 	case len(parts) == 4 && parts[2] == "reg":
 		return KindRegistryHead
 	case len(parts) == 5 && parts[2] == "reg":

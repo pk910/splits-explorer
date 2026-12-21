@@ -3322,6 +3322,115 @@ func (x *Event) GetTransactionOverride() []byte {
 	return nil
 }
 
+// FeedEntry is one entry of a chain's activity feed: a reference to an event
+// filed under a contract account. The event itself is in that account's
+// object.
+//
+// The event's id is "{id_prefix}-0x{tx_hash}-{log_index}{id_suffix}", or
+// raw_id where it does not have that shape: the same parts as in Event.
+type FeedEntry struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Address of the contract account the event is filed under.
+	Contract []byte `protobuf:"bytes,1,opt,name=contract,proto3" json:"contract,omitempty"`
+	// Account type of that contract when the entry was written.
+	AccountType AccountType `protobuf:"varint,2,opt,name=account_type,json=accountType,proto3,enum=spx.v1.AccountType" json:"account_type,omitempty"`
+	// Unix time of the event, in seconds.
+	Timestamp     uint64 `protobuf:"varint,3,opt,name=timestamp,proto3" json:"timestamp,omitempty"`
+	TxHash        []byte `protobuf:"bytes,4,opt,name=tx_hash,json=txHash,proto3" json:"tx_hash,omitempty"`
+	LogIndex      uint64 `protobuf:"varint,5,opt,name=log_index,json=logIndex,proto3" json:"log_index,omitempty"`
+	IdPrefix      string `protobuf:"bytes,6,opt,name=id_prefix,json=idPrefix,proto3" json:"id_prefix,omitempty"`
+	IdSuffix      string `protobuf:"bytes,7,opt,name=id_suffix,json=idSuffix,proto3" json:"id_suffix,omitempty"`
+	RawId         string `protobuf:"bytes,8,opt,name=raw_id,json=rawId,proto3" json:"raw_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FeedEntry) Reset() {
+	*x = FeedEntry{}
+	mi := &file_spx_v1_records_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FeedEntry) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FeedEntry) ProtoMessage() {}
+
+func (x *FeedEntry) ProtoReflect() protoreflect.Message {
+	mi := &file_spx_v1_records_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FeedEntry.ProtoReflect.Descriptor instead.
+func (*FeedEntry) Descriptor() ([]byte, []int) {
+	return file_spx_v1_records_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *FeedEntry) GetContract() []byte {
+	if x != nil {
+		return x.Contract
+	}
+	return nil
+}
+
+func (x *FeedEntry) GetAccountType() AccountType {
+	if x != nil {
+		return x.AccountType
+	}
+	return AccountType_ACCOUNT_TYPE_UNSPECIFIED
+}
+
+func (x *FeedEntry) GetTimestamp() uint64 {
+	if x != nil {
+		return x.Timestamp
+	}
+	return 0
+}
+
+func (x *FeedEntry) GetTxHash() []byte {
+	if x != nil {
+		return x.TxHash
+	}
+	return nil
+}
+
+func (x *FeedEntry) GetLogIndex() uint64 {
+	if x != nil {
+		return x.LogIndex
+	}
+	return 0
+}
+
+func (x *FeedEntry) GetIdPrefix() string {
+	if x != nil {
+		return x.IdPrefix
+	}
+	return ""
+}
+
+func (x *FeedEntry) GetIdSuffix() string {
+	if x != nil {
+		return x.IdSuffix
+	}
+	return ""
+}
+
+func (x *FeedEntry) GetRawId() string {
+	if x != nil {
+		return x.RawId
+	}
+	return ""
+}
+
 // Contract is one tracked contract of a chain.
 type Contract struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -3337,7 +3446,7 @@ type Contract struct {
 
 func (x *Contract) Reset() {
 	*x = Contract{}
-	mi := &file_spx_v1_records_proto_msgTypes[34]
+	mi := &file_spx_v1_records_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3349,7 +3458,7 @@ func (x *Contract) String() string {
 func (*Contract) ProtoMessage() {}
 
 func (x *Contract) ProtoReflect() protoreflect.Message {
-	mi := &file_spx_v1_records_proto_msgTypes[34]
+	mi := &file_spx_v1_records_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3362,7 +3471,7 @@ func (x *Contract) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Contract.ProtoReflect.Descriptor instead.
 func (*Contract) Descriptor() ([]byte, []int) {
-	return file_spx_v1_records_proto_rawDescGZIP(), []int{34}
+	return file_spx_v1_records_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *Contract) GetAddress() []byte {
@@ -3405,7 +3514,7 @@ type Token struct {
 
 func (x *Token) Reset() {
 	*x = Token{}
-	mi := &file_spx_v1_records_proto_msgTypes[35]
+	mi := &file_spx_v1_records_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3417,7 +3526,7 @@ func (x *Token) String() string {
 func (*Token) ProtoMessage() {}
 
 func (x *Token) ProtoReflect() protoreflect.Message {
-	mi := &file_spx_v1_records_proto_msgTypes[35]
+	mi := &file_spx_v1_records_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3430,7 +3539,7 @@ func (x *Token) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Token.ProtoReflect.Descriptor instead.
 func (*Token) Descriptor() ([]byte, []int) {
-	return file_spx_v1_records_proto_rawDescGZIP(), []int{35}
+	return file_spx_v1_records_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *Token) GetAddress() []byte {
@@ -3468,7 +3577,7 @@ type Directory_StreamInfo struct {
 
 func (x *Directory_StreamInfo) Reset() {
 	*x = Directory_StreamInfo{}
-	mi := &file_spx_v1_records_proto_msgTypes[36]
+	mi := &file_spx_v1_records_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3480,7 +3589,7 @@ func (x *Directory_StreamInfo) String() string {
 func (*Directory_StreamInfo) ProtoMessage() {}
 
 func (x *Directory_StreamInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_spx_v1_records_proto_msgTypes[36]
+	mi := &file_spx_v1_records_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3752,7 +3861,16 @@ const file_spx_v1_records_proto_rawDesc = "" +
 	"\rswap_balances\x18\x12 \x03(\v2\x1e.spx.v1.SwapDiversifierBalanceR\fswapBalances\x12%\n" +
 	"\x0eno_transaction\x18\x13 \x01(\bR\rnoTransaction\x121\n" +
 	"\x14transaction_override\x18\x14 \x01(\fR\x13transactionOverrideB\v\n" +
-	"\t_raw_data\"\x9e\x01\n" +
+	"\t_raw_data\"\x84\x02\n" +
+	"\tFeedEntry\x12\x1a\n" +
+	"\bcontract\x18\x01 \x01(\fR\bcontract\x126\n" +
+	"\faccount_type\x18\x02 \x01(\x0e2\x13.spx.v1.AccountTypeR\vaccountType\x12\x1c\n" +
+	"\ttimestamp\x18\x03 \x01(\x04R\ttimestamp\x12\x17\n" +
+	"\atx_hash\x18\x04 \x01(\fR\x06txHash\x12\x1b\n" +
+	"\tlog_index\x18\x05 \x01(\x04R\blogIndex\x12\x1b\n" +
+	"\tid_prefix\x18\x06 \x01(\tR\bidPrefix\x12\x1b\n" +
+	"\tid_suffix\x18\a \x01(\tR\bidSuffix\x12\x15\n" +
+	"\x06raw_id\x18\b \x01(\tR\x05rawId\"\x9e\x01\n" +
 	"\bContract\x12\x18\n" +
 	"\aaddress\x18\x01 \x01(\fR\aaddress\x12'\n" +
 	"\x04type\x18\x02 \x01(\x0e2\x13.spx.v1.AccountTypeR\x04type\x12#\n" +
@@ -3881,7 +3999,7 @@ func file_spx_v1_records_proto_rawDescGZIP() []byte {
 }
 
 var file_spx_v1_records_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
-var file_spx_v1_records_proto_msgTypes = make([]protoimpl.MessageInfo, 37)
+var file_spx_v1_records_proto_msgTypes = make([]protoimpl.MessageInfo, 38)
 var file_spx_v1_records_proto_goTypes = []any{
 	(AccountType)(0),               // 0: spx.v1.AccountType
 	(ParentEntityType)(0),          // 1: spx.v1.ParentEntityType
@@ -3924,12 +4042,13 @@ var file_spx_v1_records_proto_goTypes = []any{
 	(*Call)(nil),                   // 38: spx.v1.Call
 	(*SwapDiversifierBalance)(nil), // 39: spx.v1.SwapDiversifierBalance
 	(*Event)(nil),                  // 40: spx.v1.Event
-	(*Contract)(nil),               // 41: spx.v1.Contract
-	(*Token)(nil),                  // 42: spx.v1.Token
-	(*Directory_StreamInfo)(nil),   // 43: spx.v1.Directory.StreamInfo
+	(*FeedEntry)(nil),              // 41: spx.v1.FeedEntry
+	(*Contract)(nil),               // 42: spx.v1.Contract
+	(*Token)(nil),                  // 43: spx.v1.Token
+	(*Directory_StreamInfo)(nil),   // 44: spx.v1.Directory.StreamInfo
 }
 var file_spx_v1_records_proto_depIdxs = []int32{
-	43, // 0: spx.v1.Directory.streams:type_name -> spx.v1.Directory.StreamInfo
+	44, // 0: spx.v1.Directory.streams:type_name -> spx.v1.Directory.StreamInfo
 	11, // 1: spx.v1.StateRecord.account:type_name -> spx.v1.Account
 	13, // 2: spx.v1.StateRecord.split:type_name -> spx.v1.Split
 	15, // 3: spx.v1.StateRecord.waterfall:type_name -> spx.v1.Waterfall
@@ -3979,13 +4098,14 @@ var file_spx_v1_records_proto_depIdxs = []int32{
 	23, // 47: spx.v1.Event.balances:type_name -> spx.v1.TokenValue
 	40, // 48: spx.v1.Event.children:type_name -> spx.v1.Event
 	39, // 49: spx.v1.Event.swap_balances:type_name -> spx.v1.SwapDiversifierBalance
-	0,  // 50: spx.v1.Contract.type:type_name -> spx.v1.AccountType
-	3,  // 51: spx.v1.Contract.oracle:type_name -> spx.v1.OracleType
-	52, // [52:52] is the sub-list for method output_type
-	52, // [52:52] is the sub-list for method input_type
-	52, // [52:52] is the sub-list for extension type_name
-	52, // [52:52] is the sub-list for extension extendee
-	0,  // [0:52] is the sub-list for field type_name
+	0,  // 50: spx.v1.FeedEntry.account_type:type_name -> spx.v1.AccountType
+	0,  // 51: spx.v1.Contract.type:type_name -> spx.v1.AccountType
+	3,  // 52: spx.v1.Contract.oracle:type_name -> spx.v1.OracleType
+	53, // [53:53] is the sub-list for method output_type
+	53, // [53:53] is the sub-list for method input_type
+	53, // [53:53] is the sub-list for extension type_name
+	53, // [53:53] is the sub-list for extension extendee
+	0,  // [0:53] is the sub-list for field type_name
 }
 
 func init() { file_spx_v1_records_proto_init() }
@@ -4015,14 +4135,14 @@ func file_spx_v1_records_proto_init() {
 	file_spx_v1_records_proto_msgTypes[21].OneofWrappers = []any{}
 	file_spx_v1_records_proto_msgTypes[24].OneofWrappers = []any{}
 	file_spx_v1_records_proto_msgTypes[33].OneofWrappers = []any{}
-	file_spx_v1_records_proto_msgTypes[35].OneofWrappers = []any{}
+	file_spx_v1_records_proto_msgTypes[36].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_spx_v1_records_proto_rawDesc), len(file_spx_v1_records_proto_rawDesc)),
 			NumEnums:      7,
-			NumMessages:   37,
+			NumMessages:   38,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

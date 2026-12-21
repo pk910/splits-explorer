@@ -44,6 +44,7 @@ type chainImport struct {
 
 	accounts map[string]*builder
 	reg      *registry.Registry
+	feed     *feedSeed
 
 	splits         map[string]*spxpb.Split
 	waterfalls     map[string]*spxpb.Waterfall

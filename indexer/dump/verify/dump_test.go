@@ -15,6 +15,7 @@ import (
 	"github.com/pk910/splits-explorer/indexer/account"
 	"github.com/pk910/splits-explorer/indexer/dump/importer"
 	"github.com/pk910/splits-explorer/indexer/dump/verify"
+	"github.com/pk910/splits-explorer/indexer/feed"
 	"github.com/pk910/splits-explorer/indexer/registry"
 	"github.com/pk910/splits-explorer/indexer/spx"
 	"github.com/pk910/splits-explorer/indexer/spxpb"
@@ -794,5 +795,98 @@ func TestRewriteCursors(t *testing.T) {
 	require.ErrorIs(t, err, importer.ErrChainIndexed)
 
 	_, err = importer.New(quietLog(), cfg, f.st).Run(ctx, nil)
+	require.Error(t, err)
+}
+
+// The import seeds each chain's activity feed with the newest events of its
+// contract accounts, and --feed-only writes the same feed without touching
+// anything else.
+func TestFeedSeed(t *testing.T) {
+	text := buildDump().out.Bytes()
+	f := importDump(t, text, account.DefaultLimits(), account.DefaultEventPolicy())
+	ctx := context.Background()
+
+	entries, err := feed.Latest(ctx, f.st, 100, 1000)
+	require.NoError(t, err)
+
+	// Every top-level event filed under a contract account of xdai: 31 on
+	// split1 (create, distribution, control transfer, 25 fee updates... ),
+	// those on split2, the waterfall and the wallet; none of a user.
+	require.NotEmpty(t, entries)
+
+	contracts := map[string]spxpb.AccountType{
+		split1: spxpb.AccountType_ACCOUNT_TYPE_SPLIT, split2: spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2O2,
+		waterfall1: spxpb.AccountType_ACCOUNT_TYPE_WATERFALL,
+		wallet1:    spxpb.AccountType_ACCOUNT_TYPE_PASS_THROUGH_WALLET,
+	}
+
+	seen := make(map[string]int, 4)
+
+	for i, entry := range entries {
+		address := fmt.Sprintf("0x%x", entry.GetContract())
+
+		want, ok := contracts[address]
+		require.True(t, ok, "entry of %s, which is not a contract with events", address)
+		assert.Equal(t, want, entry.GetAccountType())
+
+		seen[address]++
+
+		if i > 0 {
+			assert.False(t, feed.Less(entries[i-1], entry), "newest first")
+		}
+
+		assert.NotContains(t, feed.EventID(entry), "t-we-")
+		assert.NotContains(t, feed.EventID(entry), "wte-")
+	}
+
+	assert.Equal(t, 28, seen[split1], "create, distribution, control transfer and 25 fee updates")
+	assert.Equal(t, 4, seen[split2])
+	assert.Equal(t, 1, seen[waterfall1])
+	assert.Equal(t, 2, seen[wallet1])
+
+	// The newest entry is the last fee update, and it resolves to an event
+	// of the contract it names.
+	newest := entries[0]
+	assert.Equal(t, uint64(1700000324), newest.GetTimestamp())
+
+	// Seeding again with --feed-only gives the same objects and no others.
+	before := make(map[string][]byte, 64)
+
+	require.NoError(t, f.st.List(ctx, "", func(key string) error {
+		data, _, err := f.st.Get(ctx, key)
+		before[key] = data
+
+		return err
+	}))
+
+	require.NoError(t, f.st.Delete(ctx, spx.FeedKey(100)))
+
+	cfg := &importer.Config{WorkDir: t.TempDir(), FeedOnly: true, Events: account.DefaultEventPolicy()}
+
+	_, err = importer.New(quietLog(), cfg, f.st).Run(ctx, bytes.NewReader(text))
+	require.NoError(t, err)
+
+	after := 0
+
+	require.NoError(t, f.st.List(ctx, "", func(key string) error {
+		data, _, err := f.st.Get(ctx, key)
+		assert.Equal(t, before[key], data, key)
+
+		after++
+
+		return err
+	}))
+	assert.Equal(t, len(before), after)
+	assert.True(t, f.verify(t, text).OK())
+
+	// Not for a chain the indexer has moved on, and not both modes at once.
+	require.NoError(t, registry.WriteCursor(ctx, f.st, 100, &registry.Cursor{Block: 1500, Batch: 3}))
+
+	_, err = importer.New(quietLog(), cfg, f.st).Run(ctx, bytes.NewReader(text))
+	require.ErrorIs(t, err, importer.ErrChainIndexed)
+
+	cfg.CursorsOnly = true
+
+	_, err = importer.New(quietLog(), cfg, f.st).Run(ctx, bytes.NewReader(text))
 	require.Error(t, err)
 }

@@ -493,6 +493,30 @@ message Event {
 }
 
 // ---------------------------------------------------------------------------
+// Feed objects (stream 7)
+// ---------------------------------------------------------------------------
+
+// FeedEntry is one entry of a chain's activity feed: a reference to an event
+// filed under a contract account. The event itself is in that account's
+// object.
+//
+// The event's id is "{id_prefix}-0x{tx_hash}-{log_index}{id_suffix}", or
+// raw_id where it does not have that shape: the same parts as in Event.
+message FeedEntry {
+  // Address of the contract account the event is filed under.
+  bytes contract = 1;
+  // Account type of that contract when the entry was written.
+  AccountType account_type = 2;
+  // Unix time of the event, in seconds.
+  uint64 timestamp = 3;
+  bytes tx_hash = 4;
+  uint64 log_index = 5;
+  string id_prefix = 6;
+  string id_suffix = 7;
+  string raw_id = 8;
+}
+
+// ---------------------------------------------------------------------------
 // Registry objects (streams 4 and 5)
 // ---------------------------------------------------------------------------
 

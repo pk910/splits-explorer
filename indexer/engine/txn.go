@@ -8,9 +8,11 @@ import (
 	"slices"
 
 	"github.com/sirupsen/logrus"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/pk910/splits-explorer/indexer/account"
 	"github.com/pk910/splits-explorer/indexer/chain"
+	"github.com/pk910/splits-explorer/indexer/feed"
 	"github.com/pk910/splits-explorer/indexer/journal"
 	"github.com/pk910/splits-explorer/indexer/protocol"
 	"github.com/pk910/splits-explorer/indexer/registry"
@@ -53,6 +55,9 @@ type TxnParams struct {
 //
 // A Txn is used by one goroutine and for one batch.
 type Txn struct {
+	// feedEntries are the activity feed entries of this batch.
+	feedEntries []*spxpb.FeedEntry
+
 	log    logrus.FieldLogger
 	params TxnParams
 
@@ -277,6 +282,36 @@ func (t *Txn) TransactionInput(ctx context.Context, txHash []byte) (*chain.Trans
 	return t.params.Inputs.Transaction(ctx, txHash)
 }
 
+// collectFeed notes the feed entries of the events a contract account emitted
+// in this batch.
+func (t *Txn) collectFeed(address []byte, file *account.File) error {
+	accountType := file.State().Type()
+	if !feed.Listed(accountType) {
+		return nil
+	}
+
+	for _, encoded := range file.PendingEvents() {
+		event := &spxpb.Event{}
+		if err := proto.Unmarshal(encoded, event); err != nil {
+			return fmt.Errorf("engine: account 0x%x: event: %w", address, err)
+		}
+
+		if entry := feed.EntryOf(address, accountType, event); entry != nil {
+			t.feedEntries = append(t.feedEntries, entry)
+		}
+	}
+
+	return nil
+}
+
+// FeedEntries returns the entries this batch adds to the chain's activity
+// feed, in feed order. It is valid after Batch.
+func (t *Txn) FeedEntries() []*spxpb.FeedEntry {
+	feed.Sort(t.feedEntries)
+
+	return t.feedEntries
+}
+
 // RegistryChanged reports whether the batch added contracts or tokens to the
 // registry it was given.
 func (t *Txn) RegistryChanged() bool { return t.registryChanged }
@@ -313,6 +348,10 @@ func (t *Txn) Batch(number, fromBlock, toBlock uint64) (*journal.Batch, error) {
 	slices.Sort(addresses)
 
 	for _, address := range addresses {
+		if err := t.collectFeed([]byte(address), t.files[address]); err != nil {
+			return nil, err
+		}
+
 		result, err := t.files[address].Commit(number)
 		if err != nil {
 			return nil, fmt.Errorf("engine: account 0x%x: %w", address, err)

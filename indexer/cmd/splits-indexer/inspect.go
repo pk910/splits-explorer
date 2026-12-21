@@ -18,8 +18,8 @@ func newInspectCommand(log *logrus.Logger) *cobra.Command {
 	)
 
 	cmd := &cobra.Command{
-		Use:   "inspect <chain> <address>",
-		Short: "Print one account of the store as JSON",
+		Use:   "inspect <chain> <address>|feed",
+		Short: "Print one account of the store, or a chain's activity feed, as JSON",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -32,6 +32,23 @@ func newInspectCommand(log *logrus.Logger) *cobra.Command {
 			info, err := chain.ByName(args[0])
 			if err != nil {
 				return err
+			}
+
+			encoder := json.NewEncoder(cmd.OutOrStdout())
+			encoder.SetIndent("", "  ")
+
+			if args[1] == "feed" {
+				st, err := cfg.OpenStore(ctx, log)
+				if err != nil {
+					return err
+				}
+
+				view, err := inspect.Feed(ctx, st, info, events)
+				if err != nil {
+					return err
+				}
+
+				return encoder.Encode(view)
 			}
 
 			address, err := inspect.ParseAddress(args[1])
@@ -48,9 +65,6 @@ func newInspectCommand(log *logrus.Logger) *cobra.Command {
 			if err != nil {
 				return err
 			}
-
-			encoder := json.NewEncoder(cmd.OutOrStdout())
-			encoder.SetIndent("", "  ")
 
 			return encoder.Encode(view)
 		},

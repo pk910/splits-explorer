@@ -531,3 +531,42 @@ func TestTxnTransactionInput(t *testing.T) {
 	assert.Nil(t, transaction.To)
 	assert.Equal(t, []byte{7}, transaction.Input)
 }
+
+// Events filed under a contract account get an entry in the chain's activity
+// feed; events filed under a user do not.
+func TestTxnFeedEntries(t *testing.T) {
+	ctx := context.Background()
+	st := newStore(t)
+	seed(t, st)
+
+	txn, _ := newTestTxn(t, st, &fakeCaller{})
+
+	contract, user := addr(0x7001), addr(0x7002)
+
+	emit := func(address []byte, accountType spxpb.AccountType, timestamp uint64, id string) {
+		file, err := txn.Account(ctx, address)
+		require.NoError(t, err)
+
+		file.SetAccount(&spxpb.Account{Type: accountType})
+
+		event := &spxpb.Event{
+			Type:      spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_DISTRIBUTION,
+			Timestamp: timestamp, RawId: id,
+		}
+		require.NoError(t, file.Emit(event))
+	}
+
+	emit(contract, spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2, 20, "later")
+	emit(contract, spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2, 10, "earlier")
+	emit(user, spxpb.AccountType_ACCOUNT_TYPE_USER, 15, "of a user")
+
+	_, err := txn.Batch(1, 101, 110)
+	require.NoError(t, err)
+
+	entries := txn.FeedEntries()
+	require.Len(t, entries, 2)
+	assert.Equal(t, "earlier", entries[0].GetRawId(), "feed order, not emission order")
+	assert.Equal(t, "later", entries[1].GetRawId())
+	assert.Equal(t, contract, entries[0].GetContract())
+	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2, entries[0].GetAccountType())
+}

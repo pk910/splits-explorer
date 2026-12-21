@@ -63,7 +63,7 @@ func (k Kind) String() string {
 type Stream uint8
 
 // Streams. Ids 0 to 3 live in account objects, 4 and 5 in registry objects,
-// 6 in journal objects.
+// 6 in journal objects, 7 in feed objects.
 const (
 	StreamDir       Stream = 0
 	StreamState     Stream = 1
@@ -72,6 +72,7 @@ const (
 	StreamContracts Stream = 4
 	StreamTokens    Stream = 5
 	StreamJournal   Stream = 6
+	StreamFeed      Stream = 7
 )
 
 // String returns the name of the stream.
@@ -91,6 +92,8 @@ func (s Stream) String() string {
 		return "tokens"
 	case StreamJournal:
 		return "journal"
+	case StreamFeed:
+		return "feed"
 	default:
 		return fmt.Sprintf("stream(%d)", uint8(s))
 	}

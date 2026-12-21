@@ -27,5 +27,12 @@ Regenerate with `splits-import golden --config <store config> <chain>:<address>.
 | optimism | `0x57ab1bb893577b2e3f91f979855ec6d913d643ef` | user with 1,168 events: one sealed event chunk, 139 relations |
 | mainnet (1) | `0x0000000000000000000000000000000000000000` | the zero address: a large state object, eight sealed event chunks, negative amounts |
 
+Per chain named above there is also its activity feed: `feed.spx` with its sealed
+chunks `feed/{seq}.spx`, and `feed.inspect.json`, what `splits-indexer inspect <chain>
+feed --events 1200` prints (newest entries first). The Optimism feed has four
+sealed chunks; the accounts of its five newest entries are included (v1 splits
+`0xf3f8ac29…`, `0x5db505e9…`, `0xb6092084…`, `0xd108d1e9…`, `0x329f6963…`), so that
+entries can be resolved to events. The xdai feed is a head without chunks.
+
 Also here: `v1/manifest.json`, and per chain named above `cursor.json` and the
 token registry (`reg/tokens.spx`, with sealed chunks where it has them).

@@ -86,6 +86,10 @@ func newGoldenCommand(log *logrus.Logger) *cobra.Command {
 					if err := exportPrefix(ctx, st, outDir, spx.TokensKey(info.ID)); err != nil {
 						return err
 					}
+
+					if err := exportFeed(ctx, st, outDir, info); err != nil {
+						return err
+					}
 				}
 
 				head := spx.HeadKey(info.ID, address)
@@ -165,4 +169,29 @@ func exportPrefix(ctx context.Context, st store.Store, outDir, key string) error
 	return st.List(ctx, key+"/", func(sub string) error {
 		return exportObject(ctx, st, outDir, sub)
 	})
+}
+
+// exportFeed copies a chain's activity feed with its sealed chunks and
+// writes, next to the head, what `splits-indexer inspect <chain> feed` prints.
+func exportFeed(ctx context.Context, st store.Store, outDir string, info chain.Info) error {
+	key := spx.FeedKey(info.ID)
+	if err := exportPrefix(ctx, st, outDir, key); err != nil {
+		return err
+	}
+
+	view, err := inspect.Feed(ctx, st, info, goldenEvents)
+	if err != nil {
+		return err
+	}
+
+	var encoded bytes.Buffer
+
+	encoder := json.NewEncoder(&encoded)
+	encoder.SetIndent("", "  ")
+
+	if err := encoder.Encode(view); err != nil {
+		return err
+	}
+
+	return writeGolden(outDir, key+".inspect.json", encoded.Bytes())
 }

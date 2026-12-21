@@ -66,6 +66,16 @@ func RegistryChunkKey(headKey string, seq uint32) string {
 	return fmt.Sprintf("%s/%06d", headKey, seq)
 }
 
+// FeedKey returns the key of the head of a chain's activity feed.
+func FeedKey(chainID uint64) string {
+	return chainPrefix(chainID) + "feed"
+}
+
+// FeedChunkKey returns the key of a sealed chunk of a chain's activity feed.
+func FeedChunkKey(chainID uint64, seq uint32) string {
+	return fmt.Sprintf("%s/%06d", FeedKey(chainID), seq)
+}
+
 // JournalKey returns the key of the journal object of one batch.
 func JournalKey(chainID, batch uint64) string {
 	return fmt.Sprintf("%sj/%010d", chainPrefix(chainID), batch)
