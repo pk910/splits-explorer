@@ -22,7 +22,7 @@ import { useAppDispatch, useAppSelector } from '~/hooks/redux'
 import { useDisplayName } from '~/hooks/useENS'
 import useParseTokens from '~/hooks/useParseTokens'
 import { selectAccount, splitsActions } from '~/store/splitsSlice'
-import { loadAccount } from '~/subgraph'
+import { loadAccountPreview } from '~/subgraph'
 import { IAccount, IAccountType, IBalance } from '~/types'
 import { getUpstreamContracts } from '~/utils/account'
 import { getSubtitle } from '~/utils/accountSubtitle'
@@ -71,10 +71,11 @@ const AccountPopoverContent = ({ account }: { account: IAccount }) => {
     if (isKnown || !address) return
     let isCanceled = false
     setIsLoading(true)
-    loadAccount(address, chainId)
+    loadAccountPreview(address, chainId)
       .then((loaded) => {
-        if (loaded && !isCanceled)
+        if (loaded && !isCanceled) {
           dispatch(splitsActions.loadAccounts([loaded]))
+        }
       })
       .catch(captureException)
       .finally(() => {

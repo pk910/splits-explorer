@@ -13,6 +13,12 @@ export type IAccount = {
 }
 
 type IAccountSharedFields = IAccount & {
+  // A partial account is what another account's object says about this
+  // one: enough to list it and to work out a share of its balances. The
+  // account itself is loaded when it is opened.
+  isPartial?: boolean
+  // For a partial account: the only tokens whose balance is worth reading.
+  balanceTokens?: string[]
   latestBlock: number
   latestActivity: number
   parentEntityType?: string
@@ -59,6 +65,9 @@ export type ISplit = IContractSharedFields & {
   controller: IAddress
   newPotentialController: IAddress
   hash: string
+  // What each recipient has earned from this split, per token: kept in the
+  // split's own data, so that listing recipients reads no other account.
+  recipientEarnings?: { [recipient: string]: IBalance }
   liquidSplitId?: IAddress
   // The indexer could not determine the recipients; `recipients` is empty.
   recipientsUnknown?: boolean
@@ -68,6 +77,9 @@ export type IRecipient = {
   address: IAddress
   ownership: number
   ens?: string
+  // What kind of account the recipient is. A recipient that is a split
+  // can be opened; its own recipients are loaded then.
+  type?: IAccountType['type'] | null
 }
 
 export type IVestingStream = {
@@ -91,6 +103,8 @@ export type IWaterfallTranche = {
   fundedAmount: bigint
   claimedAmount: bigint
   recipient: IAddress
+  // What kind of account the recipient is. A split can be opened.
+  recipientType?: IAccountType['type'] | null
 }
 
 export type IWaterfallModule = IContractSharedFields & {
@@ -103,6 +117,7 @@ export type IWaterfallModule = IContractSharedFields & {
 export type IHolder = {
   address: IAddress
   ownership: number
+  type?: IAccountType['type'] | null
 }
 
 export type ILiquidSplit = IContractSharedFields & {
@@ -111,6 +126,8 @@ export type ILiquidSplit = IContractSharedFields & {
   distributorFee: number
   holders: IHolder[]
   totalOwnership: number
+  // What each holder has earned from the split behind the liquid split.
+  recipientEarnings?: { [recipient: string]: IBalance }
   isFactoryGenerated: boolean
   encodedSvgLogo?: string
 }

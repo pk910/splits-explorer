@@ -1,17 +1,11 @@
-import React, { useEffect } from 'react'
+import React, { useMemo } from 'react'
 
 import AccountHistory from '~/components/account-detail/account-history/AccountHistory'
 import SplitDetailView from '~/components/contract-detail/SplitDetailView'
-import { useAppSelector, useAppDispatch } from '~/hooks/redux'
-import {
-  splitsActions,
-  selectAccount,
-  selectAccounts,
-  selectWeb3ConnectedAddress,
-} from '~/store/splitsSlice'
+import { useAppSelector } from '~/hooks/redux'
+import { selectAccount, selectWeb3ConnectedAddress } from '~/store/splitsSlice'
 import styles from '~/styles/components/account-detail/SplitDetail.module.scss'
-import { loadAccounts } from '~/subgraph'
-import { IAccount } from '~/types'
+import { IAccount, IAccountType } from '~/types'
 import { isSplit } from '~/utils/splits'
 
 const SplitDetail = ({ account }: { account: IAccount }): JSX.Element => {
@@ -25,20 +19,24 @@ const SplitDetail = ({ account }: { account: IAccount }): JSX.Element => {
 
   const connectedAddress = useAppSelector(selectWeb3ConnectedAddress)
 
-  const dispatch = useAppDispatch()
-  const recipientAddresses = split.recipients.map(({ address }) => ({
-    address,
-    chainId: split.chainId,
-  }))
-  useEffect(() => {
-    loadAccounts(recipientAddresses).then((accounts) => {
-      dispatch(splitsActions.loadAccounts(accounts))
-    })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dispatch, JSON.stringify(recipientAddresses)])
-
-  const recipientAccounts = useAppSelector((state) =>
-    selectAccounts(state, recipientAddresses),
+  // The recipients as the views below want them: an account per recipient
+  // with what it earned from this split. Both come from the split's own
+  // data; no recipient is read.
+  const recipientAccounts = useMemo(
+    () =>
+      split.recipients.map(
+        ({ address }) =>
+          ({
+            type: 'user',
+            address,
+            chainId: split.chainId,
+            isPartial: true,
+            contractEarnings: {
+              [split.address]: split.recipientEarnings?.[address] ?? {},
+            },
+          }) as IAccountType,
+      ),
+    [split.address, split.chainId, split.recipients, split.recipientEarnings],
   )
 
   return (

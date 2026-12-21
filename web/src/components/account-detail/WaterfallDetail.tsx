@@ -14,13 +14,16 @@ import AccountHistory from '~/components/account-detail/account-history/AccountH
 import TwoColumnLayout from '~/components/page-layouts/TwoColumnLayout'
 import { SupportedChainId } from '~/constants/chains'
 import { ZERO } from '~/constants/splits'
-import { useAppSelector } from '~/hooks/redux'
+import { useAppDispatch, useAppSelector } from '~/hooks/redux'
 import { useTokenMetadata } from '~/hooks/useTokens'
-import { selectAccount } from '~/store/splitsSlice'
+import { selectAccount, splitsActions } from '~/store/splitsSlice'
+import { loadAccount } from '~/subgraph'
 import { IAccount, IWaterfallModule, IWaterfallTranche } from '~/types'
 import { validateSplit } from '~/utils/account'
 import { displayBigNumber } from '~/utils/display'
+import { captureException } from '~/utils/errors'
 import { getPercentFromBigNumbers } from '~/utils/numbers'
+import { isSplitType } from '~/utils/splits'
 import { getWaterfallTotals } from '~/utils/waterfall'
 
 const WaterfallDetail = ({ account }: { account: IAccount }): JSX.Element => {
@@ -155,31 +158,49 @@ const WaterfallTrancheDisplay = ({
   tranche: IWaterfallTranche
   includeProgressBar: boolean
 }): JSX.Element => {
-  const [isExpanded, setIsExpanded] = useState(true)
+  // A tranche's recipient can be a split. Its recipients are shown when
+  // the visitor opens the row, and the split is loaded then.
+  const [isExpanded, setIsExpanded] = useState(false)
+  const isRecipientSplit = isSplitType(tranche.recipientType ?? undefined)
+  const dispatch = useAppDispatch()
   const split = validateSplit(
     useAppSelector((state) => selectAccount(state, tranche.recipient, chainId)),
   )
+  const toggleExpanded = () => {
+    if (!isExpanded && !split) {
+      loadAccount(tranche.recipient, chainId)
+        .then((loaded) => {
+          if (loaded) dispatch(splitsActions.loadAccounts([loaded]))
+        })
+        .catch(captureException)
+    }
+    setIsExpanded(!isExpanded)
+  }
   const tokenMetadata = useTokenMetadata(token)
 
   return (
     <div className="rounded border border-black/10 p-4 shadow-sm dark:border-white/10">
       <div className={'flex justify-between'}>
         <div className="flex items-center space-x-1.5">
-          <SplitsAvatar address={tranche.recipient} size={20} />
+          <SplitsAvatar
+            address={tranche.recipient}
+            size={20}
+            fallbackType={tranche.recipientType ?? undefined}
+          />
           <AddressLink
             address={tranche.recipient}
             chainId={chainId}
             shouldUseDisplayName={true}
             linkCss={'text-xs'}
           />
-          {split && (
+          {isRecipientSplit && (
             <button
               className={`${
                 isExpanded
                   ? `text-black dark:text-white`
                   : `text-gray-400 hover:text-black dark:text-gray-500 dark:hover:text-white`
               } pl-0.5 transition focus:outline-none`}
-              onClick={() => setIsExpanded(!isExpanded)}
+              onClick={toggleExpanded}
             >
               <ChevronDownIcon
                 className={`h-4 w-4 ${

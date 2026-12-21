@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useState } from 'react'
 
 import {
   ArrowDownTrayIcon,
@@ -13,13 +13,8 @@ import Button from '~/components/ui/button'
 import { ADDRESS_ZERO } from '~/constants/addresses'
 import { SupportedChainId } from '~/constants/chains'
 import { DEFAULT_LIST_DISPLAY_LENGTH } from '~/constants/display'
-import { useAppDispatch, useAppSelector } from '~/hooks/redux'
-import {
-  selectAccount,
-  selectWeb3ConnectedAddress,
-  splitsActions,
-} from '~/store/splitsSlice'
-import { loadAccounts } from '~/subgraph'
+import { useAppSelector } from '~/hooks/redux'
+import { selectAccount, selectWeb3ConnectedAddress } from '~/store/splitsSlice'
 import { IAddress, IHolder, IRecipient } from '~/types'
 import {
   validateLiquidSplit,
@@ -42,8 +37,6 @@ const SplitRecipients = ({
   const connectedAddress = useAppSelector(selectWeb3ConnectedAddress)
   const [displayAllRecipients, setDisplayAllRecipients] = useState(false)
 
-  const dispatch = useAppDispatch()
-
   const account = useAppSelector((state) => selectAccount(state, id, chainId))
 
   const split = validateSplit(account)
@@ -60,17 +53,6 @@ const SplitRecipients = ({
       ? split.controller
       : undefined
     : undefined
-
-  const recipientAddresses = recipients.map((r) => ({
-    address: r.address,
-    chainId,
-  }))
-  useEffect(() => {
-    loadAccounts(recipientAddresses).then((accounts) => {
-      dispatch(splitsActions.loadAccounts(accounts))
-    })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dispatch, JSON.stringify(recipientAddresses)])
 
   return (
     <BasicSegment

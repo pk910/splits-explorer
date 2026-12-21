@@ -2,16 +2,9 @@ import { gql } from '@urql/core'
 
 import { SupportedChainId } from '~/constants/chains'
 import { PERCENTAGE_SCALE } from '~/constants/splits'
-import {
-  ACCOUNT_FIELDS_FRAGMENT,
-  SPLIT_FIELDS_FRAGMENT,
-} from '~/subgraph/split'
-import {
-  formatGqlContractEarnings,
-  formatBalances,
-  formatTokenBalances,
-} from '~/subgraph/token'
-import { IHolder, ILiquidSplit } from '~/types'
+import { formatRecipientEarnings } from '~/subgraph/split'
+import { formatGqlContractEarnings, formatBalances } from '~/subgraph/token'
+import { IBalance, IHolder, ILiquidSplit } from '~/types'
 import { GqlHolder, GqlLiquidSplit } from '~/types/gqlTypes'
 import { getAddress } from '~/utils/addresses'
 
@@ -19,6 +12,7 @@ const LIQUID_SPLIT_HOLDERS_FRAGMENT = gql`
   fragment LiquidSplitHoldersFragment on Holder {
     id
     ownership
+    accountType
   }
 `
 
@@ -29,15 +23,22 @@ export const LIQUID_SPLIT_FIELDS_FRAGMENT = gql`
     }
     distributorFee
     split {
-      ...AccountFieldsFragment
-      ...SplitFieldsFragment
+      id
     }
     isFactoryGenerated
+    splitDistributions {
+      token
+      amount
+    }
+    recipientAmounts {
+      recipient
+      token
+      earned
+      withdrawn
+    }
   }
 
   ${LIQUID_SPLIT_HOLDERS_FRAGMENT}
-  ${ACCOUNT_FIELDS_FRAGMENT}
-  ${SPLIT_FIELDS_FRAGMENT}
 `
 
 const formatGqlHolder: (arg0: GqlHolder) => IHolder = (gqlHolder) => {
@@ -47,6 +48,7 @@ const formatGqlHolder: (arg0: GqlHolder) => IHolder = (gqlHolder) => {
   return {
     address: getAddress(accountId),
     ownership: parseInt(gqlHolder.ownership),
+    type: gqlHolder.accountType,
   }
 }
 
@@ -57,7 +59,15 @@ export const formatGqlLiquidSplit: (arg0: GqlLiquidSplit) => ILiquidSplit = (
     type: 'liquidSplit',
     address: getAddress(gqlLiquidSplit.id),
     chainId: parseInt(gqlLiquidSplit.chainId) as SupportedChainId,
-    distributions: formatTokenBalances(gqlLiquidSplit.split.distributions),
+    // What the split behind the liquid split has distributed, which the
+    // liquid split's own data carries.
+    distributions: (gqlLiquidSplit.splitDistributions ?? []).reduce(
+      (acc, { token, amount }) => {
+        acc[getAddress(token)] = BigInt(amount)
+        return acc
+      },
+      {} as IBalance,
+    ),
     balances: {},
     splitmainBalances: formatBalances(gqlLiquidSplit.internalBalances),
     warehouseBalances: formatBalances(gqlLiquidSplit.warehouseBalances),
@@ -67,6 +77,7 @@ export const formatGqlLiquidSplit: (arg0: GqlLiquidSplit) => ILiquidSplit = (
       formatGqlHolder(gqlHolder),
     ),
     totalOwnership: Number(PERCENTAGE_SCALE),
+    recipientEarnings: formatRecipientEarnings(gqlLiquidSplit.recipientAmounts),
     latestBlock: gqlLiquidSplit.latestBlock,
     latestActivity: parseInt(gqlLiquidSplit.latestActivity),
     isFactoryGenerated: gqlLiquidSplit.isFactoryGenerated,

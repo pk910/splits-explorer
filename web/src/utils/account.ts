@@ -160,6 +160,22 @@ const setAccountsBalances = async (
       // All balances for user come from subgraph, nothing to fetch
       if (account.type === 'user') return
 
+      // A partial account stands for a contract somebody has a share in.
+      // Only the tokens that share has earned before are read, and none of
+      // the token list: there can be hundreds of such contracts on a page.
+      if (account.isPartial) {
+        const tokens = (account.balanceTokens ?? []).map((token) =>
+          getAddress(token),
+        )
+        if (tokens.length === 0) return
+        account.balances = await fetchPartialAccountBalances(
+          account.address,
+          chainId,
+          tokens,
+        )
+        return
+      }
+
       const erc20LookupList = uniq(
         (transferredERC20s[account.address] ?? [])
           .concat(Object.keys(account.splitmainBalances ?? {}))
@@ -186,6 +202,29 @@ const setAccountsBalances = async (
 
 // Due to each alchemy page loading 100 items, this needs to be a multiple of 100
 export const MAX_ALCHEMY_BALANCE_FETCH_ITEMS = 300
+
+// The balances of a contract in the given tokens, read on chain in one
+// multicall together with those of every other contract asked for in the
+// same moment. A split keeps one unit of every ERC-20 back, which is not
+// part of what can be distributed.
+const fetchPartialAccountBalances = async (
+  address: IAddress,
+  chainId: SupportedChainId,
+  tokens: IAddress[],
+): Promise<IBalance> => {
+  const publicClient = getReadPublicClient(chainId)
+  const results = await publicClient.multicall({
+    contracts: getTokenBalanceCalls(tokens, address),
+  })
+  return tokens.reduce((balances, token, index) => {
+    const balance = results[index].result as bigint | undefined
+    if (balance === undefined) return balances
+    const usable =
+      token !== ADDRESS_ZERO && balance > ZERO ? balance - ONE : balance
+    if (usable > ZERO) balances[token] = usable
+    return balances
+  }, {} as IBalance)
+}
 
 const fetchAccountBalance: (
   arg0: IAccountType,

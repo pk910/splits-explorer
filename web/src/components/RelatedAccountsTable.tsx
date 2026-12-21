@@ -83,23 +83,29 @@ const RelatedAccountsTable = ({
   const [walletFilters, setWalletFilters] = useState<Filter[]>([])
 
   const relatedContracts: RelatedAccountsTableData[] = useMemo(() => {
-    return Object.values(keyBy(relatedAccounts, 'address'))
-      .filter(
-        (account, index, self) =>
-          self.findIndex((a) => a && a.address === account.address) === index,
-      )
-      .sort((a, b) => {
-        if (a.latestActivity > b.latestActivity) return -1
-        return 1
-      })
-      .map((account, index) => {
-        const parentAddress = accounts[0].address
-        return {
-          parentAddress,
-          account,
-          index,
-        }
-      })
+    return (
+      Object.values(keyBy(relatedAccounts, 'address'))
+        .filter(
+          (account, index, self) =>
+            self.findIndex((a) => a && a.address === account.address) === index,
+        )
+        // By when the address last got something from the contract or acted
+        // through it; contracts it never had an event with come last, the
+        // newest relation first.
+        .sort(
+          (a, b) =>
+            b.latestActivity - a.latestActivity ||
+            b.latestBlock - a.latestBlock,
+        )
+        .map((account, index) => {
+          const parentAddress = accounts[0].address
+          return {
+            parentAddress,
+            account,
+            index,
+          }
+        })
+    )
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accounts])
 

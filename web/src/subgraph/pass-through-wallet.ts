@@ -38,6 +38,24 @@ const PASS_THROUGH_WALLET_SWAP_BALANCE_FRAGMENT = gql`
   }
 `
 
+// A pass-through wallet by itself: where it passes funds on to is named,
+// not loaded. For the preview shown on hovering an address.
+export const PASS_THROUGH_WALLET_PREVIEW_FIELDS_FRAGMENT = gql`
+  fragment PassThroughWalletPreviewFieldsFragment on PassThroughWallet {
+    owner {
+      id
+    }
+    paused
+    passThroughAccount {
+      id
+    }
+    passThroughSwapBalances: swapBalances {
+      ...PassThroughWalletSwapBalanceFragment
+    }
+  }
+
+  ${PASS_THROUGH_WALLET_SWAP_BALANCE_FRAGMENT}
+`
 export const PASS_THROUGH_WALLET_FIELDS_FRAGMENT = gql`
   fragment PassThroughWalletFieldsFragment on PassThroughWallet {
     owner {

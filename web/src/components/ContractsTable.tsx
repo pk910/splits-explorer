@@ -44,7 +44,7 @@ import {
   getAccountBalances,
   getAccountEarnings,
 } from '~/utils/account'
-import { SHOW_USD_VALUES, displayUsd } from '~/utils/pricing'
+import { displayUsd } from '~/utils/pricing'
 
 const PAGE_SIZE = 20
 
@@ -206,8 +206,10 @@ const ContractsTable = ({
       sorting,
       globalFilter,
       columnFilters,
-      // The total is a USD amount
-      columnVisibility: { total: SHOW_USD_VALUES },
+      // No Total column. It showed the related contract's own balance and
+      // earnings, which are in that contract's data and not in the list of
+      // an address's contracts.
+      columnVisibility: { total: false },
     },
     initialState: {
       pagination: {

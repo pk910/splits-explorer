@@ -13,6 +13,28 @@ export type GqlRecipient = {
   account: GqlAccount
   ownership: Scalars['String']
   idx: Scalars['Int']
+  accountType?: GqlAccountTypeName | null
+}
+
+// The account types as the data names them.
+export type GqlAccountTypeName =
+  | 'user'
+  | 'split'
+  | 'splitV2'
+  | 'splitV2o1'
+  | 'splitV2o2'
+  | 'vesting'
+  | 'waterfall'
+  | 'liquidSplit'
+  | 'swapper'
+  | 'passThroughWallet'
+
+// What a recipient earned from a split and withdrew from it, in one token.
+export type GqlRecipientAmount = {
+  recipient: Scalars['ID']
+  token: Scalars['ID']
+  earned: Scalars['String']
+  withdrawn: Scalars['String']
 }
 
 type GqlAccountSharedFields = {
@@ -39,6 +61,7 @@ export type GqlSplit = GqlAccountSharedFields & {
   newPotentialController?: { id: Scalars['String'] }
   liquidSplit?: GqlLiquidSplit
   recipientsUnknown?: Scalars['Boolean'] | null
+  recipientAmounts?: GqlRecipientAmount[] | null
 }
 
 type GqlContractEarningsBalance = GqlTokenBalanceSharedData & {
@@ -92,6 +115,7 @@ export type GqlWaterfallTranche = {
   claimedAmount: Scalars['Int']
   account: GqlWaterfallModule
   recipient: GqlAccount
+  recipientType?: GqlAccountTypeName | null
 }
 
 export type GqlLiquidSplit = GqlAccountSharedFields & {
@@ -99,13 +123,17 @@ export type GqlLiquidSplit = GqlAccountSharedFields & {
   id: Scalars['ID']
   distributorFee: Scalars['String']
   holders: GqlHolder[]
-  split: GqlSplit
+  split: { id: Scalars['ID'] }
   isFactoryGenerated: Scalars['Boolean']
+  recipientAmounts?: GqlRecipientAmount[] | null
+  splitDistributions?:
+    { token: Scalars['ID']; amount: Scalars['String'] }[] | null
 }
 
 export type GqlHolder = {
   id: Scalars['ID']
   ownership: Scalars['String']
+  accountType?: GqlAccountTypeName | null
 }
 
 type GqlUniswapV3TWAPPairDetail = {
@@ -372,6 +400,7 @@ type GqlWaterfallFundsEvent = GqlBaseEventData & {
 type GqlReceiveWaterfallFundsEvent = GqlBaseEventData & {
   __typename: 'ReceiveWaterfallFundsEvent'
   amount: Scalars['Int']
+  token: GqlToken
   waterfallFundsEvent: GqlWaterfallFundsEvent
 }
 

@@ -345,6 +345,11 @@ export const fetchAccountsById = createAsyncThunk(
 
     const getModuleId = (module: IAccountType | IAccount) =>
       `${module.address}-${module.chainId}`
+    // A partial account is what a related contract's entry in another
+    // account's object says about it. Its balances are read for the tokens
+    // that matter; what needs the contract's own data (tranches, quotes, a
+    // logo) is for when it is opened.
+    const isFull = (module: IAccountType) => !module.isPartial
 
     const uniqVesting = uniqBy(allVesting, getModuleId)
     if (!isEmpty(uniqVesting)) {
@@ -363,9 +368,11 @@ export const fetchAccountsById = createAsyncThunk(
 
       accountsWithTooManyBalances.push(...accountsWithTooManyBalancesWaterfalls)
 
-      uniqWaterfalls.forEach((waterfallModule) =>
-        updateWaterfallTrancheBalances(waterfallModule),
-      )
+      uniqWaterfalls
+        .filter(isFull)
+        .forEach((waterfallModule) =>
+          updateWaterfallTrancheBalances(waterfallModule),
+        )
     }
 
     const uniqSplits = uniqBy(allSplits, getModuleId)
@@ -387,7 +394,7 @@ export const fetchAccountsById = createAsyncThunk(
       )
 
       await Promise.all(
-        uniqLiquidSplits.map(async (liquidSplit) => {
+        uniqLiquidSplits.filter(isFull).map(async (liquidSplit) => {
           const encodedSvgLogo = await fetchEncodedSvgLogo(
             liquidSplit.address,
             liquidSplit.chainId,
@@ -406,7 +413,7 @@ export const fetchAccountsById = createAsyncThunk(
       accountsWithTooManyBalances.push(...accountsWithTooManyBalancesSwappers)
 
       await Promise.all(
-        uniqSwappers.map(async (swapper) => {
+        uniqSwappers.filter(isFull).map(async (swapper) => {
           const balanceQuoteAmounts = await getSwapperQuoteAmounts(
             swapper.chainId,
             swapper,
@@ -427,6 +434,7 @@ export const fetchAccountsById = createAsyncThunk(
             passThroughWallet.address
           ]
         return (
+          isFull(passThroughWallet) &&
           (account as IPassThroughWallet)?.balanceQuoteAmounts === undefined
         )
       },
@@ -1394,9 +1402,17 @@ export const splitsSlice = createSlice({
       const { allLoadedModules } = action.payload
 
       allLoadedModules.forEach((account) => {
+        state.accounts.accountsByAddress[account.chainId] =
+          state.accounts.accountsByAddress[account.chainId] ?? {}
+        const known =
+          state.accounts.accountsByAddress[account.chainId][account.address]
+        // The account itself is loaded: a partial one adds nothing to it.
+        if (account.isPartial && known && !known.isPartial) return
         state.accounts.accountsByAddress[account.chainId][account.address] = {
-          ...state.accounts.accountsByAddress[account.chainId][account.address],
+          ...known,
           ...account,
+          // A full account replaces a partial one.
+          isPartial: account.isPartial ?? false,
         }
       })
     })
@@ -1728,7 +1744,11 @@ export const selectAccount = (
   address: IAddress,
   chainId: SupportedChainId,
 ): IAccountType | undefined => {
-  return state.splits.accounts.accountsByAddress[chainId]?.[address]
+  // An account that is known only as an entry in another account's
+  // relations is not loaded: whoever asks for it by address wants the
+  // account itself. Lists of related contracts use selectAccounts.
+  const account = state.splits.accounts.accountsByAddress[chainId]?.[address]
+  return account?.isPartial ? undefined : account
 }
 
 const selectAccountsByAddressMultichain = (

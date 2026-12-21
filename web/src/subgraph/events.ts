@@ -323,14 +323,12 @@ const WATERFALL_FUNDS_EVENT_FRAGMENT = gql`
 const RECEIVE_WATERFALL_FUNDS_EVENT_FRAGMENT = gql`
   fragment ReceiveWaterfallFundsEventFragment on ReceiveWaterfallFundsEvent {
     amount
+    token {
+      id
+    }
     waterfallFundsEvent {
       account {
         id
-        ... on WaterfallModule {
-          token {
-            id
-          }
-        }
       }
       transaction {
         id
@@ -1525,9 +1523,7 @@ export const formatAccountEvents: (
             return {
               ...baseReturnData,
               transaction: gqlAccountEvent.waterfallFundsEvent.transaction.id,
-              token: getAddress(
-                gqlAccountEvent.waterfallFundsEvent.account.token.id,
-              ),
+              token: getAddress(gqlAccountEvent.token.id),
               amount: BigInt(gqlAccountEvent.amount),
               waterfallModule: getAddress(
                 gqlAccountEvent.waterfallFundsEvent.account.id,

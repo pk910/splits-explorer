@@ -3,10 +3,6 @@ import { gql } from '@urql/core'
 import { SupportedChainId } from '~/constants/chains'
 import { ZERO } from '~/constants/splits'
 import {
-  ACCOUNT_FIELDS_FRAGMENT,
-  SPLIT_FIELDS_FRAGMENT,
-} from '~/subgraph/split'
-import {
   formatGqlContractEarnings,
   formatBalances,
   formatTokenBalances,
@@ -21,16 +17,9 @@ const WATERFALL_TRANCHE_FIELDS_FRAGMENT = gql`
     size
     claimedAmount
     recipient {
-      __typename
       id
-      ... on Split {
-        ...AccountFieldsFragment
-        ...SplitFieldsFragment
-      }
     }
-
-    ${ACCOUNT_FIELDS_FRAGMENT}
-    ${SPLIT_FIELDS_FRAGMENT}
+    recipientType
   }
 `
 
@@ -61,6 +50,7 @@ const formatGqlWaterfallTranche: (
     claimedAmount: BigInt(gqlWaterfallTranche.claimedAmount),
     fundedAmount: ZERO, // To be filled in later
     recipient: getAddress(gqlWaterfallTranche.recipient.id),
+    recipientType: gqlWaterfallTranche.recipientType,
   }
 }
 

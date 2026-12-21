@@ -13,8 +13,14 @@ import {
 } from '~/subgraph/liquid'
 import {
   PASS_THROUGH_WALLET_FIELDS_FRAGMENT,
+  PASS_THROUGH_WALLET_PREVIEW_FIELDS_FRAGMENT,
   formatGqlPassThroughWallet,
 } from '~/subgraph/pass-through-wallet'
+import {
+  GqlRelation,
+  RELATION_FIELDS_FRAGMENT,
+  relatedFromRelations,
+} from '~/subgraph/relations'
 import {
   ACCOUNT_FIELDS_FRAGMENT,
   formatGqlSplit,
@@ -47,12 +53,9 @@ import {
 import {
   GqlAccount,
   GqlAccountEvent,
-  GqlLiquidSplit,
   GqlPassThroughWallet,
   GqlSplit,
   GqlSwapper,
-  GqlVestingModule,
-  GqlWaterfallModule,
 } from '~/types/gqlTypes'
 import { getAddress } from '~/utils/addresses'
 
@@ -97,6 +100,46 @@ const ACCOUNT_FRAGMENT = gql`
   ${PASS_THROUGH_WALLET_FIELDS_FRAGMENT}
 `
 
+// The account by itself, for the preview shown on hovering an address: like
+// AccountFragment, but a pass-through wallet does not bring the split it
+// passes funds on to. One object is read.
+const ACCOUNT_PREVIEW_QUERY = gql`
+  query accountPreview($accountId: ID!, $chainId: String!) {
+    account(id: $accountId, chainId: $chainId) {
+      __typename
+      ...AccountFieldsFragment
+      ... on User {
+        ...UserFieldsFragment
+      }
+      ... on Split {
+        ...SplitFieldsFragment
+      }
+      ... on VestingModule {
+        ...VestingModuleFieldsFragment
+      }
+      ... on WaterfallModule {
+        ...WaterfallModuleFieldsFragment
+      }
+      ... on LiquidSplit {
+        ...LiquidSplitFieldsFragment
+      }
+      ... on Swapper {
+        ...SwapperFieldsFragment
+      }
+      ... on PassThroughWallet {
+        ...PassThroughWalletPreviewFieldsFragment
+      }
+    }
+  }
+  ${ACCOUNT_FIELDS_FRAGMENT}
+  ${USER_FIELDS_FRAGMENT}
+  ${SPLIT_FIELDS_FRAGMENT}
+  ${VESTING_MODULE_FIELDS_FRAGMENT}
+  ${WATERFALL_MODULE_FIELDS_FRAGMENT}
+  ${LIQUID_SPLIT_FIELDS_FRAGMENT}
+  ${SWAPPER_FIELDS_FRAGMENT}
+  ${PASS_THROUGH_WALLET_PREVIEW_FIELDS_FRAGMENT}
+`
 const ACCOUNT_QUERY = gql`
   query account($accountId: ID!, $chainId: String!) {
     account(id: $accountId, chainId: $chainId) {
@@ -106,6 +149,8 @@ const ACCOUNT_QUERY = gql`
   ${ACCOUNT_FRAGMENT}
 `
 
+// The account and its relations: the contracts it has a role in, as its
+// own object lists them. No related contract is read.
 const FULL_ACCOUNT_QUERY = gql`
   query account(
     $accountId: ID!
@@ -115,65 +160,13 @@ const FULL_ACCOUNT_QUERY = gql`
     account(id: $accountId, chainId: $chainId) {
       ...AccountFragment
     }
-
-    relatedAccounts(
-      id: $accountId
-      chainId: $chainId
-      limit: $relatedAccountsLimit
-    ) {
-      upstreamSplits {
-        ...AccountFieldsFragment
-        ...SplitFieldsFragment
-      }
-      upstreamLiquidSplits {
-        ...AccountFieldsFragment
-        ...LiquidSplitFieldsFragment
-      }
-      upstreamWaterfalls {
-        ...AccountFieldsFragment
-        ...WaterfallModuleFieldsFragment
-      }
-      upstreamVesting {
-        ...AccountFieldsFragment
-        ...VestingModuleFieldsFragment
-      }
-      upstreamSwappers {
-        ...AccountFieldsFragment
-        ...SwapperFieldsFragment
-      }
-      upstreamPassThroughWallets {
-        ...AccountFieldsFragment
-        ...PassThroughWalletFieldsFragment
-      }
-      controllingSplits {
-        ...AccountFieldsFragment
-        ...SplitFieldsFragment
-      }
-      pendingControlSplits {
-        ...AccountFieldsFragment
-        ...SplitFieldsFragment
-      }
-      ownedSwappers {
-        ...AccountFieldsFragment
-        ...SwapperFieldsFragment
-      }
-      ownedPassThroughWallets {
-        ...AccountFieldsFragment
-        ...PassThroughWalletFieldsFragment
-      }
+    relations(id: $accountId, chainId: $chainId, limit: $relatedAccountsLimit) {
+      ...RelationFieldsFragment
     }
   }
-
   ${ACCOUNT_FRAGMENT}
-  ${ACCOUNT_FIELDS_FRAGMENT}
-  ${SPLIT_FIELDS_FRAGMENT}
-  ${WATERFALL_MODULE_FIELDS_FRAGMENT}
-  ${LIQUID_SPLIT_FIELDS_FRAGMENT}
-  ${VESTING_MODULE_FIELDS_FRAGMENT}
-  ${SWAPPER_FIELDS_FRAGMENT}
-  ${PASS_THROUGH_WALLET_FIELDS_FRAGMENT}
+  ${RELATION_FIELDS_FRAGMENT}
 `
-
 const ACCOUNTS_QUERY = gql`
   query accounts($accounts: [AccountInput!]!) {
     accounts(accounts: $accounts) {
@@ -407,24 +400,27 @@ export const loadAccount: (
   return formatGqlAccount(result.account)
 }
 
+export const loadAccountPreview: (
+  arg0: string,
+  arg1: number,
+) => Promise<IAccountType | undefined> = async (accountId, chainId) => {
+  const result = await makeGqlRequest<{
+    account: GqlAccount
+  }>(ACCOUNT_PREVIEW_QUERY, {
+    accountId: accountId.toLowerCase(),
+    chainId: chainId.toString(),
+  })
+  if (!result.account) return
+  return formatGqlAccount(result.account)
+}
+
 export const loadFullAccount: (
   arg0: string,
   arg1: number,
 ) => Promise<ISubgraphAccount> = async (accountId, chainId) => {
   const result = await makeGqlRequest<{
     account: GqlAccount
-    relatedAccounts: {
-      controllingSplits: GqlSplit[]
-      pendingControlSplits: GqlSplit[]
-      ownedSwappers: GqlSwapper[]
-      ownedPassThroughWallets: GqlPassThroughWallet[]
-      upstreamSplits: GqlSplit[]
-      upstreamLiquidSplits: GqlLiquidSplit[]
-      upstreamWaterfalls: GqlWaterfallModule[]
-      upstreamVesting: GqlVestingModule[]
-      upstreamSwappers: GqlSwapper[]
-      upstreamPassThroughWallets: GqlPassThroughWallet[]
-    }
+    relations: GqlRelation[]
   }>(FULL_ACCOUNT_QUERY, {
     accountId: accountId.toLowerCase(),
     chainId: chainId.toString(),
@@ -432,110 +428,37 @@ export const loadFullAccount: (
   })
 
   const response: ISubgraphAccount = {}
+  if (!result.account) return response
 
-  const relatedAccounts = result.relatedAccounts
+  const account = formatGqlAccount(result.account)
 
-  if (result.account) {
-    // TODO: need to figure out how to ignore liquid split downstream splits
-    response.upstreamSplits =
-      relatedAccounts.upstreamSplits?.map((gqlSplit) =>
-        formatGqlSplit(gqlSplit),
-      ) ?? []
-    response.upstreamWaterfalls =
-      relatedAccounts.upstreamWaterfalls?.map((waterfallModule) =>
-        formatGqlWaterfallModule(waterfallModule),
-      ) ?? []
-    response.upstreamVesting =
-      relatedAccounts.upstreamVesting?.map((vestingModule) =>
-        formatGqlVestingModule(vestingModule),
-      ) ?? []
-    response.upstreamSwappers =
-      relatedAccounts.upstreamSwappers?.map((swapper) =>
-        formatGqlSwapper(swapper),
-      ) ?? []
-    response.upstreamPassThroughWallets =
-      relatedAccounts.upstreamPassThroughWallets?.map((passThroughWallet) =>
-        formatGqlPassThroughWallet(passThroughWallet),
-      ) ?? []
-    response.upstreamLiquidSplits =
-      relatedAccounts.upstreamLiquidSplits?.map((gqlLiquidSplit) =>
-        formatGqlLiquidSplit(gqlLiquidSplit),
-      ) ?? []
-    if (response.upstreamLiquidSplits.length > 0) {
-      response.upstreamSplits = response.upstreamSplits.concat(
-        relatedAccounts.upstreamLiquidSplits.map((gqlLiquidSplit) =>
-          formatGqlSplit(gqlLiquidSplit.split),
-        ),
-      )
-    }
+  // What the account can collect from a related contract is its share of
+  // that contract's balance in the tokens it has earned from it before.
+  const { related, addresses } = relatedFromRelations(
+    result.relations,
+    account.address,
+    account.chainId,
+    (contract) => Object.keys(account.contractEarnings[contract] ?? {}),
+  )
+  Object.assign(response, related)
+  response.account = { ...account, ...addresses }
 
-    response.controllingSplits =
-      relatedAccounts.controllingSplits?.map((split) =>
-        formatGqlSplit(split),
-      ) ?? []
-    response.pendingControlSplits =
-      relatedAccounts.pendingControlSplits?.map((split) =>
-        formatGqlSplit(split),
-      ) ?? []
-    response.ownedSwappers =
-      relatedAccounts.ownedSwappers?.map((swapper) =>
-        formatGqlSwapper(swapper),
-      ) ?? []
-    response.ownedPassThroughWallets =
-      relatedAccounts.ownedPassThroughWallets?.map((passThroughWallet) =>
-        formatGqlPassThroughWallet(passThroughWallet),
-      ) ?? []
-
-    response.account = formatFullGqlAccount(
-      result.account,
-      response.upstreamSplits,
-      response.upstreamVesting,
-      response.upstreamWaterfalls,
-      response.upstreamLiquidSplits,
-      response.upstreamSwappers,
-      response.upstreamPassThroughWallets,
-      relatedAccounts.controllingSplits,
-      relatedAccounts.pendingControlSplits,
-      relatedAccounts.ownedSwappers,
-      relatedAccounts.ownedPassThroughWallets,
-    )
-
-    const allPassThroughWallets = [...relatedAccounts.ownedPassThroughWallets]
-    if (result.account.__typename === 'PassThroughWallet') {
-      allPassThroughWallets.push(result.account)
-    }
-
-    if (result.account.__typename === 'LiquidSplit') {
-      // Not really an upstream split, but it's just used for loading. Should probably update that name. Maybe related splits?
-      response.upstreamSplits.push(formatGqlSplit(result.account.split))
-    } else if (result.account.__typename === 'WaterfallModule') {
-      result.account.tranches.map((gqlWaterfallTranche) => {
-        if (gqlWaterfallTranche.recipient.__typename === 'Split') {
-          response.upstreamSplits = response.upstreamSplits ?? []
-          response.upstreamSplits.push(
-            formatGqlSplit(gqlWaterfallTranche.recipient),
-          )
-        }
-      })
-    }
-
-    if (allPassThroughWallets.length > 0) {
-      allPassThroughWallets.map((gqlPassThroughWallet) => {
-        if (gqlPassThroughWallet.passThroughAccount.__typename === 'Split') {
-          response.upstreamSplits = response.upstreamSplits ?? []
-          response.upstreamSplits.push(
-            formatGqlSplit(gqlPassThroughWallet.passThroughAccount),
-          )
-          gqlPassThroughWallet.passThroughAccount.recipients.map(
-            (gqlRecipient) => {
-              if (gqlRecipient.account.__typename === 'Swapper') {
-                response.upstreamSwappers = response.upstreamSwappers ?? []
-                response.upstreamSwappers.push(
-                  formatGqlSwapper(gqlRecipient.account),
-                )
-              }
-            },
-          )
+  // A diversifier is a wallet in front of a split whose recipients are
+  // swappers. Its page shows all three layers, so the split and the swappers
+  // are part of what it loads.
+  if (result.account.__typename === 'PassThroughWallet') {
+    const passThroughAccount = result.account.passThroughAccount
+    if (passThroughAccount.__typename === 'Split') {
+      response.upstreamSplits = [
+        ...(response.upstreamSplits ?? []),
+        formatGqlSplit(passThroughAccount),
+      ]
+      passThroughAccount.recipients.map((gqlRecipient) => {
+        if (gqlRecipient.account.__typename === 'Swapper') {
+          response.upstreamSwappers = [
+            ...(response.upstreamSwappers ?? []),
+            formatGqlSwapper(gqlRecipient.account),
+          ]
         }
       })
     }

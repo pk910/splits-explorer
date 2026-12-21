@@ -9,8 +9,8 @@ import {
   formatBalances,
   formatTokenBalances,
 } from '~/subgraph/token'
-import { DistributeDirection, IRecipient, ISplit } from '~/types'
-import { GqlRecipient, GqlSplit } from '~/types/gqlTypes'
+import { DistributeDirection, IBalance, IRecipient, ISplit } from '~/types'
+import { GqlRecipient, GqlRecipientAmount, GqlSplit } from '~/types/gqlTypes'
 import { getAddress } from '~/utils/addresses'
 import { getBigNumberFromPercent } from '~/utils/numbers'
 import {
@@ -25,6 +25,7 @@ export const RECIPIENT_FIELDS_FRAGMENT = gql`
     id
     ownership
     idx
+    accountType
   }
 `
 
@@ -60,6 +61,12 @@ export const SPLIT_FIELDS_FRAGMENT = gql`
       id
     }
     recipientsUnknown
+    recipientAmounts {
+      recipient
+      token
+      earned
+      withdrawn
+    }
   }
 
   ${RECIPIENT_FIELDS_FRAGMENT}
@@ -114,8 +121,29 @@ const formatGqlRecipient: (arg0: GqlRecipient) => IRecipient = (
   return {
     address: getAddress(accountId),
     ownership: parseInt(gqlRecipient.ownership),
+    type: gqlRecipient.accountType,
   }
 }
+
+// What each recipient earned, per token, from the amounts a split carries
+// about its recipients.
+export const formatRecipientEarnings = (
+  amounts: GqlRecipientAmount[] | null | undefined,
+): { [recipient: string]: IBalance } =>
+  (amounts ?? []).reduce(
+    (earnings, amount) => {
+      const recipient = getAddress(amount.recipient)
+      const earned = BigInt(amount.earned)
+      if (earned > 0n) {
+        earnings[recipient] = {
+          ...earnings[recipient],
+          [getAddress(amount.token)]: earned,
+        }
+      }
+      return earnings
+    },
+    {} as { [recipient: string]: IBalance },
+  )
 
 export const formatGqlSplit: (arg0: GqlSplit) => ISplit = (gqlSplit) => {
   const recipients = gqlSplit.recipients
@@ -181,5 +209,6 @@ export const formatGqlSplit: (arg0: GqlSplit) => ISplit = (gqlSplit) => {
     contractEarnings: formatGqlContractEarnings(gqlSplit.contractEarnings),
     warehouseWithdrawConfig: gqlSplit.warehouseWithdrawConfig,
     ...(gqlSplit.recipientsUnknown && { recipientsUnknown: true }),
+    recipientEarnings: formatRecipientEarnings(gqlSplit.recipientAmounts),
   }
 }

@@ -12,15 +12,25 @@ import SplitsAvatar from '~/components/SplitsAvatar'
 import Tooltip from '~/components/Tooltip'
 import { SupportedChainId } from '~/constants/chains'
 import { PERCENTAGE_SCALE, SPONSORSHIP_THRESHOLD } from '~/constants/splits'
-import { useAppSelector } from '~/hooks/redux'
+import { useAppDispatch, useAppSelector } from '~/hooks/redux'
 import useParseTokens from '~/hooks/useParseTokens'
-import { selectAccount, selectWeb3ConnectedAddress } from '~/store/splitsSlice'
+import {
+  selectAccount,
+  selectWeb3ConnectedAddress,
+  splitsActions,
+} from '~/store/splitsSlice'
+import { loadAccount } from '~/subgraph'
 import { IAddress } from '~/types'
 import { validateLiquidSplit, validateSplit } from '~/utils/account'
 import { copyToClipboard } from '~/utils/copyToClipboard'
 import { displayNFTCount, displayPercentage } from '~/utils/display'
+import { captureException } from '~/utils/errors'
 import { displayUsdTotal } from '~/utils/pricing'
-import { sortRecipients, isSponsorshipAddress } from '~/utils/splits'
+import {
+  sortRecipients,
+  isSplitType,
+  isSponsorshipAddress,
+} from '~/utils/splits'
 
 export default function RecipientPreview({
   splitId,
@@ -53,14 +63,35 @@ export default function RecipientPreview({
     liquidSplit?.totalOwnership ??
     Number(PERCENTAGE_SCALE)
 
-  const recipientAccount = useAppSelector((state) =>
-    selectAccount(state, recipientAddress, chainId),
+  // What the list shows about a recipient is in the contract's own data:
+  // its kind and what it has earned here. The recipient's account is read only if it is a split and
+  // the visitor opens it.
+  const recipient = (split?.recipients ?? liquidSplit?.holders ?? []).find(
+    ({ address }) => address === recipientAddress,
   )
-  const recipientSplit = validateSplit(recipientAccount)
+  const isRecipientSplit = isSplitType(recipient?.type ?? undefined)
+  const earned =
+    (split ?? liquidSplit)?.recipientEarnings?.[recipientAddress] ?? {}
+
+  const dispatch = useAppDispatch()
+  const recipientSplit = validateSplit(
+    useAppSelector((state) => selectAccount(state, recipientAddress, chainId)),
+  )
 
   const [isExpanded, setIsExpanded] = useState<boolean>(false)
 
   useEffect(() => setIsExpanded(false), [recipientAddress])
+
+  const toggleExpanded = () => {
+    if (!isExpanded && !recipientSplit) {
+      loadAccount(recipientAddress, chainId)
+        .then((loaded) => {
+          if (loaded) dispatch(splitsActions.loadAccounts([loaded]))
+        })
+        .catch(captureException)
+    }
+    setIsExpanded(!isExpanded)
+  }
 
   return (
     <div className={`mt-4`}>
@@ -69,14 +100,14 @@ export default function RecipientPreview({
           className={`group col-span-4 flex flex-grow items-center space-x-2`}
         >
           <div className={`flex-0 flex self-center`}>
-            {recipientSplit ? (
+            {isRecipientSplit ? (
               <button
                 className={`${
                   isExpanded
                     ? `text-black dark:text-white`
                     : `text-gray-400 hover:text-black dark:text-gray-500 dark:hover:text-white`
                 } pr-0.5 transition focus:outline-none`}
-                onClick={() => setIsExpanded(!isExpanded)}
+                onClick={toggleExpanded}
               >
                 {isExpanded ? (
                   <ChevronDownIcon className="h-4 w-4" />
@@ -85,7 +116,11 @@ export default function RecipientPreview({
                 )}
               </button>
             ) : (
-              <SplitsAvatar address={recipientAddress} size={20} />
+              <SplitsAvatar
+                address={recipientAddress}
+                size={20}
+                fallbackType={recipient?.type ?? undefined}
+              />
             )}
           </div>
           <div>
@@ -101,14 +136,17 @@ export default function RecipientPreview({
                   {displayNFTCount(recipientOwnership)}
                 </div>
               )}
-              {recipientSplit && (
+              {isRecipientSplit && (
                 <button
-                  onClick={() => setIsExpanded(!isExpanded)}
+                  onClick={toggleExpanded}
                   className={
                     'flex flex-grow items-center space-x-0.5 truncate whitespace-nowrap text-xs opacity-50 focus:outline-none'
                   }
                 >
-                  ({recipientSplit.recipients.length})
+                  {/* How many recipients it has is known once it is opened. */}
+                  {recipientSplit
+                    ? `(${recipientSplit.recipients.length})`
+                    : ''}
                 </button>
               )}
               <Tooltip content={'Copy address'}>
@@ -128,15 +166,7 @@ export default function RecipientPreview({
           }`}
         >
           {!hideEarnings &&
-            recipientAccount &&
-            displayUsdTotal(
-              parseTokensToCurrency.summary(
-                recipientAccount.contractEarnings[
-                  liquidSplit ? liquidSplit.splitId : splitId
-                ] ?? {},
-                chainId,
-              ),
-            )}
+            displayUsdTotal(parseTokensToCurrency.summary(earned, chainId))}
         </div>
         <div
           className={`col-span-2 flex items-center justify-self-end ${
