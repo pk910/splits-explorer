@@ -132,6 +132,9 @@ message Directory {
   // Generation of the large state object (key .../s/{gen}) plus one.
   // Zero means the state lives in the head.
   uint32 large_state = 2;
+  // Number of large state objects ever written for this account. The next
+  // one gets this number as its generation, so a key is never reused.
+  uint32 state_generations = 3;
 }
 
 // ---------------------------------------------------------------------------

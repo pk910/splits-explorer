@@ -1,0 +1,49 @@
+// Journal records of the SPX format, version 1.
+//
+// A journal object (container kind 3, key v1/{chainId}/j/{batch}) holds the
+// object writes of one batch in stream 6: first one JournalHeader record,
+// then one JournalMutation record per write, in the order they are applied.
+syntax = "proto3";
+
+package spx.v1;
+
+option go_package = "github.com/pk910/splits-explorer/spxpb";
+
+message JournalHeader {
+  uint64 chain_id = 1;
+  // Batch number, counted from 1 per chain.
+  uint64 batch = 2;
+  // First and last block of the batch's range.
+  uint64 from_block = 3;
+  uint64 to_block = 4;
+  // Number of JournalMutation records that follow.
+  uint32 mutations = 5;
+}
+
+// CacheClass selects the Cache-Control value an object is written with
+// (architecture.md 8.3).
+enum CacheClass {
+  CACHE_CLASS_UNSPECIFIED = 0;
+  // Written once: sealed chunks, large state objects, journals.
+  CACHE_CLASS_IMMUTABLE = 1;
+  // Rewritten: heads, registries, manifest.
+  CACHE_CLASS_HEAD = 2;
+  CACHE_CLASS_CURSOR = 3;
+}
+
+message JournalMutation {
+  enum Op {
+    OP_UNSPECIFIED = 0;
+    // Append the frames in data to the object at key.
+    OP_APPEND = 1;
+    // Replace the object at key with data.
+    OP_REPLACE = 2;
+  }
+
+  Op op = 1;
+  string key = 2;
+  bytes data = 3;
+  CacheClass cache = 4;
+  // The object is readable without credentials (written with public-read).
+  bool public = 5;
+}
