@@ -124,6 +124,7 @@ export default defineConfig([
     // stopping early. Loops are the plain way to write that.
     files: [
       'src/spx/**/*.ts',
+      'src/data/**/*.ts',
       'src/gql/resolvers/loaders/*.ts',
       'src/**/*.test.ts',
     ],
