@@ -20,7 +20,7 @@ import { SplitV2AbiETH, ZERO } from '~/constants/splits'
 import { useAppDispatch, useAppSelector } from '~/hooks/redux'
 import { eventsActions } from '~/store/eventsSlice'
 import {
-  fetchAccountsById,
+  fetchAccountsById as fetchAccountsByIdFromStore,
   receivePassThroughWalletTokens,
   receiveSwapperTokens,
   splitsActions,
@@ -35,6 +35,26 @@ import { getAddress } from '~/utils/addresses'
 import { safeDecodeEventLog } from '~/utils/events'
 import { getNumberFromBigNumber } from '~/utils/numbers'
 import { unwrapToken } from '~/utils/tokens'
+
+import type { AppDispatch } from '~/store/store'
+
+// A live event refreshes an account only if that account is the one on
+// screen. An event on any other contract would otherwise load that
+// contract's data, which nobody is looking at.
+const isOnScreen = (address: string): boolean =>
+  typeof window !== 'undefined' &&
+  window.location.pathname
+    .toLowerCase()
+    .startsWith(`/accounts/${address.toLowerCase()}/`)
+
+const fetchAccountsById =
+  (data: Parameters<typeof fetchAccountsByIdFromStore>[0]) =>
+  (dispatch: AppDispatch) => {
+    const accounts = data.accounts.filter(({ address }) => isOnScreen(address))
+    if (accounts.length > 0) {
+      dispatch(fetchAccountsByIdFromStore({ ...data, accounts }))
+    }
+  }
 
 export function useEventHandlers(): {
   handleUpdateSplit: (event: Log) => void
