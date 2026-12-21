@@ -334,7 +334,14 @@ func checkEmbedding(
 		if upstream := event.GetUpstreamEvent(); upstream != nil {
 			stored, ok := top[upstream.ID()]
 			require.True(t, ok, "upstream of %s is not stored", id)
-			assert.True(t, proto.Equal(bare(stored, rows[upstream.ID()].Account), upstream),
+
+			// The copy of an upstream event keeps the id of its own
+			// upstream event (the two events of RecoverNonWaterfallFunds
+			// name each other).
+			want := bare(stored, rows[upstream.ID()].Account)
+			want.UpstreamRawId = stored.UpstreamID()
+
+			assert.True(t, proto.Equal(want, upstream),
 				"upstream copy in %s differs from the entry", id)
 		}
 	}

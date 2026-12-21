@@ -1,0 +1,226 @@
+{
+ "description": "Waterfall on Base: a module without a non-waterfall recipient; a non-waterfall token is recovered twice to a tranche recipient.",
+ "chain": "base",
+ "chainId": 8453,
+ "features": [
+  "swapper",
+  "splits-v2",
+  "splits-v2-1",
+  "splits-v2-2"
+ ],
+ "contracts": {
+  "ChainlinkOracleFactory": "0xd28182c2e11519ad081e7fa9da711274b7096098",
+  "DiversifierFactory": "0x1f3f5c7342ae19e2b35b657864106f227201ef8a",
+  "LiquidSplitFactory": "0xdecd8b99b7f763e16141450daa5ea414b7994831",
+  "PassThroughWalletFactory": "0x52d6838957ec268cc5b50f17f9b490cbab0a9e40",
+  "PullSplitFactory": "0x80f1b766817d04870f115febbccadf8dbf75e017",
+  "PullSplitFactoryV2o1": "0x5cba88d55cec83cad5a105ad40c8c9af20be21d1",
+  "PullSplitFactoryV2o2": "0x6b9118074ab15142d7524e8c4ea8f62a3bdb98f1",
+  "PushSplitFactory": "0xadc87646f736d6a82e9a6539cddc488b2aa07f38",
+  "PushSplitFactoryV2o1": "0xdc6259e13ec0621e6f19026b2e49d846525548ed",
+  "PushSplitFactoryV2o2": "0x8e8eb0cc6ae34a38b67d5cf91aca38f60bc3ecf4",
+  "Recoup": "0xcbb386b801ec72a5ab02aeb723decd12f96ede41",
+  "SplitMain": "0x2ed6c4b5da6378c7897ac67ba9e43102feb694ee",
+  "SplitsWarehouse": "0x8fb66f38cf86a3d5e8768f8f1754a24a6c661fb8",
+  "SwapperFactory": "0xa244bbe019cf1ba177ee5a532250be2663fb55ca",
+  "UniV3OracleFactory": "0x074827e8bd77b0a66c6008a51af9bd1f33105caf",
+  "VestingModuleFactory": "0x0a2841630f198745a55c4dab3fe98f77271949e5",
+  "WaterfallModuleFactory": "0x4df01754ebd055498c8087b1e9a5c7a9ad19b0f6"
+ },
+ "tracked": {},
+ "logs": [
+  {
+   "address": "0x4df01754ebd055498c8087b1e9a5c7a9ad19b0f6",
+   "topics": [
+    "0x6635ce7d85f7e44a7facfeeb661a5755a272a05c09c5e65e329e652773c1b40a",
+    "0x000000000000000000000000cd66886379078ab36a36a6c5aeb6cf0ade69c5cc"
+   ],
+   "data": "0x0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000dead000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000002000000000000000000000000cb43078c32423f5348cab5885911c3b5fae217f9000000000000000000000000000000000000000000000000000000000000dead000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000021e19e0c9bab2400000",
+   "blockNumber": 26950496,
+   "timestamp": 1740690339,
+   "transactionHash": "0xc8f8cd719f489ff8a76dbadce87f5cacc4520b3830285c0b95dd726de34d49b0",
+   "transactionIndex": 91,
+   "logIndex": 275
+  },
+  {
+   "address": "0xcd66886379078ab36a36a6c5aeb6cf0ade69c5cc",
+   "topics": [
+    "0x80748ca17d5f664f0ed41aa81748479a609da41a9e0c8945933ea89e77fe9761"
+   ],
+   "data": "0x0000000000000000000000005a34646b860485f012435e2486edb375615d1c7b000000000000000000000000000000000000000000000000000000000000dead0000000000000000000000000000000000000000000012a484888b04c20f3aea",
+   "blockNumber": 26952898,
+   "timestamp": 1740695143,
+   "transactionHash": "0x3b11c3bd93ee0869c6181cd1595453cbac539c6c3cbc71c684a33ec77624fbe0",
+   "transactionIndex": 89,
+   "logIndex": 229
+  },
+  {
+   "address": "0xcd66886379078ab36a36a6c5aeb6cf0ade69c5cc",
+   "topics": [
+    "0x80748ca17d5f664f0ed41aa81748479a609da41a9e0c8945933ea89e77fe9761"
+   ],
+   "data": "0x0000000000000000000000005a34646b860485f012435e2486edb375615d1c7b000000000000000000000000000000000000000000000000000000000000dead0000000000000000000000000000000000000000000011071730c18e87fe433a",
+   "blockNumber": 26955752,
+   "timestamp": 1740700851,
+   "transactionHash": "0xadd88a18b9dd12bbcb19a0e05d30810e0c144697991f3b1248c11c674a79d723",
+   "transactionIndex": 22,
+   "logIndex": 40
+  }
+ ],
+ "expect": {
+  "events": [
+   {
+    "id": "add-cwme-0xc8f8cd719f489ff8a76dbadce87f5cacc4520b3830285c0b95dd726de34d49b0-275-0x000000000000000000000000000000000000dead",
+    "type": "waterfallRecipientAddedEvent",
+    "account": "0x000000000000000000000000000000000000dead",
+    "block": 26950496,
+    "timestamp": 1740690339,
+    "logIndex": 275,
+    "upstreamAccount": "0xcd66886379078ab36a36a6c5aeb6cf0ade69c5cc",
+    "upstreamEventId": "cwme-0xc8f8cd719f489ff8a76dbadce87f5cacc4520b3830285c0b95dd726de34d49b0-275",
+    "transaction": "0xc8f8cd719f489ff8a76dbadce87f5cacc4520b3830285c0b95dd726de34d49b0",
+    "data": null
+   },
+   {
+    "id": "add-cwme-0xc8f8cd719f489ff8a76dbadce87f5cacc4520b3830285c0b95dd726de34d49b0-275-0xcb43078c32423f5348cab5885911c3b5fae217f9",
+    "type": "waterfallRecipientAddedEvent",
+    "account": "0xcb43078c32423f5348cab5885911c3b5fae217f9",
+    "block": 26950496,
+    "timestamp": 1740690339,
+    "logIndex": 275,
+    "upstreamAccount": "0xcd66886379078ab36a36a6c5aeb6cf0ade69c5cc",
+    "upstreamEventId": "cwme-0xc8f8cd719f489ff8a76dbadce87f5cacc4520b3830285c0b95dd726de34d49b0-275",
+    "transaction": "0xc8f8cd719f489ff8a76dbadce87f5cacc4520b3830285c0b95dd726de34d49b0",
+    "data": null
+   },
+   {
+    "id": "cwme-0xc8f8cd719f489ff8a76dbadce87f5cacc4520b3830285c0b95dd726de34d49b0-275",
+    "type": "createWaterfallModuleEvent",
+    "account": "0xcd66886379078ab36a36a6c5aeb6cf0ade69c5cc",
+    "block": 26950496,
+    "timestamp": 1740690339,
+    "logIndex": 275,
+    "upstreamAccount": null,
+    "upstreamEventId": null,
+    "transaction": "0xc8f8cd719f489ff8a76dbadce87f5cacc4520b3830285c0b95dd726de34d49b0",
+    "data": null
+   },
+   {
+    "id": "rec-rnwfe-0x3b11c3bd93ee0869c6181cd1595453cbac539c6c3cbc71c684a33ec77624fbe0-229-0x000000000000000000000000000000000000dead",
+    "type": "receiveNonWaterfallFundsEvent",
+    "account": "0x000000000000000000000000000000000000dead",
+    "block": 26952898,
+    "timestamp": 1740695143,
+    "logIndex": 229,
+    "upstreamAccount": "0xcd66886379078ab36a36a6c5aeb6cf0ade69c5cc",
+    "upstreamEventId": "rnwfe-0x3b11c3bd93ee0869c6181cd1595453cbac539c6c3cbc71c684a33ec77624fbe0-229",
+    "transaction": "0x3b11c3bd93ee0869c6181cd1595453cbac539c6c3cbc71c684a33ec77624fbe0",
+    "data": null
+   },
+   {
+    "id": "rnwfe-0x3b11c3bd93ee0869c6181cd1595453cbac539c6c3cbc71c684a33ec77624fbe0-229",
+    "type": "recoverNonWaterfallFundsEvent",
+    "account": "0xcd66886379078ab36a36a6c5aeb6cf0ade69c5cc",
+    "block": 26952898,
+    "timestamp": 1740695143,
+    "logIndex": 229,
+    "upstreamAccount": "0x000000000000000000000000000000000000dead",
+    "upstreamEventId": "rec-rnwfe-0x3b11c3bd93ee0869c6181cd1595453cbac539c6c3cbc71c684a33ec77624fbe0-229-0x000000000000000000000000000000000000dead",
+    "transaction": "0x3b11c3bd93ee0869c6181cd1595453cbac539c6c3cbc71c684a33ec77624fbe0",
+    "data": "{\"amount\":\"88037412755604371356394\",\"nonWaterfallToken\":\"0x5a34646b860485f012435e2486edb375615d1c7b\"}"
+   },
+   {
+    "id": "rec-rnwfe-0xadd88a18b9dd12bbcb19a0e05d30810e0c144697991f3b1248c11c674a79d723-40-0x000000000000000000000000000000000000dead",
+    "type": "receiveNonWaterfallFundsEvent",
+    "account": "0x000000000000000000000000000000000000dead",
+    "block": 26955752,
+    "timestamp": 1740700851,
+    "logIndex": 40,
+    "upstreamAccount": "0xcd66886379078ab36a36a6c5aeb6cf0ade69c5cc",
+    "upstreamEventId": "rnwfe-0xadd88a18b9dd12bbcb19a0e05d30810e0c144697991f3b1248c11c674a79d723-40",
+    "transaction": "0xadd88a18b9dd12bbcb19a0e05d30810e0c144697991f3b1248c11c674a79d723",
+    "data": null
+   },
+   {
+    "id": "rnwfe-0xadd88a18b9dd12bbcb19a0e05d30810e0c144697991f3b1248c11c674a79d723-40",
+    "type": "recoverNonWaterfallFundsEvent",
+    "account": "0xcd66886379078ab36a36a6c5aeb6cf0ade69c5cc",
+    "block": 26955752,
+    "timestamp": 1740700851,
+    "logIndex": 40,
+    "upstreamAccount": "0x000000000000000000000000000000000000dead",
+    "upstreamEventId": "rec-rnwfe-0xadd88a18b9dd12bbcb19a0e05d30810e0c144697991f3b1248c11c674a79d723-40-0x000000000000000000000000000000000000dead",
+    "transaction": "0xadd88a18b9dd12bbcb19a0e05d30810e0c144697991f3b1248c11c674a79d723",
+    "data": "{\"amount\":\"80411028465579601052474\",\"nonWaterfallToken\":\"0x5a34646b860485f012435e2486edb375615d1c7b\"}"
+   }
+  ],
+  "calls": [],
+  "accounts": [
+   {
+    "id": "0xcd66886379078ab36a36a6c5aeb6cf0ade69c5cc",
+    "type": "waterfall",
+    "createdBlock": 26950496,
+    "latestBlock": 26955752,
+    "latestActivity": 1740700851
+   }
+  ],
+  "splits": [],
+  "recipients": [],
+  "amounts": [
+   {
+    "table": "contract_account_earnings",
+    "account": "0x000000000000000000000000000000000000dead",
+    "contract": "0xcd66886379078ab36a36a6c5aeb6cf0ade69c5cc",
+    "token": "0x5a34646b860485f012435e2486edb375615d1c7b",
+    "amount": "168448441221183972408868"
+   },
+   {
+    "table": "contract_account_withdrawals",
+    "account": "0x000000000000000000000000000000000000dead",
+    "contract": "0xcd66886379078ab36a36a6c5aeb6cf0ade69c5cc",
+    "token": "0x5a34646b860485f012435e2486edb375615d1c7b",
+    "amount": "168448441221183972408868"
+   },
+   {
+    "table": "token_distributions",
+    "account": "0xcd66886379078ab36a36a6c5aeb6cf0ade69c5cc",
+    "contract": null,
+    "token": "0x5a34646b860485f012435e2486edb375615d1c7b",
+    "amount": "168448441221183972408868"
+   }
+  ],
+  "withdrawConfigs": [],
+  "waterfalls": [
+   {
+    "id": "0xcd66886379078ab36a36a6c5aeb6cf0ade69c5cc",
+    "block": 26950496,
+    "parent": null,
+    "token": "0x0000000000000000000000000000000000000000",
+    "totalClaimedAmount": "0",
+    "nonWaterfallRecipient": "0x000000000000000000000000000000000000dead"
+   }
+  ],
+  "tranches": [
+   {
+    "id": "0xcd66886379078ab36a36a6c5aeb6cf0ade69c5cc-0",
+    "account": "0xcd66886379078ab36a36a6c5aeb6cf0ade69c5cc",
+    "block": 26950496,
+    "startAmount": "0",
+    "size": "10000000000000000000000",
+    "claimedAmount": "0",
+    "recipient": "0xcb43078c32423f5348cab5885911c3b5fae217f9"
+   },
+   {
+    "id": "0xcd66886379078ab36a36a6c5aeb6cf0ade69c5cc-1",
+    "account": "0xcd66886379078ab36a36a6c5aeb6cf0ade69c5cc",
+    "block": 26950496,
+    "startAmount": "10000000000000000000000",
+    "size": null,
+    "claimedAmount": "0",
+    "recipient": "0x000000000000000000000000000000000000dead"
+   }
+  ],
+  "vestingModules": [],
+  "vestingStreams": []
+ }
+}

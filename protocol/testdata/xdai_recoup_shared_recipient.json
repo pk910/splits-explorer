@@ -1,0 +1,133 @@
+{
+ "description": "Recoup on Gnosis: a waterfall whose two tranches and non-waterfall recipient are the same address (one waterfallRecipientAddedEvent for two tranches).",
+ "chain": "xdai",
+ "chainId": 100,
+ "features": [
+  "splits-v2",
+  "splits-v2-1",
+  "splits-v2-2"
+ ],
+ "contracts": {
+  "LiquidSplitFactory": "0xdecd8b99b7f763e16141450daa5ea414b7994831",
+  "PullSplitFactory": "0x80f1b766817d04870f115febbccadf8dbf75e017",
+  "PullSplitFactoryV2o1": "0x5cba88d55cec83cad5a105ad40c8c9af20be21d1",
+  "PullSplitFactoryV2o2": "0x6b9118074ab15142d7524e8c4ea8f62a3bdb98f1",
+  "PushSplitFactory": "0xadc87646f736d6a82e9a6539cddc488b2aa07f38",
+  "PushSplitFactoryV2o1": "0xdc6259e13ec0621e6f19026b2e49d846525548ed",
+  "PushSplitFactoryV2o2": "0x8e8eb0cc6ae34a38b67d5cf91aca38f60bc3ecf4",
+  "Recoup": "0xcbb386b801ec72a5ab02aeb723decd12f96ede41",
+  "SplitMain": "0x2ed6c4b5da6378c7897ac67ba9e43102feb694ee",
+  "SplitsWarehouse": "0x8fb66f38cf86a3d5e8768f8f1754a24a6c661fb8",
+  "VestingModuleFactory": "0x0a2841630f198745a55c4dab3fe98f77271949e5",
+  "WaterfallModuleFactory": "0x4df01754ebd055498c8087b1e9a5c7a9ad19b0f6"
+ },
+ "tracked": {},
+ "logs": [
+  {
+   "address": "0x4df01754ebd055498c8087b1e9a5c7a9ad19b0f6",
+   "topics": [
+    "0x6635ce7d85f7e44a7facfeeb661a5755a272a05c09c5e65e329e652773c1b40a",
+    "0x0000000000000000000000008904d1fbfc9c88792aaae8f452ac57e1ba2130fc"
+   ],
+   "data": "0x0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000c6b82ba149cfa113f8f48d5e3b1f78e933e16dfd000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000002000000000000000000000000c6b82ba149cfa113f8f48d5e3b1f78e933e16dfd000000000000000000000000c6b82ba149cfa113f8f48d5e3b1f78e933e16dfd0000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000002386f26fc10000",
+   "blockNumber": 30064724,
+   "timestamp": 1695209030,
+   "transactionHash": "0x9bf4c4d63ee1492fef7de84e45758ff0ad7ffe050d2d42fcd80b8918a5d6a3dd",
+   "transactionIndex": 2,
+   "logIndex": 5
+  },
+  {
+   "address": "0xcbb386b801ec72a5ab02aeb723decd12f96ede41",
+   "topics": [
+    "0x26a0b6cb77fea0d98e5c1b484d8945ab54f0fd8b2dce87666a63fa401a1c57b2"
+   ],
+   "data": "0x0000000000000000000000008904d1fbfc9c88792aaae8f452ac57e1ba2130fc",
+   "blockNumber": 30064724,
+   "timestamp": 1695209030,
+   "transactionHash": "0x9bf4c4d63ee1492fef7de84e45758ff0ad7ffe050d2d42fcd80b8918a5d6a3dd",
+   "transactionIndex": 2,
+   "logIndex": 6
+  }
+ ],
+ "expect": {
+  "events": [
+   {
+    "id": "add-cwme-0x9bf4c4d63ee1492fef7de84e45758ff0ad7ffe050d2d42fcd80b8918a5d6a3dd-5-0xc6b82ba149cfa113f8f48d5e3b1f78e933e16dfd",
+    "type": "waterfallRecipientAddedEvent",
+    "account": "0xc6b82ba149cfa113f8f48d5e3b1f78e933e16dfd",
+    "block": 30064724,
+    "timestamp": 1695209030,
+    "logIndex": 5,
+    "upstreamAccount": "0x8904d1fbfc9c88792aaae8f452ac57e1ba2130fc",
+    "upstreamEventId": "cwme-0x9bf4c4d63ee1492fef7de84e45758ff0ad7ffe050d2d42fcd80b8918a5d6a3dd-5",
+    "transaction": "0x9bf4c4d63ee1492fef7de84e45758ff0ad7ffe050d2d42fcd80b8918a5d6a3dd",
+    "data": null
+   },
+   {
+    "id": "cwme-0x9bf4c4d63ee1492fef7de84e45758ff0ad7ffe050d2d42fcd80b8918a5d6a3dd-5",
+    "type": "createWaterfallModuleEvent",
+    "account": "0x8904d1fbfc9c88792aaae8f452ac57e1ba2130fc",
+    "block": 30064724,
+    "timestamp": 1695209030,
+    "logIndex": 5,
+    "upstreamAccount": null,
+    "upstreamEventId": null,
+    "transaction": "0x9bf4c4d63ee1492fef7de84e45758ff0ad7ffe050d2d42fcd80b8918a5d6a3dd",
+    "data": null
+   }
+  ],
+  "calls": [],
+  "accounts": [
+   {
+    "id": "0x8904d1fbfc9c88792aaae8f452ac57e1ba2130fc",
+    "type": "waterfall",
+    "createdBlock": 30064724,
+    "latestBlock": 30064724,
+    "latestActivity": 1695209030
+   },
+   {
+    "id": "0xc6b82ba149cfa113f8f48d5e3b1f78e933e16dfd",
+    "type": "user",
+    "createdBlock": 30064724,
+    "latestBlock": 30064724,
+    "latestActivity": 1695209030
+   }
+  ],
+  "splits": [],
+  "recipients": [],
+  "amounts": [],
+  "withdrawConfigs": [],
+  "waterfalls": [
+   {
+    "id": "0x8904d1fbfc9c88792aaae8f452ac57e1ba2130fc",
+    "block": 30064724,
+    "parent": "recoup",
+    "token": "0x0000000000000000000000000000000000000000",
+    "totalClaimedAmount": "0",
+    "nonWaterfallRecipient": "0xc6b82ba149cfa113f8f48d5e3b1f78e933e16dfd"
+   }
+  ],
+  "tranches": [
+   {
+    "id": "0x8904d1fbfc9c88792aaae8f452ac57e1ba2130fc-0",
+    "account": "0x8904d1fbfc9c88792aaae8f452ac57e1ba2130fc",
+    "block": 30064724,
+    "startAmount": "0",
+    "size": "10000000000000000",
+    "claimedAmount": "0",
+    "recipient": "0xc6b82ba149cfa113f8f48d5e3b1f78e933e16dfd"
+   },
+   {
+    "id": "0x8904d1fbfc9c88792aaae8f452ac57e1ba2130fc-1",
+    "account": "0x8904d1fbfc9c88792aaae8f452ac57e1ba2130fc",
+    "block": 30064724,
+    "startAmount": "10000000000000000",
+    "size": null,
+    "claimedAmount": "0",
+    "recipient": "0xc6b82ba149cfa113f8f48d5e3b1f78e933e16dfd"
+   }
+  ],
+  "vestingModules": [],
+  "vestingStreams": []
+ }
+}
