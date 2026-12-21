@@ -8,10 +8,12 @@ import (
 
 	"github.com/sirupsen/logrus"
 
+	"github.com/pk910/splits-explorer/indexer/catalog"
 	"github.com/pk910/splits-explorer/indexer/chain"
-	"github.com/pk910/splits-explorer/indexer/feed"
+	"github.com/pk910/splits-explorer/indexer/files"
 	"github.com/pk910/splits-explorer/indexer/journal"
-	"github.com/pk910/splits-explorer/indexer/registry"
+	"github.com/pk910/splits-explorer/indexer/ledger"
+	"github.com/pk910/splits-explorer/indexer/status"
 )
 
 // outcome is what one pass of a chain's loop achieved.
@@ -37,19 +39,24 @@ type runner struct {
 	// ready is false until the state below has been read from the store,
 	// and again after any failure: a failed commit may have left a journal
 	// behind that must be applied before anything is computed, and a
-	// dropped batch may have changed the registry in memory.
+	// dropped batch may have changed the catalog and the feed in memory.
 	ready bool
 	// next is the first block that is not indexed yet.
 	next uint64
-	// batch is the number of the last committed batch.
-	batch uint64
+	// cursor is the chain's cursor as the store holds it; without one it
+	// is the zero cursor.
+	cursor status.Cursor
 	// cursorBehind is true if the stored cursor is behind next-1 because
 	// empty ranges were passed without writing it.
 	cursorBehind bool
 	// cursorWritten is when the cursor was last written by this runner.
 	cursorWritten time.Time
-	registry      *registry.Registry
-	tracked       *Tracked
+	// logLimit, if not zero, replaces Config.MaxBatchLogs: a batch whose
+	// files did not fit a journal is computed again from fewer logs.
+	logLimit int
+	catalog  *catalog.Catalog
+	tracked  *Tracked
+	feed     *ledger.Feed
 }
 
 func newRunner(svc *service, c Chain) *runner {
@@ -61,16 +68,29 @@ func newRunner(svc *service, c Chain) *runner {
 	}
 }
 
-func (r *runner) cursors() Cursors {
-	return Cursors{BlockTimes: r.chain.BlockTimes}
+func (r *runner) journalOptions() journal.Options {
+	return journal.Options{Concurrency: r.svc.cfg.WriteConcurrency}
 }
 
-func (r *runner) journalOptions() journal.Options {
-	return journal.Options{
-		Cursors:     r.cursors(),
-		Concurrency: r.svc.cfg.WriteConcurrency,
-		Now:         r.svc.now,
+// report tells the publisher of the status where the chain stands. feed is
+// the chain's feed file if it was read or written, otherwise nil.
+func (r *runner) report(ctx context.Context, read bool, feed []byte) error {
+	var view *feedView
+
+	if read || feed != nil {
+		var err error
+		if view, err = newFeedView(ctx, r.chain.Info.ID, feed); err != nil {
+			return err
+		}
 	}
+
+	r.svc.publisher.report(status.Chain{
+		ID: r.chain.Info.ID, Name: r.chain.Info.Name,
+		Block: r.cursor.Block, BlockTime: r.cursor.BlockTime,
+		CommitTime: r.cursor.Time, Frozen: r.cursor.Frozen,
+	}, view)
+
+	return nil
 }
 
 // sleep waits for d or until ctx is cancelled.
@@ -180,64 +200,123 @@ func (r *runner) shutdown(ctx context.Context) {
 
 // load brings the runner's state in line with the store: it completes a
 // batch that was committed but not applied, reads the cursor and loads the
-// registry.
+// catalog and the feed.
 func (r *runner) load(ctx context.Context) (frozen bool, err error) {
-	recovery, err := journal.Recover(ctx, r.svc.store, r.chain.Info.ID, r.journalOptions())
+	id := r.chain.Info.ID
+
+	if err := reconcile(ctx, r.svc.store, id); err != nil {
+		return false, err
+	}
+
+	recovery, err := journal.Recover(ctx, r.svc.store, id, r.journalOptions())
 	if err != nil {
 		return false, err
 	}
 
-	if recovery.Applied {
+	if recovery.Applied != nil {
 		r.log.WithFields(logrus.Fields{
-			"batch": recovery.Cursor.Batch, "block": recovery.Cursor.Block,
+			"batch": recovery.Applied.Number, "block": recovery.Applied.ToBlock,
 		}).Warn("applied a batch that was committed before the last stop")
 	}
 
-	if recovery.Cursor.Frozen {
-		return true, nil
+	r.cursor = status.Cursor{}
+	r.next = r.chain.StartBlock
+
+	if recovery.Cursor != nil {
+		r.cursor = *recovery.Cursor
+		r.next = r.cursor.Block + 1
 	}
 
-	if recovery.HasCursor {
-		r.next = recovery.Cursor.Block + 1
-	} else {
-		r.next = r.chain.StartBlock
-		r.log.WithField("block", r.next).Warn("the store has no cursor, indexing from the start block")
-	}
-
-	r.batch = recovery.Cursor.Batch
-	r.cursorBehind = false
-
-	r.registry, err = registry.Load(ctx, r.svc.store, r.chain.Info.ID, 0)
+	feed, _, err := r.svc.reader.Read(ctx, files.FeedKey(id))
 	if err != nil {
 		return false, err
 	}
 
-	r.tracked = NewTracked(r.registry)
+	if recovery.Cursor != nil {
+		if err := r.report(ctx, true, feed); err != nil {
+			return false, err
+		}
+	}
+
+	if r.cursor.Frozen {
+		return true, nil
+	}
+
+	if recovery.Cursor == nil {
+		r.log.WithField("block", r.next).Warn("the store has no cursor, indexing from the start block")
+	}
+
+	r.cursorBehind = false
+
+	if r.catalog, err = catalog.Load(ctx, r.svc.reader, id, r.cursor.Catalog); err != nil {
+		return false, err
+	}
+
+	if r.feed, err = ledger.LoadFeed(ctx, r.svc.reader, id); err != nil {
+		return false, err
+	}
+
+	r.tracked = NewTracked(r.catalog)
 	r.ready = true
 
 	r.log.WithFields(logrus.Fields{
-		"next_block": r.next, "batch": r.batch,
-		"contracts": r.registry.ContractCount(), "followed": r.tracked.Len(),
-		"tokens": r.registry.TokenCount(),
+		"next_block": r.next, "batch": r.cursor.Batch, "followed": r.tracked.Len(),
+		"contract_chunks": r.cursor.Catalog.ContractChunks,
+		"token_chunks":    r.cursor.Catalog.TokenChunks,
 	}).Info("chain loaded")
 
 	return false, nil
 }
 
+// blockTime returns the time of the last block of a range: that of a log in
+// it, that of the cursor if it stands there already, or what the chain says.
+func (r *runner) blockTime(ctx context.Context, block uint64, logs []chain.Log) (uint64, error) {
+	if n := len(logs); n > 0 && logs[n-1].Block == block {
+		return logs[n-1].Timestamp, nil
+	}
+
+	if r.cursor.Block == block && r.cursor.BlockTime != 0 {
+		return r.cursor.BlockTime, nil
+	}
+
+	if r.chain.BlockTimes == nil {
+		return 0, nil
+	}
+
+	return r.chain.BlockTimes.BlockTime(ctx, block)
+}
+
+// cursorAt returns the cursor of the chain once it stands at block, the
+// last block of batch number.
+func (r *runner) cursorAt(ctx context.Context, block, number uint64, logs []chain.Log) (*status.Cursor, error) {
+	blockTime, err := r.blockTime(ctx, block, logs)
+	if err != nil {
+		return nil, err
+	}
+
+	return &status.Cursor{
+		Block: block, BlockTime: blockTime, Batch: number,
+		Time: uint64(r.svc.now().Unix()), Catalog: r.catalog.Size(),
+	}, nil
+}
+
 // writeCursor stores the runner's position without a journal: the way empty
 // ranges are recorded.
 func (r *runner) writeCursor(ctx context.Context) error {
-	now := r.svc.now()
-	pos := journal.Position{Block: r.next - 1, Batch: r.batch}
-
-	if err := r.cursors().Write(ctx, r.svc.store, r.chain.Info.ID, pos, now.UTC()); err != nil {
+	cursor, err := r.cursorAt(ctx, r.next-1, r.cursor.Batch, nil)
+	if err != nil {
 		return err
 	}
 
-	r.cursorBehind = false
-	r.cursorWritten = now
+	if err := journal.WriteCursor(ctx, r.svc.store, r.chain.Info.ID, cursor); err != nil {
+		return err
+	}
 
-	return nil
+	r.cursor = *cursor
+	r.cursorBehind = false
+	r.cursorWritten = r.svc.now()
+
+	return r.report(ctx, false, nil)
 }
 
 // writeCursorIfDue stores the cursor if empty ranges moved it and the last
@@ -363,25 +442,30 @@ func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 	}
 
 	fetched := len(logs)
-	logs, to = cutAtBlock(logs, to, r.svc.cfg.MaxBatchLogs)
+
+	limit := r.svc.cfg.MaxBatchLogs
+	if r.logLimit > 0 {
+		limit = r.logLimit
+	}
+
+	logs, to = cutAtBlock(logs, to, limit)
 
 	txn := NewTxn(r.log, TxnParams{
-		Store:     r.svc.store,
+		Reader:    r.svc.reader,
 		Contracts: r.chain.Contracts,
 		Caller:    r.chain.Caller,
 		Receipts:  r.chain.Receipts,
 		Inputs:    r.chain.Inputs,
-		Registry:  r.registry,
+		Catalog:   r.catalog,
 		Tracked:   r.tracked,
-		Limits:    r.svc.limits,
-		Policy:    r.svc.policy,
 	})
 
-	// From here on the registry in memory may differ from the stored one;
-	// unless the batch commits and the registry is reloaded below, the next
-	// pass starts with load.
+	// From here on the catalog and the feed in memory may differ from the
+	// stored ones; unless the batch commits, the next pass starts with
+	// load.
 	r.ready = false
 
+	handlers := r.svc.handlers(txn)
 	handled := 0
 
 	for i := range logs {
@@ -389,7 +473,7 @@ func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 			return 0, err
 		}
 
-		ok, err := r.svc.dispatch(ctx, txn, &logs[i])
+		ok, err := handlers.Dispatch(ctx, &logs[i])
 		if err != nil {
 			return 0, fmt.Errorf("engine: log %d of block %d (tx 0x%x): %w",
 				logs[i].LogIndex, logs[i].Block, logs[i].TxHash, err)
@@ -400,44 +484,29 @@ func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 		}
 	}
 
-	batch, err := txn.Batch(ctx, r.batch+1, from, to)
+	if err := handlers.Finish(ctx); err != nil {
+		return 0, fmt.Errorf("engine: finish the batch of blocks %d..%d: %w", from, to, err)
+	}
+
+	// The feed gets its lines in the batch that writes the logs they stand
+	// in.
+	written, err := txn.Files(ctx, r.feed, handlers.FeedLines())
 	if err != nil {
 		return 0, err
 	}
 
-	// The activity feed gets its entries in the batch that writes the
-	// events they point to.
-	if entries := txn.FeedEntries(); len(entries) > 0 {
-		chainFeed, err := feed.Load(ctx, r.svc.store, r.chain.Info.ID)
-		if err != nil {
-			return 0, err
-		}
-
-		if err := chainFeed.Append(entries...); err != nil {
-			return 0, err
-		}
-
-		mutations, err := chainFeed.Commit(batch.Number)
-		if err != nil {
-			return 0, err
-		}
-
-		batch.Mutations = append(batch.Mutations, mutations...)
-	}
-
-	loaded, written := txn.Accounts()
+	loaded, changed := txn.Accounts()
 	fields := logrus.Fields{
 		"from": from, "to": to, "logs": len(logs), "handled": handled,
-		"mutations": len(batch.Mutations), "accounts": loaded, "accounts_written": written,
+		"mutations": len(written), "accounts": loaded, "accounts_written": changed,
 	}
 
 	if fetched > len(logs) {
 		fields["fetched_logs"] = fetched
 	}
 
-	if len(batch.Mutations) == 0 {
-		// An empty range: no journal object, and the cursor at most once a
-		// minute.
+	if len(written) == 0 {
+		// An empty range: no journal, and the cursor at most once a minute.
 		r.next = to + 1
 		r.cursorBehind = true
 		r.ready = true
@@ -451,6 +520,17 @@ func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 		return progressed, nil
 	}
 
+	batch := &journal.Batch{
+		Chain: r.chain.Info.ID, Number: r.cursor.Batch + 1, FromBlock: from, ToBlock: to,
+		Files: written,
+	}
+
+	if batch.Cursor, err = r.cursorAt(ctx, to, batch.Number, logs); err != nil {
+		return 0, err
+	}
+
+	batch.BlockTime = batch.Cursor.BlockTime
+
 	// The stop signal ends the pass before the commit or lets the commit
 	// finish, never in between.
 	if err := ctx.Err(); err != nil {
@@ -458,32 +538,44 @@ func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 	}
 
 	if err := r.commit(stopCtx, batch); err != nil {
+		if errors.Is(err, journal.ErrTooLarge) && len(logs) > 1 {
+			// Nothing was written. Half the logs give about half the files.
+			r.logLimit = len(logs) / 2
+			r.log.WithError(err).WithField("max_logs", r.logLimit).
+				Warn("the batch does not fit a journal, computing it again from fewer logs")
+		}
+
 		return 0, err
 	}
 
-	r.batch = batch.Number
+	r.cursor = *batch.Cursor
 	r.next = to + 1
 	r.cursorBehind = false
 	r.cursorWritten = r.svc.now()
+	r.logLimit = 0
+
+	if txn.Followed() {
+		r.tracked = NewTracked(r.catalog)
+	}
+
+	// The catalog and the feed stand as the files that were committed.
+	r.ready = true
 
 	fields["batch"] = batch.Number
+	countKinds(written, fields)
 	r.log.WithFields(fields).Info("batch committed")
 
-	if !txn.RegistryChanged() {
-		r.ready = true
+	var feed []byte
 
-		return progressed, nil
+	for i := range written {
+		if written[i].Key == files.FeedKey(batch.Chain) {
+			feed = written[i].Body
+		}
 	}
 
-	// A committed registry must be read again before it can be committed
-	// once more (registry.Registry.Commit).
-	r.registry, err = registry.Load(ctx, r.svc.store, r.chain.Info.ID, 0)
-	if err != nil {
+	if err := r.report(ctx, false, feed); err != nil {
 		return 0, err
 	}
-
-	r.tracked = NewTracked(r.registry)
-	r.ready = true
 
 	return progressed, nil
 }
@@ -495,5 +587,5 @@ func (r *runner) commit(stopCtx context.Context, batch *journal.Batch) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(stopCtx), r.svc.cfg.StallTimeout)
 	defer cancel()
 
-	return journal.Commit(ctx, r.svc.store, batch, r.journalOptions())
+	return r.svc.commit(ctx, r.svc.store, batch, r.journalOptions())
 }

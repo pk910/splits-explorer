@@ -1,6 +1,8 @@
 // Package engine is the engine of the indexer: one loop per chain that
-// fetches the logs of a block range, runs the handlers over a batch-scoped
-// view of the store and commits the result through the journal.
+// fetches the logs of a block range, lets the handlers change the accounts
+// of a batch-scoped view of the store and commits the files of the batch
+// through the journal. After a commit the process rewrites the status of
+// all chains and the feed over all chains.
 package engine
 
 import (
@@ -21,7 +23,7 @@ type Config struct {
 	// MaxBatchLogs is the number of logs above which a range is cut at a
 	// block boundary.
 	MaxBatchLogs int `yaml:"maxBatchLogs"`
-	// WriteConcurrency is the number of object writes of a commit that run
+	// WriteConcurrency is the number of file writes of a commit that run
 	// at the same time.
 	WriteConcurrency int `yaml:"writeConcurrency"`
 	// StallTimeout is how long a chain may go without progress while it has

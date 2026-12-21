@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -10,27 +11,27 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/pk910/splits-explorer/indexer/account"
+	"github.com/pk910/splits-explorer/indexer/catalog"
 	"github.com/pk910/splits-explorer/indexer/chain"
+	"github.com/pk910/splits-explorer/indexer/files"
 	"github.com/pk910/splits-explorer/indexer/journal"
-	"github.com/pk910/splits-explorer/indexer/registry"
-	"github.com/pk910/splits-explorer/indexer/spx"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
+	"github.com/pk910/splits-explorer/indexer/status"
 	"github.com/pk910/splits-explorer/indexer/store"
 )
 
 var (
 	wallet   = addr(0x300)
-	swapper  = addr(0x900) // in the seeded registry
+	swapper  = addr(0x900) // in the seeded catalog
 	oracle   = addr(0x400)
-	goodCoin = addr(0x71) // tokenCaller knows it
+	goodCoin = addr(0x71) // the harness's caller knows it
 	badCoin  = addr(0x72) // its calls revert
 )
 
 // scenarioLogs is a history of blocks 101..200 that makes the loop do
-// everything it can do: appends, new accounts, sealed chunks, registry
-// changes, token lookups, empty ranges, ranges without handled logs, and a
-// range that has to be split.
+// everything it can do: logs that grow, new accounts, catalog changes,
+// token lookups, lines of the feed, empty ranges, ranges without handled
+// logs, and a range that has to be split.
 func scenarioLogs() []chain.Log {
 	logs := make([]chain.Log, 0, 32)
 	logs = append(logs,
@@ -46,7 +47,7 @@ func scenarioLogs() []chain.Log {
 	)
 
 	// 131..140: more logs than a batch may hold (the tests set the limit to
-	// 6), all from account 1, which seals a chunk on the way.
+	// 6), all from account 1.
 	for i := range uint64(4) {
 		logs = append(logs, toyLog(131, i, uint32(i), opTransfer, addr(1), addr(0x202)))
 	}
@@ -58,13 +59,13 @@ func scenarioLogs() []chain.Log {
 	logs = append(logs,
 		toyLog(135, 0, 0, opTransfer, addr(1), addr(0x200)),
 		toyLog(135, 1, 0, opTransfer, addr(1), addr(0x201)),
-		// Tokens, known and unknown; contracts followed from the registry.
+		// Tokens, known and unknown; contracts followed from the catalog.
 		toyLog(150, 0, 0, opToken, addr(3), goodCoin),
 		toyLog(150, 1, 0, opToken, addr(3), badCoin),
 		toyLog(160, 0, 0, opFollowed, wallet, nil),
 		toyLog(160, 1, 0, opFollowed, swapper, nil),
 		toyLog(161, 0, 0, opToken, addr(4), goodCoin),
-		// An oracle: followed from the registry, like the wallet.
+		// An oracle: followed from the catalog, like the wallet.
 		toyLog(170, 0, 0, opOracle, addr(2), oracle),
 		toyLog(170, 1, 0, opFollowed, oracle, nil),
 		toyLog(185, 0, 0, opFollowed, oracle, nil),
@@ -89,10 +90,11 @@ func reference(t *testing.T) (map[string][]byte, []*journal.Batch) {
 	st := newStore(t)
 	seed(t, st)
 
-	h := newHarness(t, st, scenarioConfig(), scenarioLogs(), 250)
+	recording := &crashStore{Store: st}
+	h := newHarness(t, recording, scenarioConfig(), scenarioLogs(), 250)
 	require.NoError(t, h.run(t))
 
-	return dump(t, st), journals(t, st)
+	return dump(t, st), recording.journals()
 }
 
 func TestServiceIndexesTheScenario(t *testing.T) {
@@ -104,7 +106,11 @@ func TestServiceIndexesTheScenario(t *testing.T) {
 	h := newHarness(t, recording, scenarioConfig(), scenarioLogs(), 250)
 	require.NoError(t, h.run(t))
 
-	assert.Equal(t, &registry.Cursor{Block: 200, Batch: 8, Time: fixedTime}, readCursor(t, st))
+	cursor := readCursor(t, st)
+	assert.Equal(t, &status.Cursor{
+		Block: 200, BlockTime: blockTime(200), Batch: 8, Time: fixedUnix,
+		Catalog: catalog.Size{ContractChunks: 1, TokenChunks: 1},
+	}, cursor)
 
 	// Batch ranges: empty ranges and ranges whose logs change nothing
 	// (111..130, 173..182) leave no journal, and the range 131..140 is split
@@ -112,30 +118,37 @@ func TestServiceIndexesTheScenario(t *testing.T) {
 	type span struct{ number, from, to uint64 }
 
 	got := make([]span, 0, 8)
-	appends, replaces := 0, 0
-
-	for _, batch := range journals(t, st) {
+	for _, batch := range recording.journals() {
 		got = append(got, span{batch.Number, batch.FromBlock, batch.ToBlock})
-
-		for _, m := range batch.Mutations {
-			if m.Op == journal.OpAppend {
-				appends++
-			} else {
-				replaces++
-			}
-		}
+		assert.Equal(t, blockTime(batch.ToBlock), batch.BlockTime)
 	}
 
 	assert.Equal(t, []span{
 		{1, 101, 110}, {2, 131, 132}, {3, 133, 142}, {4, 143, 152}, {5, 153, 162},
 		{6, 163, 172}, {7, 183, 192}, {8, 193, 200},
 	}, got)
-	assert.Positive(t, appends)
-	assert.Positive(t, replaces)
 
-	// Journals are private, everything else is public.
-	for _, p := range recording.recorded() {
-		assert.Equal(t, !isJournalKey(p.key), p.opts.Public, p.key)
+	// What browsers read is public and has the cache lifetime of its kind;
+	// the indexer's own state has neither. No journal stays.
+	for _, w := range recording.all() {
+		if w.remove {
+			assert.True(t, isJournalKey(w.key), w.key)
+
+			continue
+		}
+
+		switch {
+		case files.IsPrivate(w.key):
+			assert.Equal(t, store.PutOptions{}, w.opts, w.key)
+		case w.key == files.StatusKey:
+			assert.Equal(t, store.PutOptions{Public: true, CacheControl: store.CacheStatus}, w.opts)
+		default:
+			assert.Equal(t, store.PutOptions{Public: true, CacheControl: store.CacheFile}, w.opts, w.key)
+		}
+	}
+
+	for key := range dump(t, st) {
+		assert.False(t, isJournalKey(key), key)
 	}
 
 	// The fetcher was never asked beyond the until-block, and it was told
@@ -153,57 +166,103 @@ func TestServiceIndexesTheScenario(t *testing.T) {
 	}
 
 	// Accumulated state: account 1 sent 12 transfers.
-	one, err := account.Read(ctx, st, testChainID, addr(1))
-	require.NoError(t, err)
-	assert.Equal(t, uint64(12), one.EventCount())
-	assert.Equal(t, uint32(1), one.EventChunks(), "8 events per chunk")
-
-	sent, ok := one.State.Amount(spxpb.TokenAmountKind_TOKEN_AMOUNT_KIND_WITHDRAWN, toyContract, toyToken)
-	require.True(t, ok)
-	assert.Equal(t, int64(1+2+(1+2+3+4)+(1+2+3+4)+1+2), sent.Int64())
+	one := readHead(t, st, addr(1))
+	assert.Equal(t, uint64(12), one.GetActivity().GetNext())
+	require.Len(t, one.GetTotals().GetRows(), 1)
+	assert.Equal(t, []byte{1 + 2 + (1 + 2 + 3 + 4) + (1 + 2 + 3 + 4) + 1 + 2},
+		one.GetTotals().GetRows()[0].GetWithdrawn())
+	assert.Equal(t, uint32(2), one.GetActivity().GetLines()[0].GetCount(),
+		"the second log of its transaction")
 
 	// The wallet was followed in the batch that created it and later from
-	// the registry, and so was the oracle.
-	events := func(address []byte) []*spxpb.Event {
-		snap, err := account.Read(ctx, st, testChainID, address)
-		require.NoError(t, err)
+	// the catalog, and so was the oracle.
+	walletHead := readHead(t, st, wallet)
+	lines := walletHead.GetActivity().GetLines()
+	require.Len(t, lines, 3)
+	assert.Equal(t, uint64(160), lines[0].GetBlock())
+	assert.Equal(t, uint64(105), lines[1].GetBlock())
+	assert.Equal(t, chain.KindSplitWalletV2.String(), string(lines[0].GetNewValue()))
 
-		out, err := snap.LatestEvents(ctx, 100)
-		require.NoError(t, err)
+	oracleLines := readHead(t, st, oracle).GetActivity().GetLines()
+	require.Len(t, oracleLines, 2, "the log of block 185 finds the oracle in the catalog")
+	assert.Equal(t, uint64(185), oracleLines[0].GetBlock())
+	assert.Equal(t, uint64(170), oracleLines[1].GetBlock())
 
-		return out
+	assert.Len(t, readHead(t, st, swapper).GetActivity().GetLines(), 1)
+
+	// What the handlers did when the logs were through is part of the
+	// batch: the creator of the wallet has its role.
+	creator := readHead(t, st, addr(2))
+	require.Len(t, creator.GetRelations().GetRows(), 1)
+	assert.Equal(t, wallet, creator.GetRelations().GetRows()[0].GetContract())
+
+	// The chain's feed holds the lines of the contract accounts, the newest
+	// first; the oracle is not one of them.
+	feed := readFeed(t, st, files.FeedKey(testChainID))
+
+	type feedLine struct {
+		contract []byte
+		block    uint64
+		seq      uint64
 	}
 
-	walletEvents := events(wallet)
-	require.Len(t, walletEvents, 2)
-	assert.Equal(t, uint64(160), walletEvents[0].GetBlock())
-	assert.Equal(t, uint64(105), walletEvents[1].GetBlock())
-	assert.Equal(t, "SplitWalletV2", walletEvents[0].GetData()[0].GetValue())
+	feedLines := make([]feedLine, 0, 4)
+	for _, line := range feed.GetLines() {
+		feedLines = append(feedLines,
+			feedLine{line.GetContract(), line.GetLine().GetBlock(), line.GetLine().GetSeq()})
+	}
 
-	oracleEvents := events(oracle)
-	require.Len(t, oracleEvents, 2, "the log of block 185 finds the oracle in the registry")
-	assert.Equal(t, uint64(185), oracleEvents[0].GetBlock())
-	assert.Equal(t, uint64(170), oracleEvents[1].GetBlock())
+	assert.Equal(t, []feedLine{{swapper, 160, 0}, {wallet, 160, 2}, {wallet, 105, 1}, {wallet, 105, 0}},
+		feedLines)
+	assert.Equal(t, splitspb.AccountType_ACCOUNT_TYPE_SPLIT_V2, feed.GetLines()[1].GetContractType())
 
-	assert.Len(t, events(swapper), 1)
-
-	// Tokens were looked up once each and stored, reverts included.
-	reg, err := registry.Load(ctx, st, testChainID, 0)
+	// Tokens were looked up once each and recorded, reverts included.
+	contracts, err := catalog.Load(ctx, NewReader(st), testChainID, cursor.Catalog)
 	require.NoError(t, err)
-	assert.Equal(t, 3, reg.ContractCount(), "the seeded swapper, the wallet and the oracle")
-	assert.Equal(t, 2, reg.TokenCount())
+	assert.Len(t, contracts.Contracts(), 3, "the seeded swapper, the wallet and the oracle")
 
-	good, ok := reg.Token(goodCoin)
+	entry, ok := contracts.Contract(oracle)
+	require.True(t, ok)
+	assert.Equal(t, splitspb.AccountType_ACCOUNT_TYPE_ORACLE, entry.GetType())
+	assert.Equal(t, splitspb.OracleKind_ORACLE_KIND_UNISWAP_V3_TWAP, entry.GetOracle())
+
+	good, ok := contracts.Token(goodCoin)
 	require.True(t, ok)
 	assert.Equal(t, "TOY", good.GetSymbol())
 	assert.Equal(t, int32(18), good.GetDecimals())
 
-	bad, ok := reg.Token(badCoin)
+	bad, ok := contracts.Token(badCoin)
 	require.True(t, ok)
 	assert.Nil(t, bad.Symbol)
 	assert.Nil(t, bad.Decimals)
 
-	assert.Equal(t, 4, h.caller.calls, "two calls per token, none for the second use")
+	assert.Equal(t, 4, h.caller.called(), "two calls per token, none for the second use")
+
+	// The token tables of the files say what the catalog knows: a token
+	// that was looked up has its symbol, one that never was only its
+	// address.
+	three := readHead(t, st, addr(3))
+	require.Len(t, three.GetTokens(), 2)
+
+	symbols := map[string]string{}
+	for _, token := range three.GetTokens() {
+		symbols[string(token.GetAddress())] = token.GetSymbol()
+	}
+
+	assert.Equal(t, map[string]string{string(goodCoin): "TOY", string(badCoin): ""}, symbols)
+	require.Len(t, one.GetTokens(), 1)
+	assert.Equal(t, toyToken, one.GetTokens()[0].GetAddress())
+	assert.Nil(t, one.GetTokens()[0].Symbol)
+
+	// The status and the feed over all chains follow the commits.
+	assert.Equal(t, []status.Chain{{
+		ID: testChainID, Name: "base", Block: 200, BlockTime: blockTime(200), CommitTime: fixedUnix,
+	}}, readStatus(t, st))
+
+	global := readFeed(t, st, files.GlobalFeedKey)
+	require.Len(t, global.GetLines(), 4)
+	assert.Equal(t, uint64(testChainID), global.GetLines()[0].GetChain())
+	assert.Equal(t, swapper, global.GetLines()[0].GetContract())
 
 	// Running again finds nothing to do and changes nothing.
 	before := dump(t, st)
@@ -221,46 +280,114 @@ func normalise(call fetchCall) fetchCall {
 	return call
 }
 
-// TestCrashRecovery kills the indexer at each of the three points of a
-// commit, in every batch of the scenario, restarts it and compares the store
-// with that of an uninterrupted run, byte for byte.
+// TestServiceMovesLinesToChunks follows a wallet through more lines than
+// its head and the chain's feed hold.
+func TestServiceMovesLinesToChunks(t *testing.T) {
+	st := newStore(t)
+	seed(t, st)
+
+	logs := make([]chain.Log, 0, 200)
+	logs = append(logs, toyLog(101, 0, 0, opCreate, addr(2), wallet))
+
+	for block := uint64(102); block <= 290; block++ {
+		logs = append(logs, toyLog(block, 0, 0, opFollowed, wallet, nil))
+	}
+
+	cfg := Config{MaxBatchBlocks: 40, UntilBlock: map[string]uint64{"base": 300}}
+	recording := &crashStore{Store: st}
+	h := newHarness(t, recording, cfg, logs, 300)
+	require.NoError(t, h.run(t))
+
+	head := readHead(t, st, wallet)
+	assert.Equal(t, uint64(190), head.GetActivity().GetNext())
+	assert.Equal(t, uint32(1), head.GetActivity().GetChunks())
+
+	feed := readFeed(t, st, files.FeedKey(testChainID))
+	assert.Equal(t, uint32(1), feed.GetChunks())
+
+	stored := dump(t, st)
+	assert.Contains(t, stored, files.ActivityChunkKey(testChainID, wallet, 0))
+	assert.Contains(t, stored, files.ActivityIndexKey(testChainID, wallet))
+	assert.Contains(t, stored, files.FeedChunkKey(testChainID, 0))
+
+	// A head is written after the numbered files it counts.
+	for _, batch := range recording.journals() {
+		writes, _ := writesSince(recording.recorded(), batch.Number)
+		position := make(map[string]int, len(writes))
+
+		for i, w := range writes[:len(batch.Files)] {
+			position[w.key] = i
+		}
+
+		headAt, ok := position[files.HeadKey(testChainID, wallet)]
+		require.True(t, ok)
+
+		if at, ok := position[files.ActivityChunkKey(testChainID, wallet, 0)]; ok {
+			assert.Less(t, at, headAt)
+		}
+	}
+
+	// The same history in one life and in two gives the same files.
+	twice := newStore(t)
+	seed(t, twice)
+
+	first := cfg
+	first.UntilBlock = map[string]uint64{"base": 180}
+	require.NoError(t, newHarness(t, twice, first, logs, 300).run(t))
+	require.NoError(t, newHarness(t, twice, cfg, logs, 300).run(t))
+	requireSameStore(t, stored, dump(t, twice))
+}
+
+// TestCrashRecovery kills the indexer at each point of a commit, in every
+// batch of the scenario, restarts it and compares the store with that of an
+// uninterrupted run, byte for byte.
 func TestCrashRecovery(t *testing.T) {
 	want, batches := reference(t)
 	require.GreaterOrEqual(t, len(batches), 5)
 
 	type crashPoint struct {
-		name        string
-		crashBefore func(batch *journal.Batch) func(key string, done []put) bool
+		name string
+		// committed: the journal was written before the crash.
+		committed   bool
+		crashBefore func(batch *journal.Batch) func(next write, done []write) bool
 	}
 
 	points := []crashPoint{
 		{
-			name: "after the journal PUT",
-			crashBefore: func(batch *journal.Batch) func(string, []put) bool {
-				return func(_ string, done []put) bool {
-					_, committed := putsSince(done, batch.Number)
+			name: "before the journal",
+			crashBefore: func(batch *journal.Batch) func(write, []write) bool {
+				return func(next write, _ []write) bool {
+					return next.key == files.JournalKey(testChainID, batch.Number)
+				}
+			},
+		},
+		{
+			name: "between the journal and the files", committed: true,
+			crashBefore: func(batch *journal.Batch) func(write, []write) bool {
+				return func(_ write, done []write) bool {
+					_, committed := writesSince(done, batch.Number)
 
 					return committed
 				}
 			},
 		},
 		{
-			name: "after half the mutations",
-			crashBefore: func(batch *journal.Batch) func(string, []put) bool {
-				return func(_ string, done []put) bool {
-					applied, committed := putsSince(done, batch.Number)
+			name: "after half the files", committed: true,
+			crashBefore: func(batch *journal.Batch) func(write, []write) bool {
+				return func(_ write, done []write) bool {
+					applied, committed := writesSince(done, batch.Number)
 
-					return committed && len(applied) >= len(batch.Mutations)/2
+					return committed && len(applied) >= len(batch.Files)/2
 				}
 			},
 		},
 		{
-			name: "before the cursor",
-			crashBefore: func(batch *journal.Batch) func(string, []put) bool {
-				return func(key string, done []put) bool {
-					_, committed := putsSince(done, batch.Number)
+			name: "between the files and the cursor", committed: true,
+			crashBefore: func(batch *journal.Batch) func(write, []write) bool {
+				return func(next write, done []write) bool {
+					_, committed := writesSince(done, batch.Number)
 
-					return committed && isCursorKey(key)
+					return committed && isCursorKey(next.key)
 				}
 			},
 		},
@@ -268,9 +395,10 @@ func TestCrashRecovery(t *testing.T) {
 
 	for _, point := range points {
 		for _, batch := range batches {
-			t.Run(point.name+"/batch "+string(rune('0'+batch.Number)), func(t *testing.T) {
+			t.Run(fmt.Sprintf("%s/batch %d", point.name, batch.Number), func(t *testing.T) {
 				t.Parallel()
 
+				ctx := context.Background()
 				backing := newStore(t)
 				seed(t, backing)
 
@@ -284,10 +412,15 @@ func TestCrashRecovery(t *testing.T) {
 				require.ErrorIs(t, first.run(t), ErrStalled)
 				require.True(t, crashing.hasCrashed())
 
-				// The batch is committed (its journal is there) but the
-				// cursor still names the batch before it.
-				_, _, err := backing.Get(context.Background(), spx.JournalKey(testChainID, batch.Number))
-				require.NoError(t, err)
+				// The cursor still names the batch before; if the batch was
+				// committed its journal is there.
+				_, _, err := backing.Get(ctx, files.JournalKey(testChainID, batch.Number))
+				if point.committed {
+					require.NoError(t, err)
+				} else {
+					require.ErrorIs(t, err, store.ErrNotFound)
+				}
+
 				assert.Equal(t, batch.Number-1, readCursor(t, backing).Batch)
 
 				// Second life.
@@ -296,10 +429,12 @@ func TestCrashRecovery(t *testing.T) {
 
 				requireSameStore(t, want, dump(t, backing))
 
-				// The committed batch was applied from its journal, not
+				// A committed batch was applied from its journal, not
 				// computed again: its range was not fetched a second time.
-				for _, call := range second.fetcher.recorded() {
-					assert.Greater(t, call.from, batch.ToBlock)
+				if point.committed {
+					for _, call := range second.fetcher.recorded() {
+						assert.Greater(t, call.from, batch.ToBlock)
+					}
 				}
 			})
 		}
@@ -311,25 +446,47 @@ type flakyStore struct {
 	store.Store
 
 	mu     sync.Mutex
-	fail   func(key string, done []put) bool
-	puts   []put
+	fail   func(next write, done []write) bool
+	writes []write
 	failed bool
 }
 
-func (f *flakyStore) Put(ctx context.Context, key string, data []byte, opts store.PutOptions) (string, error) {
+func (f *flakyStore) step(next write) error {
 	f.mu.Lock()
+	defer f.mu.Unlock()
 
-	if !f.failed && f.fail(key, f.puts) {
+	if !f.failed && f.fail(next, f.writes) {
 		f.failed = true
-		f.mu.Unlock()
 
-		return "", errors.New("injected write error")
+		return errors.New("injected write error")
 	}
 
-	f.puts = append(f.puts, put{key: key, opts: opts})
-	f.mu.Unlock()
+	f.writes = append(f.writes, next)
+
+	return nil
+}
+
+func (f *flakyStore) Put(ctx context.Context, key string, data []byte, opts store.PutOptions) (string, error) {
+	if err := f.step(write{key: key, opts: opts}); err != nil {
+		return "", err
+	}
 
 	return f.Store.Put(ctx, key, data, opts)
+}
+
+func (f *flakyStore) Delete(ctx context.Context, key string) error {
+	if err := f.step(write{key: key, remove: true}); err != nil {
+		return err
+	}
+
+	return f.Store.Delete(ctx, key)
+}
+
+func (f *flakyStore) hasFailed() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return f.failed
 }
 
 // TestServiceRecoversWithoutRestart lets single writes fail. The loop must
@@ -340,27 +497,41 @@ func TestServiceRecoversWithoutRestart(t *testing.T) {
 
 	tests := []struct {
 		name string
-		fail func(key string, done []put) bool
+		fail func(next write, done []write) bool
 	}{
 		{
-			name: "the journal PUT of batch 2",
-			fail: func(key string, _ []put) bool { return key == spx.JournalKey(testChainID, 2) },
+			name: "the journal of batch 2",
+			fail: func(next write, _ []write) bool { return next.key == files.JournalKey(testChainID, 2) },
 		},
 		{
-			name: "a mutation of batch 3",
-			fail: func(key string, done []put) bool {
-				applied, committed := putsSince(done, 3)
+			name: "a file of batch 3",
+			fail: func(next write, done []write) bool {
+				applied, committed := writesSince(done, 3)
 
-				return committed && len(applied) == len(batches[2].Mutations)/2 && !isCursorKey(key)
+				return committed && len(applied) == len(batches[2].Files)/2 && isFile(next)
 			},
 		},
 		{
 			name: "the cursor of batch 4",
-			fail: func(key string, done []put) bool {
-				_, committed := putsSince(done, 4)
+			fail: func(next write, done []write) bool {
+				_, committed := writesSince(done, 4)
 
-				return committed && isCursorKey(key)
+				return committed && isCursorKey(next.key)
 			},
+		},
+		{
+			name: "the removal of the journal of batch 5",
+			fail: func(next write, _ []write) bool {
+				return next.remove && next.key == files.JournalKey(testChainID, 5)
+			},
+		},
+		{
+			name: "the status",
+			fail: func(next write, _ []write) bool { return next.key == files.StatusKey },
+		},
+		{
+			name: "the feed over all chains",
+			fail: func(next write, _ []write) bool { return next.key == files.GlobalFeedKey },
 		},
 	}
 
@@ -374,7 +545,7 @@ func TestServiceRecoversWithoutRestart(t *testing.T) {
 			flaky := &flakyStore{Store: backing, fail: test.fail}
 			h := newHarness(t, flaky, scenarioConfig(), scenarioLogs(), 250)
 			require.NoError(t, h.run(t))
-			require.True(t, flaky.failed)
+			require.True(t, flaky.hasFailed())
 
 			requireSameStore(t, want, dump(t, backing))
 		})
@@ -390,6 +561,7 @@ func TestServiceHandlerErrorWritesNothing(t *testing.T) {
 	logs := []chain.Log{
 		toyLog(101, 0, 0, opTransfer, addr(1), addr(0x200)),
 		toyLog(101, 1, 0, opCreate, addr(1), wallet),
+		toyLog(101, 2, 0, opToken, addr(1), goodCoin),
 		toyLog(102, 0, 0, opFail, addr(1), nil),
 	}
 
@@ -398,8 +570,11 @@ func TestServiceHandlerErrorWritesNothing(t *testing.T) {
 
 	err := h.run(t)
 	require.ErrorIs(t, err, ErrStalled)
-	assert.ErrorContains(t, err, "toy handler failed")
-	assert.Greater(t, len(h.fetcher.recorded()), 1, "the batch is retried")
+	require.ErrorContains(t, err, "toy handler failed")
+
+	calls := h.fetcher.recorded()
+	require.Greater(t, len(calls), 1, "the batch is tried again")
+	assert.Empty(t, calls[len(calls)-1].followed, "what a dropped batch tracked is forgotten")
 	requireSameStore(t, before, dump(t, st))
 }
 
@@ -433,19 +608,27 @@ func TestServiceEmptyRanges(t *testing.T) {
 		require.NoError(t, h.run(t))
 
 		assert.Len(t, h.fetcher.recorded(), 5)
-		assert.Empty(t, journals(t, st))
+		assert.Empty(t, recording.journals())
 
 		// Ranges end at 110 (written: first write), 120 (30 s later: not
 		// written), 130 (60 s: written), 140 (not written), 150 (written).
 		writes := recording.recorded()
 		assert.Len(t, writes, 3)
 
-		for _, write := range writes {
-			assert.True(t, isCursorKey(write.key), "an empty range writes the cursor only, not %s", write.key)
+		for _, w := range writes {
+			assert.True(t, isCursorKey(w.key), "an empty range writes the cursor only, not %s", w.key)
 		}
 
-		assert.Equal(t, &registry.Cursor{Block: 150, Batch: 0, Time: fixedTime.Add(150 * time.Second)},
-			readCursor(t, st))
+		assert.Equal(t, &status.Cursor{
+			Block: 150, BlockTime: blockTime(150), Time: fixedUnix + 150,
+			Catalog: catalog.Size{ContractChunks: 1},
+		}, readCursor(t, st))
+
+		// The status says the same.
+		assert.Equal(t, []status.Chain{{
+			ID: testChainID, Name: "base", Block: 150, BlockTime: blockTime(150),
+			CommitTime: fixedUnix + 150,
+		}}, readStatus(t, st))
 	})
 
 	t.Run("the until-block is stored even if the minute is not over", func(t *testing.T) {
@@ -495,7 +678,7 @@ func TestServiceEmptyRanges(t *testing.T) {
 			10*time.Second, 2*time.Millisecond)
 		require.NoError(t, h.svc.Stop())
 
-		assert.Equal(t, fixedTime.Add(120*time.Second), readCursor(t, st).Time)
+		assert.Equal(t, fixedUnix+120, readCursor(t, st).Time)
 		assert.Len(t, h.fetcher.recorded(), 2)
 	})
 
@@ -503,22 +686,20 @@ func TestServiceEmptyRanges(t *testing.T) {
 		st := newStore(t)
 		seed(t, st)
 
-		h := newHarness(t, st, Config{MaxBatchBlocks: 10}, nil, 130)
+		recording := &crashStore{Store: st}
+		h := newHarness(t, recording, Config{MaxBatchBlocks: 10}, nil, 130)
 		require.NoError(t, h.svc.Start(context.Background()))
 
 		// Wait until the loop is idle: it has asked for the head more often
 		// than there are ranges.
-		require.Eventually(t, func() bool {
-			h.head.mu.Lock()
-			defer h.head.mu.Unlock()
-
-			return h.head.calls > 4
-		}, 10*time.Second, 2*time.Millisecond)
+		require.Eventually(t, func() bool { return h.head.called() > 4 },
+			10*time.Second, 2*time.Millisecond)
 
 		assert.Equal(t, uint64(110), readCursor(t, st).Block, "the clock stands still")
 		require.NoError(t, h.svc.Stop())
 		assert.Equal(t, uint64(130), readCursor(t, st).Block)
-		assert.Empty(t, journals(t, st))
+		assert.Empty(t, recording.journals())
+		assert.Equal(t, uint64(130), readStatus(t, st)[0].Block, "the status is brought up at the stop")
 	})
 }
 
@@ -561,6 +742,15 @@ func TestCutAtBlock(t *testing.T) {
 	}
 }
 
+func spans(batches []*journal.Batch) [][2]uint64 {
+	out := make([][2]uint64, 0, len(batches))
+	for _, batch := range batches {
+		out = append(out, [2]uint64{batch.FromBlock, batch.ToBlock})
+	}
+
+	return out
+}
+
 func TestServiceSplitsLargeRanges(t *testing.T) {
 	st := newStore(t)
 	seed(t, st)
@@ -575,23 +765,58 @@ func TestServiceSplitsLargeRanges(t *testing.T) {
 	}
 
 	cfg := Config{MaxBatchBlocks: 1000, MaxBatchLogs: 5, UntilBlock: map[string]uint64{"base": 300}}
-	h := newHarness(t, st, cfg, logs, 300)
+	recording := &crashStore{Store: st}
+	h := newHarness(t, recording, cfg, logs, 300)
 	require.NoError(t, h.run(t))
-
-	type span struct{ from, to uint64 }
-
-	got := make([]span, 0, 5)
-	for _, batch := range journals(t, st) {
-		got = append(got, span{batch.FromBlock, batch.ToBlock})
-	}
 
 	// 101 alone (102 would exceed the limit), 102 alone, 103 with the empty
 	// 104, the oversized 105 whole, then the rest of the range.
-	assert.Equal(t, []span{{101, 101}, {102, 102}, {103, 104}, {105, 105}, {106, 300}}, got)
+	assert.Equal(t, [][2]uint64{{101, 101}, {102, 102}, {103, 104}, {105, 105}, {106, 300}},
+		spans(recording.journals()))
+	assert.Equal(t, uint64(16), readHead(t, st, addr(0x200)).GetActivity().GetNext())
+	assert.Equal(t, blockTime(300), readCursor(t, st).BlockTime, "the time of a block without logs")
+}
 
-	snap, err := account.Read(context.Background(), st, testChainID, addr(0x200))
-	require.NoError(t, err)
-	assert.Equal(t, uint64(16), snap.EventCount())
+// TestServiceShrinksOversizedBatch: a batch whose files do not fit a journal
+// is computed again from fewer logs, and the limit is lifted afterwards.
+func TestServiceShrinksOversizedBatch(t *testing.T) {
+	want := newStore(t)
+	seed(t, want)
+
+	logs := make([]chain.Log, 0, 16)
+	for block := uint64(101); block <= 116; block++ {
+		logs = append(logs, toyLog(block, 0, 0, opTransfer, addr(1), addr(uint32(block)+0x1000)))
+	}
+
+	cfg := Config{MaxBatchBlocks: 8, UntilBlock: map[string]uint64{"base": 116}}
+	require.NoError(t, newHarness(t, want, cfg, logs, 300).run(t))
+
+	st := newStore(t)
+	seed(t, st)
+
+	recording := &crashStore{Store: st}
+	h := newHarness(t, recording, cfg, logs, 300)
+
+	// Every transfer writes the head of a new account: more than five of
+	// them are too much here.
+	h.svc.commit = func(ctx context.Context, st store.Store, batch *journal.Batch, opts journal.Options) error {
+		if len(batch.Files) > 6 {
+			return fmt.Errorf("%w: %d files", journal.ErrTooLarge, len(batch.Files))
+		}
+
+		return journal.Commit(ctx, st, batch, opts)
+	}
+
+	require.NoError(t, h.run(t))
+	assert.Equal(t, [][2]uint64{{101, 104}, {105, 108}, {109, 112}, {113, 116}}, spans(recording.journals()))
+
+	// The batches differ, the files do not: only the cursor counts batches.
+	got := dump(t, st)
+	delete(got, files.CursorKey(testChainID))
+
+	wanted := dump(t, want)
+	delete(wanted, files.CursorKey(testChainID))
+	requireSameStore(t, wanted, got)
 }
 
 func TestServiceUntilBlock(t *testing.T) {
@@ -611,11 +836,12 @@ func TestServiceUntilBlock(t *testing.T) {
 
 		assert.Equal(t, []fetchCall{{from: 101, to: 115}, {from: 116, to: 120}},
 			stripFollowed(h.fetcher.recorded()))
-		assert.Equal(t, &registry.Cursor{Block: 120, Batch: 2, Time: fixedTime}, readCursor(t, st))
 
-		snap, err := account.Read(context.Background(), st, testChainID, addr(0x200))
-		require.NoError(t, err)
-		assert.Equal(t, uint64(2), snap.EventCount(), "block 121 is not indexed")
+		cursor := readCursor(t, st)
+		assert.Equal(t, uint64(120), cursor.Block)
+		assert.Equal(t, uint64(2), cursor.Batch)
+		assert.Equal(t, uint64(2), readHead(t, st, addr(0x200)).GetActivity().GetNext(),
+			"block 121 is not indexed")
 	})
 
 	t.Run("a chain that is already there does nothing", func(t *testing.T) {
@@ -628,7 +854,7 @@ func TestServiceUntilBlock(t *testing.T) {
 			h := newHarness(t, st, Config{UntilBlock: map[string]uint64{"base": until}}, logs, 1000)
 			require.NoError(t, h.run(t))
 			assert.Empty(t, h.fetcher.recorded())
-			assert.Zero(t, h.head.calls)
+			assert.Zero(t, h.head.called())
 		}
 
 		requireSameStore(t, before, dump(t, st))
@@ -665,8 +891,10 @@ func stripFollowed(calls []fetchCall) []fetchCall {
 func TestServiceFrozenChain(t *testing.T) {
 	st := newStore(t)
 	seed(t, st)
-	require.NoError(t, registry.WriteCursor(context.Background(), st, testChainID,
-		&registry.Cursor{Block: 100, Batch: 0, Time: fixedTime, Frozen: true}))
+
+	cursor := readCursor(t, st)
+	cursor.Frozen = true
+	require.NoError(t, journal.WriteCursor(context.Background(), st, testChainID, cursor))
 
 	before := dump(t, st)
 
@@ -674,8 +902,18 @@ func TestServiceFrozenChain(t *testing.T) {
 	require.NoError(t, h.run(t))
 
 	assert.Empty(t, h.fetcher.recorded())
-	assert.Zero(t, h.head.calls)
-	requireSameStore(t, before, dump(t, st))
+	assert.Zero(t, h.head.called())
+
+	// Nothing of the chain changes; the status says what the cursor says.
+	after := dump(t, st)
+	assert.Equal(t, []status.Chain{{
+		ID: testChainID, Name: "base", Block: 100, BlockTime: blockTime(100), CommitTime: fixedUnix,
+		Frozen: true,
+	}}, readStatus(t, st))
+
+	delete(before, files.StatusKey)
+	delete(after, files.StatusKey)
+	requireSameStore(t, before, after)
 }
 
 func TestServiceStartsWithoutCursor(t *testing.T) {
@@ -683,18 +921,21 @@ func TestServiceStartsWithoutCursor(t *testing.T) {
 
 	logs := []chain.Log{toyLog(52, 0, 0, opTransfer, addr(1), addr(0x200))}
 	cfg := Config{MaxBatchBlocks: 10, UntilBlock: map[string]uint64{"base": 65}}
-	h := newHarness(t, st, cfg, logs, 1000)
+	recording := &crashStore{Store: st}
+	h := newHarness(t, recording, cfg, logs, 1000)
 	h.svc.chains[0].StartBlock = 50
 
 	require.NoError(t, h.run(t))
 
 	assert.Equal(t, []fetchCall{{from: 50, to: 59}, {from: 60, to: 65}},
 		stripFollowed(h.fetcher.recorded()))
-	assert.Equal(t, &registry.Cursor{Block: 65, Batch: 1, Time: fixedTime}, readCursor(t, st))
+	assert.Equal(t, &status.Cursor{Block: 65, BlockTime: blockTime(65), Batch: 1, Time: fixedUnix},
+		readCursor(t, st))
+	assert.Equal(t, [][2]uint64{{50, 59}}, spans(recording.journals()))
 
-	batches := journals(t, st)
-	require.Len(t, batches, 1)
-	assert.Equal(t, uint64(50), batches[0].FromBlock)
+	// A store that had nothing gets its status and its feed over all chains.
+	assert.Len(t, readStatus(t, st), 1)
+	assert.Empty(t, readFeed(t, st, files.GlobalFeedKey).GetLines())
 }
 
 // hangingFetcher blocks until its context ends.
@@ -724,8 +965,8 @@ func TestServiceStallTimeout(t *testing.T) {
 		err := h.run(t)
 
 		require.ErrorIs(t, err, ErrStalled)
-		assert.ErrorContains(t, err, "rpc is down")
-		assert.ErrorContains(t, err, "base")
+		require.ErrorContains(t, err, "rpc is down")
+		require.ErrorContains(t, err, "base")
 		assert.GreaterOrEqual(t, time.Since(started), 80*time.Millisecond)
 		assert.Greater(t, len(h.fetcher.recorded()), 1, "it retried before giving up")
 		requireSameStore(t, before, dump(t, st))
@@ -766,12 +1007,13 @@ func TestServiceStallTimeout(t *testing.T) {
 		time.Sleep(150 * time.Millisecond)
 
 		require.NoError(t, h.svc.Stop())
-		assert.Greater(t, h.head.calls, 2)
+		assert.Greater(t, h.head.called(), 2)
 	})
 
 	t.Run("one stalled chain stops the others", func(t *testing.T) {
 		st := newStore(t)
 		seed(t, st)
+		seedChain(t, st, 100)
 
 		healthy := &fakeFetcher{}
 		broken := &fakeFetcher{err: errors.New("rpc is down")}
@@ -787,19 +1029,19 @@ func TestServiceStallTimeout(t *testing.T) {
 			},
 			{
 				Info: chain.Info{Name: "xdai", ID: 100}, Contracts: fakeContracts{id: 100},
-				Fetcher: broken, Head: &fakeHead{block: 10}, Caller: &fakeCaller{},
+				Fetcher: broken, Head: &fakeHead{block: 110}, Caller: &fakeCaller{},
 			},
-		}, testLimits, account.DefaultEventPolicy(), toyDispatch)
+		}, toyHandlers)
 
 		require.NoError(t, svc.Start(context.Background()))
 
 		err := waitFor(t, svc)
 		require.ErrorIs(t, err, ErrStalled)
-		assert.ErrorContains(t, err, "xdai")
+		require.ErrorContains(t, err, "xdai")
 	})
 }
 
-// gateStore holds the first mutation write of a commit until it is released.
+// gateStore holds the first file write of a commit until it is released.
 type gateStore struct {
 	store.Store
 
@@ -809,7 +1051,7 @@ type gateStore struct {
 }
 
 func (g *gateStore) Put(ctx context.Context, key string, data []byte, opts store.PutOptions) (string, error) {
-	if !isJournalKey(key) && !isCursorKey(key) {
+	if isFile(write{key: key}) {
 		g.once.Do(func() {
 			close(g.entered)
 			<-g.release
@@ -856,7 +1098,8 @@ func TestServiceStop(t *testing.T) {
 		close(gate.release)
 		require.NoError(t, <-stopped)
 
-		// The batch is complete and nothing after it was started.
+		// The batch is complete, the status and the feed over all chains
+		// know it, and nothing after it was started.
 		requireSameStore(t, dump(t, wantStore), dump(t, st))
 		assert.Len(t, h.fetcher.recorded(), 1)
 	})
@@ -881,7 +1124,10 @@ func TestServiceStop(t *testing.T) {
 		close(gate.release)
 
 		require.NoError(t, waitFor(t, h.svc))
-		assert.Equal(t, &registry.Cursor{Block: 110, Batch: 1, Time: fixedTime}, readCursor(t, st))
+
+		cursor := readCursor(t, st)
+		assert.Equal(t, uint64(110), cursor.Block)
+		assert.Equal(t, uint64(1), cursor.Batch)
 	})
 
 	t.Run("drops a batch that is not committed yet", func(t *testing.T) {
@@ -950,9 +1196,9 @@ func TestServiceRejectsBadFetcherOutput(t *testing.T) {
 		})
 	}
 
-	assert.Error(t, checkLogs([]chain.Log{{Block: 99}}, 100, 200))
-	assert.Error(t, checkLogs([]chain.Log{{Block: 201}}, 100, 200))
-	assert.NoError(t, checkLogs([]chain.Log{{Block: 100}, {Block: 100, LogIndex: 1}, {Block: 200}}, 100, 200))
+	require.Error(t, checkLogs([]chain.Log{{Block: 99}}, 100, 200))
+	require.Error(t, checkLogs([]chain.Log{{Block: 201}}, 100, 200))
+	require.NoError(t, checkLogs([]chain.Log{{Block: 100}, {Block: 100, LogIndex: 1}, {Block: 200}}, 100, 200))
 }
 
 func TestServiceValidation(t *testing.T) {
@@ -962,13 +1208,15 @@ func TestServiceValidation(t *testing.T) {
 	}
 
 	tests := []struct {
-		name   string
-		cfg    Config
-		chains []Chain
-		store  bool
+		name       string
+		cfg        Config
+		chains     []Chain
+		store      bool
+		noHandlers bool
 	}{
 		{name: "no chains", chains: nil, store: true},
 		{name: "no store", chains: []Chain{good}},
+		{name: "no handlers", chains: []Chain{good}, store: true, noHandlers: true},
 		{name: "missing collaborator", chains: []Chain{{Info: testInfo, Contracts: good.Contracts}}, store: true},
 		{name: "chain listed twice", chains: []Chain{good, good}, store: true},
 		{
@@ -993,8 +1241,12 @@ func TestServiceValidation(t *testing.T) {
 				st = newStore(t)
 			}
 
-			svc := NewService(quietLog(), test.cfg, st, test.chains, testLimits,
-				account.DefaultEventPolicy(), nil)
+			handlers := Handlers(toyHandlers)
+			if test.noHandlers {
+				handlers = nil
+			}
+
+			svc := NewService(quietLog(), test.cfg, st, test.chains, handlers)
 			require.Error(t, svc.Start(context.Background()))
 		})
 	}

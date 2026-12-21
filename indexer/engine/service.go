@@ -9,9 +9,9 @@ import (
 
 	"github.com/sirupsen/logrus"
 
-	"github.com/pk910/splits-explorer/indexer/account"
 	"github.com/pk910/splits-explorer/indexer/chain"
-	"github.com/pk910/splits-explorer/indexer/protocol"
+	"github.com/pk910/splits-explorer/indexer/journal"
+	"github.com/pk910/splits-explorer/indexer/ledger"
 	"github.com/pk910/splits-explorer/indexer/store"
 )
 
@@ -23,9 +23,27 @@ const emptyCursorInterval = time.Minute
 // progress for longer than Config.StallTimeout.
 var ErrStalled = errors.New("engine: chain stalled")
 
-// DispatchFunc routes one log to its handler. It has the signature of
-// protocol.Dispatch.
-type DispatchFunc func(ctx context.Context, txn protocol.Txn, log *chain.Log) (handled bool, err error)
+// Batch is the handlers' side of one batch: what turns the logs of a range
+// of blocks into changes of the accounts of a Txn.
+type Batch interface {
+	// Dispatch routes one log to its handler. The logs of a batch arrive in
+	// the order of (block, log index). handled is false for a log nobody
+	// handles.
+	Dispatch(ctx context.Context, log *chain.Log) (handled bool, err error)
+	// Finish is called once when every log of the batch is dispatched and
+	// before any file is computed. It may load further accounts and change
+	// those already loaded.
+	Finish(ctx context.Context) error
+	// FeedLines returns, after Finish, the lines the batch appended to the
+	// logs of contract accounts, in the order of ledger.FeedLess: what the
+	// chain's feed gains.
+	FeedLines() []FeedLine
+}
+
+// Handlers starts the handlers' side of a batch over its view. If Dispatch
+// or Finish fails, the batch is dropped whole: its view and what the
+// handlers kept of it are not used again.
+type Handlers func(txn *Txn) Batch
 
 // Chain is one chain the service follows, with its collaborators.
 type Chain struct {
@@ -39,7 +57,8 @@ type Chain struct {
 	Head chain.HeadReader
 	// Caller performs contract reads.
 	Caller chain.Caller
-	// BlockTimes returns the time of a block, for the cursor. Optional.
+	// BlockTimes returns the time of a block, for the cursor and the status,
+	// where a range ends in a block without logs. Optional.
 	BlockTimes chain.BlockTimeReader
 	// Receipts returns the logs of a transaction, for the handlers that
 	// need more than the event they handle. Optional.
@@ -61,7 +80,8 @@ type Service interface {
 	Start(ctx context.Context) error
 	// Stop ends the loops and waits for them. A chain that is in the middle
 	// of a commit finishes it; a batch that is not committed yet is dropped.
-	// It returns what Wait returns.
+	// The status and the feed over all chains are written if they are
+	// behind. It returns what Wait returns.
 	Stop() error
 	// Wait blocks until every chain has ended: all of them reached their
 	// until-block or are frozen, the service was stopped, or one chain
@@ -74,48 +94,52 @@ type service struct {
 	log      logrus.FieldLogger
 	cfg      Config
 	store    store.Store
+	reader   ledger.Reader
 	chains   []Chain
-	limits   account.Limits
-	policy   account.EventPolicy
-	dispatch DispatchFunc
+	handlers Handlers
 
 	// now is the clock behind the cursor's time and the once-a-minute rule.
 	now func() time.Time
+	// commit writes a batch: journal.Commit.
+	commit func(ctx context.Context, st store.Store, batch *journal.Batch, opts journal.Options) error
+	// statusEvery and feedEvery are the shortest times between two writes
+	// of the status and of the feed over all chains.
+	statusEvery time.Duration
+	feedEvery   time.Duration
 
-	mu      sync.Mutex
-	started bool
-	cancel  context.CancelFunc
-	done    chan struct{}
-	err     error
+	mu        sync.Mutex
+	started   bool
+	cancel    context.CancelFunc
+	done      chan struct{}
+	err       error
+	publisher *publisher
 }
 
 var _ Service = (*service)(nil)
 
-// NewService returns the indexing service for the given chains. dispatch is
-// called for every log, in order; nil means protocol.Dispatch.
+// NewService returns the indexing service for the given chains. st is the
+// store the files are written to and read from; with a cache in front of it
+// (store.NewCached with Cacheable) a batch does not read the bucket for
+// files this process wrote. handlers is called once per batch.
 func NewService(
 	log logrus.FieldLogger,
 	cfg Config,
 	st store.Store,
 	chains []Chain,
-	limits account.Limits,
-	policy account.EventPolicy,
-	dispatch DispatchFunc,
+	handlers Handlers,
 ) Service {
-	if dispatch == nil {
-		dispatch = protocol.Dispatch
-	}
-
 	return &service{
-		log:      log.WithField("package", "indexer"),
-		cfg:      cfg.WithDefaults(),
-		store:    st,
-		chains:   chains,
-		limits:   limits,
-		policy:   policy,
-		dispatch: dispatch,
-		now:      time.Now,
-		done:     make(chan struct{}),
+		log:         log.WithField("package", "indexer"),
+		cfg:         cfg.WithDefaults(),
+		store:       st,
+		reader:      NewReader(st),
+		chains:      chains,
+		handlers:    handlers,
+		now:         time.Now,
+		commit:      journal.Commit,
+		statusEvery: StatusInterval,
+		feedEvery:   FeedInterval,
+		done:        make(chan struct{}),
 	}
 }
 
@@ -126,6 +150,10 @@ func (s *service) validate() error {
 
 	if s.store == nil {
 		return errors.New("engine: no store")
+	}
+
+	if s.handlers == nil {
+		return errors.New("engine: no handlers")
 	}
 
 	if len(s.chains) == 0 {
@@ -184,6 +212,9 @@ func (s *service) Start(ctx context.Context) error {
 
 	s.started = true
 	s.cancel = cancel
+	s.publisher = newPublisher(s.log, s.store, s.chains, s.statusEvery, s.feedEvery)
+
+	go s.publisher.run()
 
 	var wg sync.WaitGroup
 
@@ -206,6 +237,8 @@ func (s *service) Start(ctx context.Context) error {
 	go func() {
 		wg.Wait()
 		cancel()
+		// The loops have reported their last commits.
+		s.publisher.end()
 		close(s.done)
 	}()
 

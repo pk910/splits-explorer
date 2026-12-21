@@ -11,10 +11,7 @@ import (
 )
 
 // This file is the only place that knows how the two ERC-20 metadata calls
-// are encoded. Package abi has the general codec, but its implementation is
-// built by another stream; once it is there, erc20Symbol and erc20Decimals
-// can be rewritten on top of abi.Embedded("ERC20") without touching their
-// callers.
+// are encoded.
 
 var (
 	// symbolCall is the calldata of symbol(): the selector 0x95d89b41.
@@ -42,7 +39,7 @@ func abiUint(data []byte) (value uint64, ok bool) {
 }
 
 // decodeABIString decodes return data that holds a single ABI string. Bytes
-// that are not UTF-8 become U+FFFD, as in the decoder the subgraph ran on.
+// that are not UTF-8 become U+FFFD.
 func decodeABIString(data []byte) (string, bool) {
 	offset, ok := abiUint(data)
 	if !ok || offset > uint64(len(data)) {

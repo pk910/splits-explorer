@@ -3,36 +3,40 @@ package engine
 import (
 	"context"
 	"errors"
-	"math/big"
 	"testing"
 
+	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/pk910/splits-explorer/indexer/account"
+	"github.com/pk910/splits-explorer/indexer/catalog"
 	"github.com/pk910/splits-explorer/indexer/chain"
+	"github.com/pk910/splits-explorer/indexer/files"
 	"github.com/pk910/splits-explorer/indexer/journal"
-	"github.com/pk910/splits-explorer/indexer/protocol"
-	"github.com/pk910/splits-explorer/indexer/registry"
-	"github.com/pk910/splits-explorer/indexer/spx"
-	"github.com/pk910/splits-explorer/indexer/spxpb"
+	"github.com/pk910/splits-explorer/indexer/ledger"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
 	"github.com/pk910/splits-explorer/indexer/store"
 )
 
-func newTestTxn(t *testing.T, st store.Store, caller chain.Caller) (*Txn, *registry.Registry) {
+// newTestTxn returns a batch view over the seeded store, with the catalog
+// and the feed it works on.
+func newTestTxn(t *testing.T, st store.Store, caller chain.Caller) (*Txn, *catalog.Catalog, *ledger.Feed) {
 	t.Helper()
 
-	reg, err := registry.Load(context.Background(), st, testChainID, 0)
+	ctx := context.Background()
+
+	contracts, err := catalog.Load(ctx, NewReader(st), testChainID, readCursor(t, st).Catalog)
+	require.NoError(t, err)
+
+	feed, err := ledger.LoadFeed(ctx, NewReader(st), testChainID)
 	require.NoError(t, err)
 
 	return NewTxn(quietLog(), TxnParams{
-		Store:     st,
+		Reader:    NewReader(st),
 		Contracts: fakeContracts{id: testChainID},
 		Caller:    caller,
-		Registry:  reg,
-		Limits:    testLimits,
-		Policy:    account.DefaultEventPolicy(),
-	}), reg
+		Catalog:   contracts,
+	}), contracts, feed
 }
 
 func TestTxnAccount(t *testing.T) {
@@ -40,335 +44,305 @@ func TestTxnAccount(t *testing.T) {
 	st := newStore(t)
 	seed(t, st)
 
-	txn, _ := newTestTxn(t, st, &fakeCaller{})
-	assert.Equal(t, uint64(testChainID), txn.Chain().ChainID())
-	assert.Equal(t, account.DefaultEventPolicy(), txn.Policy())
+	txn, _, feed := newTestTxn(t, st, &fakeCaller{})
 
 	known, err := txn.Account(ctx, addr(1))
 	require.NoError(t, err)
 	assert.True(t, known.Exists())
-	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_USER, known.State().Type())
+	assert.Equal(t, splitspb.AccountType_ACCOUNT_TYPE_USER, known.Type())
+
+	same, err := txn.Account(ctx, addr(1))
+	require.NoError(t, err)
+	assert.Same(t, known, same, "one account per address and batch")
 
 	fresh, err := txn.Account(ctx, addr(0x77))
 	require.NoError(t, err)
-	assert.False(t, fresh.Exists())
-
-	// One instance per address: a change is visible through the next lookup.
-	known.AddAmount(spxpb.TokenAmountKind_TOKEN_AMOUNT_KIND_BALANCE, toyContract, toyToken, big.NewInt(5))
-
-	again, err := txn.Account(ctx, addr(1))
-	require.NoError(t, err)
-	assert.Same(t, known, again)
-
-	amount, ok := again.State().Amount(spxpb.TokenAmountKind_TOKEN_AMOUNT_KIND_BALANCE, toyContract, toyToken)
-	require.True(t, ok)
-	assert.Equal(t, int64(5), amount.Int64())
+	assert.False(t, fresh.Exists(), "an address without a head is an empty account")
 
 	_, err = txn.Account(ctx, []byte{1, 2, 3})
 	require.Error(t, err)
 
-	// Nothing reaches the store before the batch is committed.
-	before := dump(t, st)
-	batch, err := txn.Batch(t.Context(), 1, 101, 110)
+	loaded, written := txn.Accounts()
+	assert.Equal(t, 2, loaded)
+	assert.Zero(t, written)
+
+	// Nothing changed: no files, and the view is over.
+	out, err := txn.Files(ctx, feed, nil)
 	require.NoError(t, err)
-	requireSameStore(t, before, dump(t, st))
+	assert.Empty(t, out)
 
-	// Only the changed account is in the batch.
-	require.Len(t, batch.Mutations, 1)
-	assert.Equal(t, spx.HeadKey(testChainID, addr(1)), batch.Mutations[0].Key)
-	assert.Equal(t, journal.OpAppend, batch.Mutations[0].Op)
-	assert.Equal(t, &journal.Batch{
-		ChainID: testChainID, Number: 1, FromBlock: 101, ToBlock: 110, Mutations: batch.Mutations,
-	}, batch)
-
-	// The view is over.
 	_, err = txn.Account(ctx, addr(1))
-	require.Error(t, err)
-	_, err = txn.Token(ctx, goodCoin)
-	require.Error(t, err)
-	require.Error(t, txn.Track(chain.NewContract{Address: wallet}, spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2, 1))
-	_, err = txn.Batch(t.Context(), 1, 101, 110)
-	require.Error(t, err)
+	require.ErrorIs(t, err, errTxnFinished)
+
+	_, err = txn.Token(ctx, addr(1))
+	require.ErrorIs(t, err, errTxnFinished)
+	require.ErrorIs(t, txn.Track(chain.NewContract{Address: addr(5)},
+		splitspb.AccountType_ACCOUNT_TYPE_SPLIT, 1), errTxnFinished)
+
+	_, err = txn.Files(ctx, feed, nil)
+	require.ErrorIs(t, err, errTxnFinished)
 }
 
-func TestTxnBatchIsDeterministic(t *testing.T) {
+// toyChanges makes the same changes through a batch view every time it is
+// called on a view of the same store.
+func toyChanges(t *testing.T, txn *Txn) []FeedLine {
+	t.Helper()
+
+	ctx := context.Background()
+	batch := toyHandlers(txn)
+
+	// Addresses in descending order: the files must not follow it.
+	for i, log := range []chain.Log{
+		toyLog(101, 0, 0, opCreate, addr(4), wallet),
+		toyLog(101, 1, 0, opTransfer, addr(3), addr(0x200)),
+		toyLog(102, 0, 0, opFollowed, wallet, nil),
+		toyLog(102, 1, 0, opFollowed, swapper, nil),
+		toyLog(103, 0, 0, opToken, addr(1), goodCoin),
+	} {
+		handled, err := batch.Dispatch(ctx, &log)
+		require.NoError(t, err, "log %d", i)
+		require.True(t, handled)
+	}
+
+	require.NoError(t, batch.Finish(ctx))
+
+	return batch.FeedLines()
+}
+
+func TestTxnFiles(t *testing.T) {
 	ctx := context.Background()
 	st := newStore(t)
 	seed(t, st)
 
-	build := func(order []uint32) *journal.Batch {
-		txn, _ := newTestTxn(t, st, tokenCaller(goodCoin, "TOY", 18))
+	txn, contracts, feed := newTestTxn(t, st, tokenCaller(goodCoin))
+	lines := toyChanges(t, txn)
+	require.Len(t, lines, 3)
 
-		for _, n := range order {
-			file, err := txn.Account(ctx, addr(n))
-			require.NoError(t, err)
+	out, err := txn.Files(ctx, feed, lines)
+	require.NoError(t, err)
 
-			file.AddAmount(spxpb.TokenAmountKind_TOKEN_AMOUNT_KIND_BALANCE, toyContract, toyToken, big.NewInt(int64(n)))
-		}
+	keys := make([]string, 0, len(out))
+	for _, file := range out {
+		keys = append(keys, file.Key)
 
-		require.NoError(t, txn.Track(chain.NewContract{Address: wallet, Kind: chain.KindSplitWalletV2},
-			spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2, 105))
-
-		_, err := txn.Token(ctx, goodCoin)
+		kind, err := files.KindOf(file.Body)
 		require.NoError(t, err)
-
-		batch, err := txn.Batch(t.Context(), 1, 101, 110)
-		require.NoError(t, err)
-
-		return batch
+		assert.Equal(t, file.Kind, kind)
 	}
 
-	first := build([]uint32{4, 0x500, 1, 3, 2})
-	second := build([]uint32{2, 3, 0x500, 4, 1})
-	assert.Equal(t, first, second)
-
-	keys := make([]string, 0, len(first.Mutations))
-	for _, m := range first.Mutations {
-		keys = append(keys, m.Key)
-	}
-
-	// Accounts by address, then the registry: contracts, tokens.
+	// The accounts in the order of their addresses, then the feed, then the
+	// catalog.
 	assert.Equal(t, []string{
-		spx.HeadKey(testChainID, addr(1)), spx.HeadKey(testChainID, addr(2)),
-		spx.HeadKey(testChainID, addr(3)), spx.HeadKey(testChainID, addr(4)),
-		spx.HeadKey(testChainID, addr(0x500)),
-		spx.ContractsKey(testChainID), spx.TokensKey(testChainID),
+		files.HeadKey(testChainID, addr(1)),
+		files.HeadKey(testChainID, addr(3)),
+		files.HeadKey(testChainID, addr(4)),
+		files.HeadKey(testChainID, addr(0x200)),
+		files.HeadKey(testChainID, wallet),
+		files.HeadKey(testChainID, swapper),
+		files.FeedKey(testChainID),
+		files.ContractsKey(testChainID, 0),
+		files.TokensKey(testChainID, 0),
 	}, keys)
+
+	loaded, written := txn.Accounts()
+	assert.Equal(t, 6, loaded)
+	assert.Equal(t, 6, written)
+	assert.True(t, txn.Followed())
+	assert.False(t, contracts.Changed(), "the catalog stands as its files")
+
+	fields := logrus.Fields{}
+	countKinds(append(out, ledger.Output{Key: "gone", Remove: true}), fields)
+	assert.Equal(t, logrus.Fields{
+		"files_head": 6, "files_feed": 1, "files_contracts": 1, "files_tokens": 1, "files_removed": 1,
+	}, fields)
+
+	// The same changes over the same store give the same files, byte for
+	// byte.
+	again, _, feedAgain := newTestTxn(t, st, tokenCaller(goodCoin))
+
+	second, err := again.Files(ctx, feedAgain, toyChanges(t, again))
+	require.NoError(t, err)
+	assert.Equal(t, out, second)
+
+	// Once the files are in the store, a view that changes nothing writes
+	// nothing, and the feed goes on from where it stands.
+	for i := range out {
+		require.NoError(t, journal.Apply(ctx, st, &out[i]))
+	}
+
+	idle := NewTxn(quietLog(), TxnParams{
+		Reader: NewReader(st), Contracts: fakeContracts{id: testChainID}, Caller: &fakeCaller{},
+		Catalog: contracts,
+	})
+
+	_, err = idle.Account(ctx, wallet)
+	require.NoError(t, err)
+
+	nothing, err := idle.Files(ctx, feed, nil)
+	require.NoError(t, err)
+	assert.Empty(t, nothing)
 }
 
-func TestTxnEmptyBatch(t *testing.T) {
+func TestTxnFilesRejectsFeedLinesOutOfOrder(t *testing.T) {
 	ctx := context.Background()
 	st := newStore(t)
 	seed(t, st)
 
-	txn, _ := newTestTxn(t, st, &fakeCaller{})
+	txn, _, feed := newTestTxn(t, st, tokenCaller(goodCoin))
+	lines := toyChanges(t, txn)
+	lines[0], lines[2] = lines[2], lines[0]
 
-	// Reading changes nothing, and neither does a contract that has neither
-	// an account type nor an oracle type.
-	_, err := txn.Account(ctx, addr(1))
-	require.NoError(t, err)
-	require.NoError(t, txn.Track(chain.NewContract{Address: oracle, Kind: chain.KindUnknown},
-		spxpb.AccountType_ACCOUNT_TYPE_UNSPECIFIED, 105))
-
-	batch, err := txn.Batch(t.Context(), 1, 101, 110)
-	require.NoError(t, err)
-	assert.Empty(t, batch.Mutations)
-	assert.False(t, txn.RegistryChanged())
+	_, err := txn.Files(ctx, feed, lines)
+	require.ErrorContains(t, err, "out of order")
 }
 
 func TestTxnTrack(t *testing.T) {
 	st := newStore(t)
 	seed(t, st)
 
-	txn, reg := newTestTxn(t, st, &fakeCaller{})
+	txn, contracts, _ := newTestTxn(t, st, &fakeCaller{})
 
-	// From the registry.
 	kind, ok := txn.Tracked(swapper)
-	require.True(t, ok)
+	require.True(t, ok, "from the catalog")
 	assert.Equal(t, chain.KindSwapper, kind)
+	assert.False(t, txn.Followed())
 
-	_, ok = txn.Tracked(wallet)
-	assert.False(t, ok)
-
-	// A new contract: followed at once, and recorded in the registry.
+	// A followed contract: tracked at once, and catalogued.
 	require.NoError(t, txn.Track(chain.NewContract{Address: wallet, Kind: chain.KindSplitWalletV2},
-		spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2O2, 105))
+		splitspb.AccountType_ACCOUNT_TYPE_SPLIT_V2O1, 77))
 
 	kind, ok = txn.Tracked(wallet)
 	require.True(t, ok)
 	assert.Equal(t, chain.KindSplitWalletV2, kind)
+	assert.True(t, txn.Followed())
 
-	recorded, ok := reg.Contract(wallet)
+	entry, ok := contracts.Contract(wallet)
 	require.True(t, ok)
-	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2O2, recorded.GetType())
-	assert.Equal(t, uint64(105), recorded.GetCreatedBlock())
-	assert.True(t, txn.RegistryChanged())
+	assert.Equal(t, splitspb.AccountType_ACCOUNT_TYPE_SPLIT_V2O1, entry.GetType())
+	assert.Equal(t, uint64(77), entry.GetCreatedBlock())
 
-	// Registering it again adds no second record.
+	// Tracking it again changes nothing, whatever the block.
 	require.NoError(t, txn.Track(chain.NewContract{Address: wallet, Kind: chain.KindSplitWalletV2},
-		spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2O2, 300))
-	assert.Equal(t, 2, reg.ContractCount())
+		splitspb.AccountType_ACCOUNT_TYPE_SPLIT_V2O1, 99))
 
-	recorded, _ = reg.Contract(wallet)
-	assert.Equal(t, uint64(105), recorded.GetCreatedBlock())
+	entry, _ = contracts.Contract(wallet)
+	assert.Equal(t, uint64(77), entry.GetCreatedBlock())
 
-	// An oracle has no account type: it is recorded by its oracle type.
-	require.NoError(t, txn.Track(chain.NewContract{Address: oracle, Kind: chain.KindUniV3Oracle},
-		spxpb.AccountType_ACCOUNT_TYPE_UNSPECIFIED, 106))
+	// An oracle is followed under the kind of its oracle kind.
+	require.NoError(t, txn.Track(chain.NewContract{Address: oracle, Kind: chain.KindChainlinkOracle},
+		splitspb.AccountType_ACCOUNT_TYPE_ORACLE, 80))
 
 	kind, ok = txn.Tracked(oracle)
 	require.True(t, ok)
-	assert.Equal(t, chain.KindUniV3Oracle, kind)
+	assert.Equal(t, chain.KindChainlinkOracle, kind)
 
-	recordedOracle, ok := reg.Contract(oracle)
-	require.True(t, ok)
-	assert.Equal(t, spxpb.OracleType_ORACLE_TYPE_UNISWAP_V3_TWAP, recordedOracle.GetOracle())
-	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_UNSPECIFIED, recordedOracle.GetType())
+	entry, _ = contracts.Contract(oracle)
+	assert.Equal(t, splitspb.AccountType_ACCOUNT_TYPE_ORACLE, entry.GetType())
+	assert.Equal(t, splitspb.OracleKind_ORACLE_KIND_CHAINLINK, entry.GetOracle())
 
-	// A v1 split is recorded but is not a contract to follow.
-	v1 := addr(0x600)
-	require.NoError(t, txn.Track(chain.NewContract{Address: v1},
-		spxpb.AccountType_ACCOUNT_TYPE_SPLIT, 107))
+	// Contracts that are catalogued but not followed: a v1 split, and an
+	// oracle no factory of the chain created.
+	require.NoError(t, txn.Track(chain.NewContract{Address: addr(0x501)},
+		splitspb.AccountType_ACCOUNT_TYPE_SPLIT, 81))
+	require.NoError(t, txn.Track(chain.NewContract{Address: addr(0x502)},
+		splitspb.AccountType_ACCOUNT_TYPE_ORACLE, 82))
 
-	_, ok = txn.Tracked(v1)
+	for _, address := range [][]byte{addr(0x501), addr(0x502)} {
+		_, ok = txn.Tracked(address)
+		assert.False(t, ok)
+
+		_, ok = contracts.Contract(address)
+		assert.True(t, ok)
+	}
+
+	entry, _ = contracts.Contract(addr(0x502))
+	assert.Equal(t, splitspb.OracleKind_ORACLE_KIND_UNKNOWN, entry.GetOracle())
+
+	// What the next batch follows is what this one followed.
+	next := NewTracked(contracts)
+	assert.Equal(t, 3, next.Len())
+
+	kind, _ = next.Kind(oracle)
+	assert.Equal(t, chain.KindChainlinkOracle, kind)
+
+	// Refused: a user, a bad address, and an account type that would be
+	// followed under another kind than the one named.
+	require.Error(t, txn.Track(chain.NewContract{Address: addr(0x503)},
+		splitspb.AccountType_ACCOUNT_TYPE_USER, 1))
+	require.Error(t, txn.Track(chain.NewContract{Address: []byte{1}, Kind: chain.KindSwapper},
+		splitspb.AccountType_ACCOUNT_TYPE_SWAPPER, 1))
+	require.Error(t, txn.Track(chain.NewContract{Address: addr(0x504), Kind: chain.KindSwapper},
+		splitspb.AccountType_ACCOUNT_TYPE_VESTING, 1))
+	require.Error(t, txn.Track(chain.NewContract{Address: addr(0x505), Kind: chain.KindSwapper},
+		splitspb.AccountType_ACCOUNT_TYPE_ORACLE, 1))
+	require.Error(t, txn.Track(chain.NewContract{Address: addr(0x506), Kind: chain.KindSplitWalletV2},
+		splitspb.AccountType_ACCOUNT_TYPE_SPLIT, 1))
+
+	_, ok = contracts.Contract(addr(0x504))
 	assert.False(t, ok)
-
-	_, ok = reg.Contract(v1)
-	assert.True(t, ok)
-
-	// Refused: users and malformed addresses.
-	require.Error(t, txn.Track(chain.NewContract{Address: addr(0x601)},
-		spxpb.AccountType_ACCOUNT_TYPE_USER, 108))
-	require.Error(t, txn.Track(chain.NewContract{Address: []byte{1}},
-		spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2, 108))
-
-	// The batch carries the registry change.
-	batch, err := txn.Batch(t.Context(), 1, 101, 110)
-	require.NoError(t, err)
-	require.Len(t, batch.Mutations, 1)
-	assert.Equal(t, spx.ContractsKey(testChainID), batch.Mutations[0].Key)
 }
 
 func TestTxnToken(t *testing.T) {
 	ctx := context.Background()
-	rpcDown := errors.New("rpc is down")
+	st := newStore(t)
+	seed(t, st)
 
-	bytes32Symbol := make([]byte, 32)
-	copy(bytes32Symbol, "MKR")
+	caller := tokenCaller(goodCoin)
+	// A token whose symbol() answers with something that is no string, and
+	// one whose decimals do not fit.
+	odd := addr(0x73)
+	caller.answers[callKey(odd, symbolCall)] = abiNumber(7)
+	caller.answers[callKey(odd, decimalsCall)] = append([]byte{1}, make([]byte, 31)...)
 
-	symbol := func(s string) *string { return &s }
-	decimals := func(d int32) *int32 { return &d }
+	txn, contracts, _ := newTestTxn(t, st, caller)
 
-	tests := []struct {
-		name         string
-		answers      map[string][]byte
-		errs         map[string]error
-		wantSymbol   *string
-		wantDecimals *int32
-		wantErr      error
-	}{
-		{
-			name: "both calls answer",
-			answers: map[string][]byte{
-				callKey(goodCoin, symbolCall): abiString("USDC"), callKey(goodCoin, decimalsCall): abiNumber(6),
-			},
-			wantSymbol: symbol("USDC"), wantDecimals: decimals(6),
-		},
-		{
-			name:    "both calls revert",
-			answers: nil,
-		},
-		{
-			name:         "symbol reverts",
-			answers:      map[string][]byte{callKey(goodCoin, decimalsCall): abiNumber(18)},
-			wantDecimals: decimals(18),
-		},
-		{
-			name:       "decimals reverts",
-			answers:    map[string][]byte{callKey(goodCoin, symbolCall): abiString("WETH")},
-			wantSymbol: symbol("WETH"),
-		},
-		{
-			name: "symbol is bytes32, which does not decode as a string",
-			answers: map[string][]byte{
-				callKey(goodCoin, symbolCall): bytes32Symbol, callKey(goodCoin, decimalsCall): abiNumber(18),
-			},
-			wantDecimals: decimals(18),
-		},
-		{
-			name: "no code at the address: empty return data",
-			answers: map[string][]byte{
-				callKey(goodCoin, symbolCall): {}, callKey(goodCoin, decimalsCall): {},
-			},
-		},
-		{
-			name: "empty symbol and zero decimals are values, not reverts",
-			answers: map[string][]byte{
-				callKey(goodCoin, symbolCall): abiString(""), callKey(goodCoin, decimalsCall): abiNumber(0),
-			},
-			wantSymbol: symbol(""), wantDecimals: decimals(0),
-		},
-		{
-			name: "decimals that do not fit",
-			answers: map[string][]byte{
-				callKey(goodCoin, symbolCall):   abiString("BIG"),
-				callKey(goodCoin, decimalsCall): abiNumber(1 << 40),
-			},
-			wantSymbol: symbol("BIG"),
-		},
-		{
-			name:    "a failing endpoint is an error, not a revert",
-			errs:    map[string]error{callKey(goodCoin, symbolCall): rpcDown},
-			wantErr: rpcDown,
-		},
-		{
-			name:    "also on the second call",
-			answers: map[string][]byte{callKey(goodCoin, symbolCall): abiString("USDC")},
-			errs:    map[string]error{callKey(goodCoin, decimalsCall): rpcDown},
-			wantErr: rpcDown,
-		},
+	token, err := txn.Token(ctx, goodCoin)
+	require.NoError(t, err)
+	assert.Equal(t, goodCoin, token.GetAddress())
+	assert.Equal(t, "TOY", token.GetSymbol())
+	assert.Equal(t, int32(18), token.GetDecimals())
+	assert.Equal(t, 2, caller.called())
+
+	again, err := txn.Token(ctx, goodCoin)
+	require.NoError(t, err)
+	assert.Same(t, token, again)
+	assert.Equal(t, 2, caller.called(), "the catalog answers")
+
+	for _, address := range [][]byte{badCoin, odd} {
+		token, err = txn.Token(ctx, address)
+		require.NoError(t, err)
+		assert.Nil(t, token.Symbol)
+		assert.Nil(t, token.Decimals)
+
+		_, ok := contracts.Token(address)
+		assert.True(t, ok, "a token that does not answer is recorded all the same")
 	}
 
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			caller := &fakeCaller{answers: test.answers, errs: test.errs}
-			txn, reg := newTestTxn(t, newStore(t), caller)
+	// A failing endpoint is not a token without a symbol: nothing is
+	// recorded, the batch fails.
+	down := addr(0x74)
+	caller.errs = map[string]error{callKey(down, decimalsCall): errors.New("rpc is down")}
+	caller.answers[callKey(down, symbolCall)] = abiString("DWN")
 
-			token, err := txn.Token(ctx, goodCoin)
+	_, err = txn.Token(ctx, down)
+	require.ErrorContains(t, err, "rpc is down")
 
-			if test.wantErr != nil {
-				require.ErrorIs(t, err, test.wantErr)
-				assert.Zero(t, reg.TokenCount(), "nothing is recorded")
-				assert.False(t, txn.RegistryChanged())
+	_, ok := contracts.Token(down)
+	assert.False(t, ok)
 
-				return
-			}
-
-			require.NoError(t, err)
-			assert.Equal(t, goodCoin, token.GetAddress())
-			assert.Equal(t, test.wantSymbol, token.Symbol)
-			assert.Equal(t, test.wantDecimals, token.Decimals)
-			assert.Equal(t, 2, caller.calls)
-
-			// The token is created once: the registry answers from now on.
-			again, err := txn.Token(ctx, goodCoin)
-			require.NoError(t, err)
-			assert.Same(t, token, again)
-			assert.Equal(t, 2, caller.calls)
-			assert.True(t, txn.RegistryChanged())
-
-			batch, err := txn.Batch(t.Context(), 1, 1, 2)
-			require.NoError(t, err)
-			require.Len(t, batch.Mutations, 1)
-			assert.Equal(t, spx.TokensKey(testChainID), batch.Mutations[0].Key)
-		})
-	}
-
-	t.Run("malformed address", func(t *testing.T) {
-		txn, _ := newTestTxn(t, newStore(t), &fakeCaller{})
-
-		_, err := txn.Token(ctx, []byte{1, 2})
-		require.Error(t, err)
-	})
+	_, err = txn.Token(ctx, []byte{1, 2})
+	require.Error(t, err)
 }
 
-func TestTxnScratchAndCall(t *testing.T) {
+func TestTxnCall(t *testing.T) {
 	ctx := context.Background()
+	st := newStore(t)
+	seed(t, st)
+
 	caller := &fakeCaller{answers: map[string][]byte{callKey(addr(9), []byte{1, 2, 3, 4}): {0xff}}}
-	txn, _ := newTestTxn(t, newStore(t), caller)
+	txn, _, _ := newTestTxn(t, st, caller)
 
-	var _ protocol.Txn = txn
-
-	one := txn.Tx([]byte("tx-1"))
-	one.Set("seen", 3)
-
-	same := txn.Tx([]byte("tx-1"))
-	value, ok := same.Get("seen")
-	require.True(t, ok)
-	assert.Equal(t, 3, value)
-
-	_, ok = txn.Tx([]byte("tx-2")).Get("seen")
-	assert.False(t, ok, "another transaction has its own scratch space")
+	assert.Equal(t, uint64(testChainID), txn.Chain().ChainID())
 
 	out, err := txn.Call(ctx, addr(9), []byte{1, 2, 3, 4})
 	require.NoError(t, err)
@@ -376,6 +350,47 @@ func TestTxnScratchAndCall(t *testing.T) {
 
 	_, err = txn.Call(ctx, addr(9), []byte{9})
 	require.ErrorIs(t, err, chain.ErrReverted)
+}
+
+type fakeReceipts struct{ logs []chain.Log }
+
+func (f *fakeReceipts) TransactionLogs(context.Context, []byte) ([]chain.Log, error) {
+	return f.logs, nil
+}
+
+type fakeInputs struct{ transaction chain.Transaction }
+
+func (f *fakeInputs) Transaction(context.Context, []byte) (*chain.Transaction, error) {
+	return &f.transaction, nil
+}
+
+// The batch view hands out receipts and transactions if it was given their
+// readers, and says so clearly if it was not.
+func TestTxnTransactionReaders(t *testing.T) {
+	ctx := context.Background()
+	st := newStore(t)
+	seed(t, st)
+
+	txn, _, _ := newTestTxn(t, st, &fakeCaller{})
+
+	_, err := txn.TransactionLogs(ctx, make([]byte, 32))
+	require.ErrorIs(t, err, ErrNoTransactionLogs)
+
+	_, err = txn.TransactionInput(ctx, make([]byte, 32))
+	require.ErrorIs(t, err, ErrNoTransactionInput)
+
+	txn.params.Receipts = &fakeReceipts{logs: []chain.Log{{LogIndex: 7}}}
+	txn.params.Inputs = &fakeInputs{transaction: chain.Transaction{From: addr(1), Input: []byte{7}}}
+
+	logs, err := txn.TransactionLogs(ctx, make([]byte, 32))
+	require.NoError(t, err)
+	require.Len(t, logs, 1)
+	assert.Equal(t, uint64(7), logs[0].LogIndex)
+
+	transaction, err := txn.TransactionInput(ctx, make([]byte, 32))
+	require.NoError(t, err)
+	assert.Equal(t, addr(1), transaction.From)
+	assert.Equal(t, []byte{7}, transaction.Input)
 }
 
 func TestDecodeABIString(t *testing.T) {
@@ -421,25 +436,26 @@ func bigWord() []byte {
 
 func TestKindOf(t *testing.T) {
 	tests := []struct {
-		accountType spxpb.AccountType
+		accountType splitspb.AccountType
 		want        chain.Kind
 		ok          bool
 	}{
-		{spxpb.AccountType_ACCOUNT_TYPE_UNSPECIFIED, chain.KindUnknown, false},
-		{spxpb.AccountType_ACCOUNT_TYPE_USER, chain.KindUnknown, false},
-		{spxpb.AccountType_ACCOUNT_TYPE_SPLIT, chain.KindUnknown, false},
-		{spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2, chain.KindSplitWalletV2, true},
-		{spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2O1, chain.KindSplitWalletV2, true},
-		{spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2O2, chain.KindSplitWalletV2, true},
-		{spxpb.AccountType_ACCOUNT_TYPE_VESTING, chain.KindVestingModule, true},
-		{spxpb.AccountType_ACCOUNT_TYPE_WATERFALL, chain.KindWaterfallModule, true},
-		{spxpb.AccountType_ACCOUNT_TYPE_LIQUID_SPLIT, chain.KindLiquidSplit, true},
-		{spxpb.AccountType_ACCOUNT_TYPE_SWAPPER, chain.KindSwapper, true},
-		{spxpb.AccountType_ACCOUNT_TYPE_PASS_THROUGH_WALLET, chain.KindPassThroughWallet, true},
+		{splitspb.AccountType_ACCOUNT_TYPE_UNSPECIFIED, chain.KindUnknown, false},
+		{splitspb.AccountType_ACCOUNT_TYPE_USER, chain.KindUnknown, false},
+		{splitspb.AccountType_ACCOUNT_TYPE_SPLIT, chain.KindUnknown, false},
+		{splitspb.AccountType_ACCOUNT_TYPE_SPLIT_V2, chain.KindSplitWalletV2, true},
+		{splitspb.AccountType_ACCOUNT_TYPE_SPLIT_V2O1, chain.KindSplitWalletV2, true},
+		{splitspb.AccountType_ACCOUNT_TYPE_SPLIT_V2O2, chain.KindSplitWalletV2, true},
+		{splitspb.AccountType_ACCOUNT_TYPE_VESTING, chain.KindVestingModule, true},
+		{splitspb.AccountType_ACCOUNT_TYPE_WATERFALL, chain.KindWaterfallModule, true},
+		{splitspb.AccountType_ACCOUNT_TYPE_LIQUID_SPLIT, chain.KindLiquidSplit, true},
+		{splitspb.AccountType_ACCOUNT_TYPE_SWAPPER, chain.KindSwapper, true},
+		{splitspb.AccountType_ACCOUNT_TYPE_PASS_THROUGH_WALLET, chain.KindPassThroughWallet, true},
+		{splitspb.AccountType_ACCOUNT_TYPE_ORACLE, chain.KindUnknown, false},
 	}
 
 	// Every account type of the schema is decided here.
-	assert.Len(t, tests, len(spxpb.AccountType_name))
+	assert.Len(t, tests, len(splitspb.AccountType_name))
 
 	for _, test := range tests {
 		t.Run(test.accountType.String(), func(t *testing.T) {
@@ -448,185 +464,83 @@ func TestKindOf(t *testing.T) {
 			assert.Equal(t, test.ok, ok)
 		})
 	}
+
+	// Every oracle kind as well, and back.
+	assert.Len(t, splitspb.OracleKind_name, 4)
+
+	for oracleKind, want := range map[splitspb.OracleKind]chain.Kind{
+		splitspb.OracleKind_ORACLE_KIND_UNSPECIFIED:     chain.KindUnknown,
+		splitspb.OracleKind_ORACLE_KIND_UNISWAP_V3_TWAP: chain.KindUniV3Oracle,
+		splitspb.OracleKind_ORACLE_KIND_CHAINLINK:       chain.KindChainlinkOracle,
+		splitspb.OracleKind_ORACLE_KIND_UNKNOWN:         chain.KindUnknown,
+	} {
+		kind, ok := KindOfOracle(oracleKind)
+		assert.Equal(t, want, kind)
+		assert.Equal(t, want != chain.KindUnknown, ok)
+
+		if ok {
+			assert.Equal(t, oracleKind, oracleOfKind(kind))
+		}
+	}
 }
 
 func TestNewTracked(t *testing.T) {
-	reg := registry.New(testChainID, 0)
+	contracts := catalog.New(testChainID)
 
-	add := func(n uint32, accountType spxpb.AccountType) {
-		require.NoError(t, reg.AddContract(&spxpb.Contract{Address: addr(n), Type: accountType}))
+	add := func(n uint32, accountType splitspb.AccountType, oracleKind splitspb.OracleKind) {
+		contracts.AddContract(&splitspb.Contract{Address: addr(n), Type: accountType, Oracle: oracleKind})
 	}
 
-	add(30, spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2)
-	add(10, spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2O2)
-	add(20, spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2O1)
-	add(40, spxpb.AccountType_ACCOUNT_TYPE_SPLIT)
-	add(50, spxpb.AccountType_ACCOUNT_TYPE_LIQUID_SPLIT)
+	none := splitspb.OracleKind_ORACLE_KIND_UNSPECIFIED
 
-	tracked := NewTracked(reg)
-	assert.Equal(t, 4, tracked.Len())
+	add(30, splitspb.AccountType_ACCOUNT_TYPE_SPLIT_V2, none)
+	add(10, splitspb.AccountType_ACCOUNT_TYPE_SPLIT_V2O2, none)
+	add(20, splitspb.AccountType_ACCOUNT_TYPE_SPLIT_V2O1, none)
+	add(40, splitspb.AccountType_ACCOUNT_TYPE_SPLIT, none)
+	add(50, splitspb.AccountType_ACCOUNT_TYPE_LIQUID_SPLIT, none)
+	add(60, splitspb.AccountType_ACCOUNT_TYPE_ORACLE, splitspb.OracleKind_ORACLE_KIND_UNISWAP_V3_TWAP)
+	add(70, splitspb.AccountType_ACCOUNT_TYPE_UNSPECIFIED, splitspb.OracleKind_ORACLE_KIND_CHAINLINK)
+	add(80, splitspb.AccountType_ACCOUNT_TYPE_ORACLE, splitspb.OracleKind_ORACLE_KIND_UNKNOWN)
+
+	tracked := NewTracked(contracts)
+	assert.Equal(t, 6, tracked.Len())
 	assert.Equal(t, [][]byte{addr(10), addr(20), addr(30)}, tracked.Addresses(chain.KindSplitWalletV2))
 	assert.Equal(t, [][]byte{addr(50)}, tracked.Addresses(chain.KindLiquidSplit))
+	assert.Equal(t, [][]byte{addr(60)}, tracked.Addresses(chain.KindUniV3Oracle))
+	assert.Equal(t, [][]byte{addr(70)}, tracked.Addresses(chain.KindChainlinkOracle))
 	assert.Empty(t, tracked.Addresses(chain.KindSwapper))
 
 	kind, ok := tracked.Kind(addr(50))
 	require.True(t, ok)
 	assert.Equal(t, chain.KindLiquidSplit, kind)
 
-	_, ok = tracked.Kind(addr(40))
-	assert.False(t, ok, "a v1 split is not followed")
-}
-
-type fakeReceipts struct{ logs []chain.Log }
-
-func (f *fakeReceipts) TransactionLogs(context.Context, []byte) ([]chain.Log, error) {
-	return f.logs, nil
-}
-
-// The batch view hands out transaction receipts if it was given a reader,
-// and says so clearly if it was not.
-func TestTxnTransactionLogs(t *testing.T) {
-	st := newStore(t)
-	seed(t, st)
-
-	txn, _ := newTestTxn(t, st, &fakeCaller{})
-
-	var reader protocol.TransactionLogReader = txn
-
-	_, err := reader.TransactionLogs(context.Background(), make([]byte, 32))
-	require.ErrorIs(t, err, protocol.ErrNoTransactionLogs)
-
-	txn.params.Receipts = &fakeReceipts{logs: []chain.Log{{LogIndex: 7}}}
-
-	logs, err := reader.TransactionLogs(context.Background(), make([]byte, 32))
-	require.NoError(t, err)
-	require.Len(t, logs, 1)
-	assert.Equal(t, uint64(7), logs[0].LogIndex)
-}
-
-type fakeInputs struct{ transaction chain.Transaction }
-
-func (f *fakeInputs) Transaction(context.Context, []byte) (*chain.Transaction, error) {
-	return &f.transaction, nil
-}
-
-// The batch view hands out transactions if it was given a reader, and says
-// so clearly if it was not.
-func TestTxnTransactionInput(t *testing.T) {
-	st := newStore(t)
-	seed(t, st)
-
-	txn, _ := newTestTxn(t, st, &fakeCaller{})
-
-	var reader protocol.TransactionInputReader = txn
-
-	_, err := reader.TransactionInput(context.Background(), make([]byte, 32))
-	require.ErrorIs(t, err, protocol.ErrNoTransactionInput)
-
-	txn.params.Inputs = &fakeInputs{transaction: chain.Transaction{From: addr(1), Input: []byte{7}}}
-
-	transaction, err := reader.TransactionInput(context.Background(), make([]byte, 32))
-	require.NoError(t, err)
-	assert.Equal(t, addr(1), transaction.From)
-	assert.Nil(t, transaction.To)
-	assert.Equal(t, []byte{7}, transaction.Input)
-}
-
-// Events filed under a contract account get an entry in the chain's activity
-// feed; events filed under a user do not.
-func TestTxnFeedEntries(t *testing.T) {
-	ctx := context.Background()
-	st := newStore(t)
-	seed(t, st)
-
-	txn, _ := newTestTxn(t, st, &fakeCaller{})
-
-	contract, user := addr(0x7001), addr(0x7002)
-
-	emit := func(address []byte, accountType spxpb.AccountType, timestamp uint64, id string) {
-		file, err := txn.Account(ctx, address)
-		require.NoError(t, err)
-
-		file.SetAccount(&spxpb.Account{Type: accountType})
-
-		event := &spxpb.Event{
-			Type:      spxpb.AccountEventType_ACCOUNT_EVENT_TYPE_DISTRIBUTION,
-			Timestamp: timestamp, RawId: id,
-		}
-		require.NoError(t, file.Emit(event))
+	for _, n := range []uint32{40, 80} {
+		_, ok = tracked.Kind(addr(n))
+		assert.False(t, ok, "a v1 split and an oracle of unknown kind are not followed")
 	}
-
-	emit(contract, spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2, 20, "later")
-	emit(contract, spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2, 10, "earlier")
-	emit(user, spxpb.AccountType_ACCOUNT_TYPE_USER, 15, "of a user")
-
-	_, err := txn.Batch(t.Context(), 1, 101, 110)
-	require.NoError(t, err)
-
-	entries := txn.FeedEntries()
-	require.Len(t, entries, 2)
-	assert.Equal(t, "earlier", entries[0].GetRawId(), "feed order, not emission order")
-	assert.Equal(t, "later", entries[1].GetRawId())
-	assert.Equal(t, contract, entries[0].GetContract())
-	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2, entries[0].GetAccountType())
 }
 
-// TestTxnBatchWritesCopies checks that ending a batch brings the copies up
-// to date: a split set by a handler gives its recipient and its controller
-// their relations, and the split the account types of both.
-func TestTxnBatchWritesCopies(t *testing.T) {
-	ctx := context.Background()
-	st := newStore(t)
+func TestCacheable(t *testing.T) {
+	head := files.HeadKey(1, addr(1))
 
-	txn, _ := newTestTxn(t, st, &fakeCaller{})
-	split, recipient, controller := addr(0x51), addr(0xa1), addr(0xc1)
-
-	for _, user := range [][]byte{recipient, controller} {
-		file, err := txn.Account(ctx, user)
-		require.NoError(t, err)
-		file.SetAccount(&spxpb.Account{Type: spxpb.AccountType_ACCOUNT_TYPE_USER, CreatedBlock: 101})
-	}
-
-	require.NoError(t, txn.Track(chain.NewContract{Address: split},
-		spxpb.AccountType_ACCOUNT_TYPE_SPLIT, 101))
-
-	file, err := txn.Account(ctx, split)
-	require.NoError(t, err)
-	file.SetAccount(&spxpb.Account{Type: spxpb.AccountType_ACCOUNT_TYPE_SPLIT, CreatedBlock: 101})
-	file.SetSplit(&spxpb.Split{
-		Controller: controller, PendingController: make([]byte, 20), ChangedBlock: 101,
-		Recipients: []*spxpb.Recipient{{Account: recipient, Ownership: []byte{1}, SinceBlock: 101}},
-	})
-
-	batch, err := txn.Batch(ctx, 1, 101, 110)
-	require.NoError(t, err)
-
-	for _, m := range batch.Mutations {
-		require.NoError(t, journal.Apply(ctx, st, m, batch.Number))
-	}
-
-	loaded, written := txn.Accounts()
-	// The zero address is the pending controller: read for its type, not
-	// written.
-	assert.Equal(t, 4, loaded)
-	assert.Equal(t, 3, written)
-
-	for holder, role := range map[string]spxpb.Role{
-		string(recipient):  spxpb.Role_ROLE_RECIPIENT,
-		string(controller): spxpb.Role_ROLE_CONTROLLER,
+	for key, want := range map[string]bool{
+		head:                                   true,
+		files.ActivityChunkKey(1, addr(1), 3):  true,
+		files.ActivityIndexKey(1, addr(1)):     true,
+		files.MembersPageKey(1, addr(1), 0):    true,
+		files.RelationsChunkKey(1, addr(1), 0): true,
+		files.TotalsPageKey(1, addr(1), 0):     true,
+		files.FeedKey(8453):                    true,
+		files.FeedChunkKey(8453, 2):            true,
+		files.CursorKey(1):                     true,
+		files.ContractsKey(1, 0):               true,
+		files.TokensKey(1, 4):                  true,
+		files.DetailKey(1, addr(1), 9):         false,
+		files.JournalKey(1, 12):                false,
+		files.StatusKey:                        false,
+		files.GlobalFeedKey:                    false,
+		"elsewhere/1/a/00":                     false,
 	} {
-		snap, err := account.Read(ctx, st, testChainID, []byte(holder))
-		require.NoError(t, err)
-		require.Len(t, snap.Relations, 1)
-		assert.Equal(t, role, snap.Relations[0].GetRole())
-		assert.Equal(t, split, snap.Relations[0].GetContract())
-		assert.Equal(t, uint64(101), snap.Relations[0].GetSinceBlock())
-		assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_SPLIT, snap.Relations[0].GetContractType())
+		assert.Equal(t, want, Cacheable(key), key)
 	}
-
-	snap, err := account.Read(ctx, st, testChainID, split)
-	require.NoError(t, err)
-	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_USER, snap.State.Split().GetControllerType())
-	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_USER,
-		snap.State.Split().GetRecipients()[0].GetAccountType())
 }
