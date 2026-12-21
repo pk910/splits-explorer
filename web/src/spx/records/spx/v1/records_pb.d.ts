@@ -820,14 +820,6 @@ export declare type Swapper = Message<"spx.v1.Swapper"> & {
   beneficiaryType: AccountType;
 
   /**
-   * The oracle's type: a copy from the oracle's own record. The pairs an
-   * oracle knows are read from the oracle's object.
-   *
-   * @generated from field: spx.v1.OracleType oracle_type = 12;
-   */
-  oracleType: OracleType;
-
-  /**
    * @generated from field: uint64 changed_block = 14;
    */
   changedBlock: bigint;
@@ -1340,13 +1332,6 @@ export declare type Relation = Message<"spx.v1.Relation"> & {
    * @generated from field: bytes total_ownership = 9;
    */
   totalOwnership: Uint8Array;
-
-  /**
-   * Unix time of the contract's latest activity.
-   *
-   * @generated from field: uint64 latest_activity = 10;
-   */
-  latestActivity: bigint;
 
   /**
    * Whether the contract is paused (splits, swappers, pass-through wallets).
