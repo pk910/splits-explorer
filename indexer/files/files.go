@@ -1,0 +1,210 @@
+// Package files is the layout of the store: the keys of its files, their
+// kinds, how a file is encoded and the size each kind may have.
+//
+// A file is one protobuf message of package splitspb, compressed with raw
+// deflate, behind a 4-byte header. It is read whole and written whole.
+package files
+
+import (
+	"bytes"
+	"compress/flate"
+	"errors"
+	"fmt"
+	"io"
+	"sync"
+
+	"google.golang.org/protobuf/proto"
+)
+
+// Kind is the kind of a file, the third byte of its header.
+type Kind uint8
+
+// The kinds of files. Kinds from KindContracts on are the indexer's own
+// state.
+const (
+	KindHead           Kind = 1
+	KindActivityChunk  Kind = 2
+	KindActivityIndex  Kind = 3
+	KindDetail         Kind = 4
+	KindMembersPage    Kind = 5
+	KindRelationsChunk Kind = 6
+	KindTotalsPage     Kind = 7
+	KindFeed           Kind = 8
+	KindFeedChunk      Kind = 9
+
+	KindContracts Kind = 16
+	KindTokens    Kind = 17
+	KindJournal   Kind = 18
+)
+
+func (k Kind) String() string {
+	switch k {
+	case KindHead:
+		return "head"
+	case KindActivityChunk:
+		return "activity chunk"
+	case KindActivityIndex:
+		return "activity index"
+	case KindDetail:
+		return "detail"
+	case KindMembersPage:
+		return "members page"
+	case KindRelationsChunk:
+		return "relations chunk"
+	case KindTotalsPage:
+		return "totals page"
+	case KindFeed:
+		return "feed"
+	case KindFeedChunk:
+		return "feed chunk"
+	case KindContracts:
+		return "contracts"
+	case KindTokens:
+		return "tokens"
+	case KindJournal:
+		return "journal"
+	default:
+		return fmt.Sprintf("kind(%d)", uint8(k))
+	}
+}
+
+// Kinds lists the kinds of files browsers read, in the order of their
+// numbers.
+func Kinds() []Kind {
+	return []Kind{
+		KindHead, KindActivityChunk, KindActivityIndex, KindDetail, KindMembersPage,
+		KindRelationsChunk, KindTotalsPage, KindFeed, KindFeedChunk,
+	}
+}
+
+// Header of a file: the magic bytes, the kind and the version of the format.
+const (
+	magic0     = 'S'
+	magic1     = 'X'
+	Version    = 1
+	headerSize = 4
+)
+
+// KiB is 1,024 bytes.
+const KiB = 1 << 10
+
+// Limit is what a kind of file may weigh as it is stored.
+type Limit struct {
+	// Target is the size the layout aims to stay below; zero: none.
+	Target int
+	// Hard is the size at which writing fails.
+	Hard int
+}
+
+// LimitOf returns the limit of a kind. The indexer's own files have none.
+func LimitOf(kind Kind) Limit {
+	switch kind {
+	case KindHead:
+		return Limit{Target: 32 * KiB, Hard: 64 * KiB}
+	case KindActivityChunk, KindFeedChunk, KindRelationsChunk:
+		return Limit{Target: 32 * KiB, Hard: 256 * KiB}
+	case KindMembersPage, KindTotalsPage:
+		return Limit{Target: 64 * KiB, Hard: 256 * KiB}
+	case KindDetail, KindActivityIndex, KindFeed:
+		return Limit{Hard: 256 * KiB}
+	default:
+		return Limit{}
+	}
+}
+
+// Errors of this package.
+var (
+	// ErrTooLarge: a file would be larger than its kind allows.
+	ErrTooLarge = errors.New("files: file exceeds its size limit")
+	// ErrMalformed: the bytes are not a file of the expected kind.
+	ErrMalformed = errors.New("files: malformed file")
+)
+
+// maxDecoded bounds what a file inflates to.
+const maxDecoded = 64 << 20
+
+var deflaters = sync.Pool{
+	New: func() any {
+		// The level is valid, so NewWriter cannot fail.
+		writer, _ := flate.NewWriter(nil, flate.BestCompression)
+
+		return writer
+	},
+}
+
+var marshal = proto.MarshalOptions{Deterministic: true}
+
+// Encode returns the file of a message. key is used in the error only: the
+// call fails with ErrTooLarge, naming the key and the size, when the file
+// would exceed the hard limit of its kind.
+func Encode(kind Kind, key string, message proto.Message) ([]byte, error) {
+	raw, err := marshal.Marshal(message)
+	if err != nil {
+		return nil, fmt.Errorf("files: encode %s %s: %w", kind, key, err)
+	}
+
+	out := bytes.NewBuffer(make([]byte, 0, headerSize+len(raw)/2+16))
+	out.Write([]byte{magic0, magic1, byte(kind), Version})
+
+	writer, _ := deflaters.Get().(*flate.Writer)
+	writer.Reset(out)
+
+	if _, err := writer.Write(raw); err != nil {
+		return nil, fmt.Errorf("files: compress %s %s: %w", kind, key, err)
+	}
+
+	if err := writer.Close(); err != nil {
+		return nil, fmt.Errorf("files: compress %s %s: %w", kind, key, err)
+	}
+
+	deflaters.Put(writer)
+
+	if limit := LimitOf(kind); limit.Hard != 0 && out.Len() > limit.Hard {
+		return nil, fmt.Errorf("%w: %s %s is %d bytes, the limit is %d",
+			ErrTooLarge, kind, key, out.Len(), limit.Hard)
+	}
+
+	return out.Bytes(), nil
+}
+
+// KindOf returns the kind a file says it is.
+func KindOf(file []byte) (Kind, error) {
+	if len(file) < headerSize || file[0] != magic0 || file[1] != magic1 {
+		return 0, fmt.Errorf("%w: no header", ErrMalformed)
+	}
+
+	if file[3] != Version {
+		return 0, fmt.Errorf("%w: version %d", ErrMalformed, file[3])
+	}
+
+	return Kind(file[2]), nil
+}
+
+// Decode reads a file of the given kind into message.
+func Decode(kind Kind, file []byte, message proto.Message) error {
+	found, err := KindOf(file)
+	if err != nil {
+		return err
+	}
+
+	if found != kind {
+		return fmt.Errorf("%w: a %s where a %s is expected", ErrMalformed, found, kind)
+	}
+
+	reader := flate.NewReader(bytes.NewReader(file[headerSize:]))
+
+	raw, err := io.ReadAll(io.LimitReader(reader, maxDecoded+1))
+	if err != nil {
+		return fmt.Errorf("%w: %s: inflate: %w", ErrMalformed, kind, err)
+	}
+
+	if len(raw) > maxDecoded {
+		return fmt.Errorf("%w: %s inflates to more than %d bytes", ErrMalformed, kind, maxDecoded)
+	}
+
+	if err := proto.Unmarshal(raw, message); err != nil {
+		return fmt.Errorf("%w: %s: %w", ErrMalformed, kind, err)
+	}
+
+	return nil
+}

@@ -1,0 +1,116 @@
+package files
+
+import (
+	"encoding/hex"
+	"strconv"
+	"strings"
+)
+
+// Prefix is the version of the format: every key of the store starts with it.
+const Prefix = "v1/"
+
+// Keys that do not belong to a chain.
+const (
+	// StatusKey is the JSON object that says how far every chain is indexed.
+	StatusKey = Prefix + "status"
+	// GlobalFeedKey is the feed over all chains.
+	GlobalFeedKey = Prefix + "feed"
+)
+
+func chainPrefix(chain uint64) string {
+	return Prefix + strconv.FormatUint(chain, 10) + "/"
+}
+
+// HeadKey is the key of the head of an address. The files of the address
+// have this key as their prefix, followed by a slash.
+func HeadKey(chain uint64, address []byte) string {
+	return chainPrefix(chain) + "a/" + hex.EncodeToString(address)
+}
+
+func numbered(chain uint64, address []byte, list string, number uint64) string {
+	return HeadKey(chain, address) + "/" + list + "/" + strconv.FormatUint(number, 10)
+}
+
+// ActivityChunkKey is the key of chunk n of an address's activity; chunk 0
+// is the oldest.
+func ActivityChunkKey(chain uint64, address []byte, n uint32) string {
+	return numbered(chain, address, "e", uint64(n))
+}
+
+// ActivityIndexKey is the key of the index of an address's activity chunks.
+func ActivityIndexKey(chain uint64, address []byte) string {
+	return HeadKey(chain, address) + "/ei"
+}
+
+// DetailKey is the key of the detail of event number seq of an address.
+func DetailKey(chain uint64, address []byte, seq uint64) string {
+	return numbered(chain, address, "d", seq)
+}
+
+// MembersPageKey is the key of page n of a contract's members.
+func MembersPageKey(chain uint64, address []byte, n uint32) string {
+	return numbered(chain, address, "m", uint64(n))
+}
+
+// RelationsChunkKey is the key of chunk n of an address's relations; chunk
+// 0 is the oldest.
+func RelationsChunkKey(chain uint64, address []byte, n uint32) string {
+	return numbered(chain, address, "r", uint64(n))
+}
+
+// TotalsPageKey is the key of page n of an address's token totals.
+func TotalsPageKey(chain uint64, address []byte, n uint32) string {
+	return numbered(chain, address, "t", uint64(n))
+}
+
+// FeedKey is the key of a chain's feed.
+func FeedKey(chain uint64) string {
+	return chainPrefix(chain) + "feed"
+}
+
+// FeedChunkKey is the key of chunk n of a chain's feed; chunk 0 is the
+// oldest.
+func FeedChunkKey(chain uint64, n uint32) string {
+	return FeedKey(chain) + "/" + strconv.FormatUint(uint64(n), 10)
+}
+
+// The indexer's own state of a chain lives under x/ and is not readable
+// without credentials.
+
+// PrivatePrefix is the prefix of the indexer's own state of a chain.
+func PrivatePrefix(chain uint64) string {
+	return chainPrefix(chain) + "x/"
+}
+
+// CursorKey is the key of the JSON object that says which batch a chain's
+// store reflects.
+func CursorKey(chain uint64) string {
+	return PrivatePrefix(chain) + "cursor"
+}
+
+// ContractsKey is the key of chunk n of a chain's contract registry.
+func ContractsKey(chain uint64, n uint32) string {
+	return PrivatePrefix(chain) + "contracts/" + strconv.FormatUint(uint64(n), 10)
+}
+
+// TokensKey is the key of chunk n of what is known about a chain's tokens.
+func TokensKey(chain uint64, n uint32) string {
+	return PrivatePrefix(chain) + "tokens/" + strconv.FormatUint(uint64(n), 10)
+}
+
+// JournalKey is the key of the journal of a batch.
+func JournalKey(chain uint64, batch uint64) string {
+	return PrivatePrefix(chain) + "j/" + strconv.FormatUint(batch, 10)
+}
+
+// IsPrivate reports whether a key belongs to the indexer's own state.
+func IsPrivate(key string) bool {
+	rest, ok := strings.CutPrefix(key, Prefix)
+	if !ok {
+		return false
+	}
+
+	_, after, ok := strings.Cut(rest, "/")
+
+	return ok && strings.HasPrefix(after, "x/")
+}
