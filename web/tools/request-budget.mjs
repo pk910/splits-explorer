@@ -1,9 +1,9 @@
 // Checks that an account page reads only its own objects from the data
-// store: at most BUDGET requests to /v1/ before any click, however many
+// store: at most BUDGET requests to /v1/ and 300 KiB before any click, however many
 // recipients or related contracts the account has, and that the preview
 // shown on hovering an address reads one object. Exits with 1 otherwise.
 //
-//   node tools/request-budget.mjs [--url http://127.0.0.1:4173] [--budget 10]
+//   node tools/request-budget.mjs [--url http://127.0.0.1:4173] [--budget 10] [--kib 300]
 //                                 [--seconds 12] [address[@chainId] ...]
 //
 // Counted per page: requests to /v1/ (the store), and requests for
@@ -44,12 +44,15 @@ const { values: options, positionals } = parseArgs({
   options: {
     url: { type: 'string', default: 'http://127.0.0.1:4173' },
     budget: { type: 'string', default: '10' },
+    // What a page may load from the store before any click, in KiB.
+    kib: { type: 'string', default: '300' },
     seconds: { type: 'string', default: '12' },
     profile: { type: 'string', default: '.work/chrome-profile' },
   },
 })
 
 const budget = Number(options.budget)
+const byteBudgetKib = Number(options.kib)
 const pages =
   positionals.length > 0
     ? positionals.map((entry) => {
@@ -67,12 +70,25 @@ await page.send('Emulation.setDeviceMetricsOverride', {
   mobile: false,
 })
 let store = []
+let storeBytes = 0
 let prefetches = 0
+const storeRequests = new Set()
 page.on((message) => {
-  if (message.method !== 'Network.requestWillBeSent') return
-  const url = new URL(message.params.request.url)
-  if (url.pathname.startsWith('/v1/')) store.push(url.pathname)
-  if (/^\/accounts\/[^/]+\/index\.txt$/.test(url.pathname)) prefetches++
+  if (message.method === 'Network.requestWillBeSent') {
+    const url = new URL(message.params.request.url)
+    if (url.pathname.startsWith('/v1/')) {
+      store.push(url.pathname)
+      storeRequests.add(message.params.requestId)
+    }
+    if (/^\/accounts\/[^/]+\/index\.txt$/.test(url.pathname)) prefetches++
+  }
+  // What came over the wire for a store request: headers and body as sent.
+  if (
+    message.method === 'Network.loadingFinished' &&
+    storeRequests.has(message.params.requestId)
+  ) {
+    storeBytes += message.params.encodedDataLength
+  }
 })
 
 // Moves the mouse onto the first link to another account and waits for the
@@ -107,6 +123,7 @@ const hoverAnAccountLink = async (ownAddress) => {
 let failed = false
 for (const [label, address, chainId] of pages) {
   store = []
+  storeBytes = 0
   prefetches = 0
   await page.goto(
     `${options.url}/accounts/${address}/${chainId ? `?chainId=${chainId}` : ''}`,
@@ -114,9 +131,10 @@ for (const [label, address, chainId] of pages) {
   await page.sleep(Number(options.seconds) * 1000)
 
   const loaded = store.length
-  const over = loaded > budget
+  const kib = Math.ceil(storeBytes / 1024)
+  const over = loaded > budget || kib > byteBudgetKib
   console.log(
-    `${over ? 'OVER' : 'ok  '} ${label} ${address}: ${loaded} store requests (budget ${budget}), ${prefetches} link prefetches`,
+    `${over ? 'OVER' : 'ok  '} ${label} ${address}: ${loaded} store requests (budget ${budget}), ${kib} KiB (budget ${byteBudgetKib}), ${prefetches} link prefetches`,
   )
 
   store = []
