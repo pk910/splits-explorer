@@ -81,7 +81,10 @@ const splitFiles = () => ({
         line(3, EventKind.DISTRIBUTION, {
           detail: true,
           party: address(0xd1),
-          amounts: [{ token: 0, amount: amount(1000n) }],
+          amounts: [
+            { token: 0, amount: amount(1000n) },
+            { token: 0, amount: amount(10n) },
+          ],
           count: 3,
         }),
         line(2, EventKind.DISTRIBUTOR_FEE_UPDATED),
@@ -264,7 +267,8 @@ test('activity: summary lines, older lines from chunks, detail on demand', async
     detailed.event.receiveDistributions.map((r) => r.amount),
     [594n, 297n, 99n],
   )
-  // What the recipients did not get went to the distributor.
+  // The line itself carries the distributor's fee.
+  assert.equal(distribution.event.distributeDistribution?.amount, 10n)
   assert.equal(detailed.event.distributeDistribution?.amount, 10n)
   assert.equal(
     detailed.event.distributeDistribution?.address.toLowerCase(),

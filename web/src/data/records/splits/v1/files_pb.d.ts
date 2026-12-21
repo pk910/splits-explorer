@@ -489,6 +489,13 @@ export declare type Members = Message<'splits.v1.Members'> & {
   entries: number
 
   /**
+   * Sum of the shares of the current members: what a share is a part of.
+   *
+   * @generated from field: bytes total_share = 5;
+   */
+  totalShare: Uint8Array
+
+  /**
    * The largest share first, at most 10. Earned amounts are given for the
    * tokens of the head's totals only.
    *
@@ -1965,8 +1972,10 @@ export enum EventKind {
   DISTRIBUTION_PAUSED = 5,
 
   /**
-   * Split's log. amounts[0]: token and amount distributed; party: the
-   * distributor; count: recipients. Detail: Distribution.
+   * Split's log. amounts[0]: token and amount distributed, the
+   * distributor's fee included; amounts[1]: the same token and that fee,
+   * if a fee was paid; party: the distributor; count: recipients. Detail:
+   * Distribution, without the distributor.
    *
    * @generated from enum value: EVENT_KIND_DISTRIBUTION = 6;
    */
@@ -2075,7 +2084,7 @@ export enum EventKind {
 
   /**
    * Module's log. amounts[0]: the module's token and the amount paid out;
-   * count: recipients paid.
+   * count: recipients paid. Detail: Distribution.
    *
    * @generated from enum value: EVENT_KIND_WATERFALL_FUNDS = 32;
    */

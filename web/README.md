@@ -57,16 +57,14 @@ Decisions worth knowing:
   distributor fee, pausing, ownership transfers of v2 contracts, swapper
   oracle and offer factor changes, wallet calls, and warehouse approvals
   and settings.
-- The distributor's fee of a distribution is the distributed amount minus
-  what the recipients received, shown once the line is opened.
 - A related contract is listed from the role the address has in it: its
   type, the share and the block the role began. Its fee and pause state
   are read with the contract when it is opened. Its balance is read from
   the chain for the ten tokens the address most recently had totals in.
 - Recipients are listed by share, largest first. Editing a split, copying
   it and distributing a v1 or liquid split read every recipient first.
-- Shares of a liquid split's largest holders are shown against a supply of
-  1,000 until all holders are loaded; then against their sum.
+- The split that pays out for a liquid split is not listed among a
+  holder's contracts; the liquid split is.
 - An account's totals beyond the first 50 tokens show what was earned and
   distributed; live balances are read for the tokens of the first screen.
 - An account page does not look for the address on other chains.
@@ -116,12 +114,12 @@ setup anywhere.
 Every setting is optional. Put them in `.env.local`; Next.js builds
 `NEXT_PUBLIC_` values into the site, so rebuild after changing one.
 
-| Variable | Default | |
-|---|---|---|
-| `NEXT_PUBLIC_DATA_URL` | `/v1` | Where the store is read from |
-| `DEV_DATA_URL` | `https://splits-explorer.pk910.de/v1` | `pnpm dev` only: the store `/v1/` is passed on to |
-| `NEXT_PUBLIC_RPC_URL_<chainId>` | none | An RPC URL for one chain, for example `NEXT_PUBLIC_RPC_URL_1` |
-| `NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID` | none | Enables WalletConnect wallets. Without it you can still use a browser wallet, Coinbase Wallet or Safe. |
+| Variable                               | Default                               |                                                                                                        |
+| -------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `NEXT_PUBLIC_DATA_URL`                 | `/v1`                                 | Where the store is read from                                                                           |
+| `DEV_DATA_URL`                         | `https://splits-explorer.pk910.de/v1` | `pnpm dev` only: the store `/v1/` is passed on to                                                      |
+| `NEXT_PUBLIC_RPC_URL_<chainId>`        | none                                  | An RPC URL for one chain, for example `NEXT_PUBLIC_RPC_URL_1`                                          |
+| `NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID` | none                                  | Enables WalletConnect wallets. Without it you can still use a browser wallet, Coinbase Wallet or Safe. |
 
 Each chain has a list of keyless public endpoints (`src/constants/rpc.ts`),
 tried in order; an RPC URL set here is tried first. Public endpoints are

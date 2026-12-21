@@ -70,9 +70,9 @@ const inside = (base, path) => {
 
 const serveData = async (req, res, path) => {
   if (dataRoot) {
-    // A store in a directory keeps a file under its key: the key is the
-    // path.
-    const file = inside(dataRoot, path)
+    // A store in a directory keeps the file of key K at K.obj, so that a
+    // key can also be the directory of longer keys.
+    const file = inside(dataRoot, `${path}.obj`)
     try {
       if (!file || !(await stat(file)).isFile()) throw new Error('no object')
       await sendFile(res, file, 200, { 'cache-control': 'no-cache' })

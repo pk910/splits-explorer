@@ -46,9 +46,6 @@ import {
 
 // The scale shares are shown on: a million is the whole.
 const SCALE = 1_000_000
-// What the holdings of a liquid split add up to.
-const LIQUID_SPLIT_SUPPLY = 1000n
-
 export const totalOf = (total: Total, tokens: TokenTable): TokenTotal => ({
   token: tokens.address(total.token),
   earned: toBigInt(total.earned, total.earnedNegative),
@@ -123,21 +120,23 @@ const earningsOf = (members: Member[]): { [recipient: string]: IBalance } =>
   )
 
 // The holders of a liquid split with their holdings as a share of the
-// whole. `complete` says that `members` are all of them.
+// whole. `total` is what all holdings add up to; without it `members` are
+// all holders and their sum is the whole.
 export const holdersOf = (
   members: Member[],
-  complete: boolean,
+  total?: bigint,
 ): {
   holders: IHolder[]
   recipientEarnings: { [recipient: string]: IBalance }
 } => {
   const current = members.filter((member) => !member.former)
-  const held = current.reduce((sum, member) => sum + member.allocation, 0n)
-  const supply = complete && held > 0n ? held : LIQUID_SPLIT_SUPPLY
+  const supply =
+    total ?? current.reduce((sum, member) => sum + member.allocation, 0n)
   return {
     holders: current.map(({ address, allocation, type }) => ({
       address,
-      ownership: Number((allocation * BigInt(SCALE)) / supply),
+      ownership:
+        supply > 0n ? Number((allocation * BigInt(SCALE)) / supply) : 0,
       type,
     })),
     recipientEarnings: earningsOf(members),
@@ -298,7 +297,7 @@ export const accountOfHead = (
         type: 'liquidSplit',
         splitId: toAddress(liquid.split),
         distributorFee: toNumber(liquid.distributorFee),
-        ...holdersOf(memberRows, membersComplete),
+        ...holdersOf(memberRows, toBigInt(head.members?.totalShare)),
         totalOwnership: SCALE,
         isFactoryGenerated: liquid.factoryCreated,
       } satisfies ILiquidSplit

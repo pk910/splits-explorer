@@ -278,7 +278,7 @@ export type IDistributionEvent = IBaseEventData & {
     address: IAddress
     amount: bigint
   }[]
-  // The distributor and its fee. Known once the recipients are.
+  // The distributor and its fee, if a fee was paid.
   distributeDistribution?: {
     address: IAddress
     amount: bigint

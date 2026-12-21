@@ -1496,7 +1496,7 @@ export const splitsSlice = createSlice({
       if (!account?.lists) return
       if (isSplit(account)) Object.assign(account, recipientsOf(action.payload))
       else if (account.type === 'liquidSplit')
-        Object.assign(account, holdersOf(action.payload, true))
+        Object.assign(account, holdersOf(action.payload))
       else return
       account.lists.members.complete = true
     })

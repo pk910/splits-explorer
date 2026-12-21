@@ -119,9 +119,6 @@ export const eventOfLine = (
               amount: toBigInt(payment.amount),
             }))
           : undefined
-      // What the recipients did not get of the amount went to the
-      // distributor.
-      const paid = (payments ?? []).reduce((sum, p) => sum + p.amount, 0n)
       return {
         ...base,
         type: 'DistributionEvent',
@@ -129,13 +126,10 @@ export const eventOfLine = (
         amount: first.amount,
         splitType: (owner.type ?? splitType) as SplitType,
         receiveDistributions: payments ?? [],
-        ...(payments &&
-          party !== ADDRESS_ZERO &&
-          first.amount > paid && {
-            distributeDistribution: {
-              address: party,
-              amount: first.amount - paid,
-            },
+        // The second amount is the distributor's fee, if one was paid.
+        ...(amounts.length > 1 &&
+          party !== ADDRESS_ZERO && {
+            distributeDistribution: { address: party, amount: second.amount },
           }),
       }
     }

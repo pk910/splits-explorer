@@ -167,6 +167,9 @@ export const relatedOf = (
     switch (relation.role) {
       case 'recipient': {
         if (!isSplitType) return
+        // The split that pays out for a liquid split has the liquid
+        // split's holders as recipients. They see the liquid split.
+        if (relation.parentEntityType === 'liquidSplit') return
         // An address can be a recipient of the same split more than once.
         const known = related.upstreamSplits.find((s) => s.address === address)
         const entry = {
