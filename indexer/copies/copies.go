@@ -168,13 +168,18 @@ func sum[T any](items []T, amount func(T) []byte) []byte {
 // of the contract's own facts. account is the contract's account record and
 // record its contract record.
 //
+// A relation's latest_activity is not set here: it is not a fact of the
+// contract but of the pair, the time of the last event filed under the
+// related address that came from the contract (see Activity). Whoever writes
+// a relation sets it.
+//
 // Controllers, owners, pending controllers and non-waterfall recipients at
 // the zero address mean "none" and give no relation.
 func Relations(address []byte, account *spxpb.Account, record *spxpb.StateRecord) []Target {
 	base := func(role spxpb.Role, since uint64) *spxpb.Relation {
 		return &spxpb.Relation{
 			Role: role, Contract: address, SinceBlock: since,
-			ContractType: account.GetType(), LatestActivity: account.GetLatestActivity(),
+			ContractType: account.GetType(),
 		}
 	}
 
@@ -271,6 +276,33 @@ func Relations(address []byte, account *spxpb.Account, record *spxpb.StateRecord
 	}
 
 	return out
+}
+
+// Activity collects, for one address, the time of the last event that
+// involved it through each contract: the highest timestamp of the events
+// filed under the address whose upstream account is that contract. This is
+// the latest_activity of the address's relations to the contract.
+//
+// It follows the rule that a copy in another address's object is only
+// updated by an event that already writes to that object: an event of the
+// contract that is not filed under the address does not count.
+type Activity map[string]uint64
+
+// Note takes in one event filed under the address.
+func (a Activity) Note(event *spxpb.Event) {
+	if len(event.GetUpstreamAccount()) == 0 {
+		return
+	}
+
+	if contract := string(event.GetUpstreamAccount()); event.GetTimestamp() > a[contract] {
+		a[contract] = event.GetTimestamp()
+	}
+}
+
+// Of returns the latest activity of the address through a contract; 0 if no
+// event of the address came from it.
+func (a Activity) Of(contract []byte) uint64 {
+	return a[string(contract)]
 }
 
 // OraclePairs returns the type of an oracle and the token pairs it knows,

@@ -16,6 +16,7 @@ import (
 
 	"github.com/pk910/splits-explorer/indexer/account"
 	"github.com/pk910/splits-explorer/indexer/chain"
+	"github.com/pk910/splits-explorer/indexer/copies"
 	"github.com/pk910/splits-explorer/indexer/journal"
 	"github.com/pk910/splits-explorer/indexer/registry"
 	"github.com/pk910/splits-explorer/indexer/spx"
@@ -262,6 +263,9 @@ type accountJob struct {
 	address []byte
 	state   *builder
 	events  [][]byte
+	// activity is the time of the account's last event through each
+	// contract, for its relations.
+	activity copies.Activity
 }
 
 func (i *importer) importChain(ctx context.Context, info chain.Info, stats *splitStats) (*ChainReport, error) {
@@ -343,11 +347,11 @@ func (i *importer) importChain(ctx context.Context, info chain.Info, stats *spli
 	}
 
 	produce := func() error {
-		err := c.importEvents(groupCtx, func(address []byte, events [][]byte) error {
+		err := c.importEvents(groupCtx, func(address []byte, events [][]byte, activity copies.Activity) error {
 			state := c.accounts[string(address)]
 			delete(c.accounts, string(address))
 
-			return send(accountJob{address: address, state: state, events: events})
+			return send(accountJob{address: address, state: state, events: events, activity: activity})
 		})
 		if err != nil {
 			return err
@@ -456,6 +460,7 @@ func (c *chainImport) writeAccount(ctx context.Context, job accountJob) error {
 		}
 
 		for _, rel := range job.state.rels {
+			rel.LatestActivity = job.activity.Of(rel.GetContract())
 			file.AddRelation(rel)
 		}
 	}

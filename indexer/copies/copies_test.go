@@ -57,7 +57,7 @@ func TestSplitRelations(t *testing.T) {
 	assert.Equal(t, []byte{1, 44}, second.GetTotalOwnership(), "256 + 44")
 	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_SPLIT_V2O2, second.GetContractType())
 	assert.Equal(t, spxpb.ParentEntityType_PARENT_ENTITY_TYPE_RECOUP, second.GetParent())
-	assert.Equal(t, uint64(77), second.GetLatestActivity())
+	assert.Zero(t, second.GetLatestActivity(), "set by whoever writes the relation")
 	assert.True(t, second.GetPaused())
 	assert.Equal(t, []byte{3}, second.GetDistributorFee())
 	assert.Equal(t, spxpb.DistributeDirection_DISTRIBUTE_DIRECTION_PULL, second.GetDirection())
@@ -141,6 +141,22 @@ func TestFillAndNamed(t *testing.T) {
 	assert.Equal(t, Info{Type: spxpb.AccountType_ACCOUNT_TYPE_USER},
 		InfoOf(&spxpb.Account{Type: spxpb.AccountType_ACCOUNT_TYPE_USER}, got), "only a split has a count")
 	assert.Equal(t, Info{}, InfoOf(nil, nil))
+}
+
+func TestActivity(t *testing.T) {
+	activity := make(Activity, 2)
+
+	activity.Note(&spxpb.Event{Timestamp: 50, UpstreamAccount: addr(1)})
+	activity.Note(&spxpb.Event{Timestamp: 70, UpstreamAccount: addr(1)})
+	activity.Note(&spxpb.Event{Timestamp: 60, UpstreamAccount: addr(1)})
+	activity.Note(&spxpb.Event{Timestamp: 90, UpstreamAccount: addr(2)})
+	// An event of the address's own, without an upstream account, involves
+	// it through no contract.
+	activity.Note(&spxpb.Event{Timestamp: 99})
+
+	assert.Equal(t, uint64(70), activity.Of(addr(1)))
+	assert.Equal(t, uint64(90), activity.Of(addr(2)))
+	assert.Zero(t, activity.Of(addr(3)))
 }
 
 func TestOraclePairs(t *testing.T) {

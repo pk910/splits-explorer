@@ -29,6 +29,7 @@ type copyWorld struct {
 	accounts  map[string]*spxpb.Account
 	records   map[string][]*spxpb.StateRecord
 	relations map[string][]*spxpb.Relation
+	events    map[string][]*spxpb.Event
 }
 
 var (
@@ -48,6 +49,13 @@ func newCopyWorld() *copyWorld {
 		},
 		records:   make(map[string][]*spxpb.StateRecord, 8),
 		relations: make(map[string][]*spxpb.Relation, 8),
+		// The user received two distributions of the split; the later one
+		// is its last activity through it.
+		events: map[string][]*spxpb.Event{string(cwUser): {
+			{RawId: "first", Timestamp: 480, UpstreamAccount: cwSplit},
+			{RawId: "second", Timestamp: 490, UpstreamAccount: cwSplit},
+			{RawId: "own", Timestamp: 495},
+		}},
 	}
 
 	amount := &spxpb.RecipientAmount{
@@ -129,6 +137,10 @@ func newCopyWorld() *copyWorld {
 		})
 
 		for _, target := range copies.Relations(address, w.accounts[string(address)], record) {
+			if string(target.Address) == string(cwUser) && string(address) == string(cwSplit) {
+				target.Relation.LatestActivity = 490
+			}
+
 			w.relations[string(target.Address)] = append(w.relations[string(target.Address)], target.Relation)
 		}
 	}
@@ -161,6 +173,10 @@ func (w *copyWorld) check(t *testing.T) (int64, []string) {
 			file.AddRelation(rel)
 		}
 
+		for _, event := range w.events[string(address)] {
+			require.NoError(t, file.Emit(event))
+		}
+
 		result, err := file.Commit(0)
 		require.NoError(t, err)
 
@@ -171,7 +187,15 @@ func (w *copyWorld) check(t *testing.T) (int64, []string) {
 		snap, err := account.Read(ctx, st, 1, address)
 		require.NoError(t, err)
 
-		check.Account(snap)
+		activity := make(copies.Activity, 2)
+
+		require.NoError(t, snap.Events(ctx, func(event *spxpb.Event) error {
+			activity.Note(event)
+
+			return nil
+		}))
+
+		check.Account(snap, activity)
 	}
 
 	return check.Differences(20)
@@ -216,8 +240,11 @@ func TestCopiesEqualOriginals(t *testing.T) {
 			w.relation(cwUser, spxpb.Role_ROLE_RECIPIENT).ContractType = spxpb.AccountType_ACCOUNT_TYPE_SPLIT
 		}, "relation ROLE_RECIPIENT to 0x0000000000000000000000000000000000000001 differs"},
 		{"a relation's latest activity", func(w *copyWorld) {
-			w.relation(cwUser, spxpb.Role_ROLE_RECIPIENT).LatestActivity = 499
-		}, "activity 499"},
+			w.relation(cwUser, spxpb.Role_ROLE_RECIPIENT).LatestActivity = 500
+		}, "has latest activity 500, the address's last event from that contract is at 490"},
+		{"a latest activity without an event", func(w *copyWorld) {
+			w.relation(cwUser, spxpb.Role_ROLE_HOLDER).LatestActivity = 400
+		}, "has latest activity 400, the address's last event from that contract is at 0"},
 		{"a relation's paused flag", func(w *copyWorld) {
 			w.relation(cwLiquid, spxpb.Role_ROLE_CONTROLLER).Paused = false
 		}, "relation ROLE_CONTROLLER"},

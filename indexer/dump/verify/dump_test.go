@@ -962,7 +962,9 @@ func TestImportedCopies(t *testing.T) {
 
 	require.NotNil(t, recipient)
 	assert.Equal(t, spxpb.AccountType_ACCOUNT_TYPE_SPLIT, recipient.GetContractType())
-	assert.Equal(t, uint64(1700000324), recipient.GetLatestActivity())
+	// The user's last event that came from the split is its side of the
+	// control transfer; the split's own later events do not count.
+	assert.Equal(t, uint64(1700000130), recipient.GetLatestActivity())
 	assert.Equal(t, []byte{0x09, 0x27, 0xc0}, recipient.GetOwnership(), "600000")
 	assert.Equal(t, []byte{0x0f, 0x42, 0x40}, recipient.GetTotalOwnership(), "1000000")
 	assert.Equal(t, []byte{0x27, 0x10}, recipient.GetDistributorFee(), "10000")

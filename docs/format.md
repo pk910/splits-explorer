@@ -34,7 +34,9 @@ head says.
   a 404 or, for an anonymous request to OVHcloud Object Storage, a 403. Treat both as
   "empty account".
 - A **head** is small and is rewritten when the account changes. Everything else under
-  an account is written once and never changes, so it can be cached forever.
+  an account is written once and never changes, so it can be cached forever. An object
+  served as immutable is never rewritten under the same key: if the content of sealed
+  objects ever has to change, the store moves to a new version prefix (`v2/`).
 - `manifest` and `cursor` are JSON, not SPX containers: they are the two objects an
   operator or a browser may want to read without a decoder.
 
@@ -183,15 +185,27 @@ facts, so that a list of an address's contracts needs no other object:
 | Field | Copy of |
 |---|---|
 | `contract_type`, `parent` | the contract's account type and parent kind |
-| `latest_activity` | the Unix time of the contract's latest activity |
 | `paused` | whether a split, swapper or pass-through wallet is paused |
 | `ownership`, `total_ownership` | for a recipient its allocation and the sum of the split's allocations; for a holder its holding and the sum of all holdings |
 | `distributor_fee`, `direction` | a split's distributor fee and push or pull; a liquid split's distributor fee |
 | `split` | for a holder: the split behind the liquid split |
 | `since_block` | the block in which the entry (for recipients, holders, tranches) or the contract's settings (for all other roles) last changed |
 
-Because `latest_activity` is copied, a relation is rewritten whenever its contract has
-activity. Not copied: the contract's balances and distribution totals.
+`latest_activity` is not a fact of the contract but of the pair: the Unix time of the
+last event filed under this address that came from the contract (its `upstream_account`
+is the contract), for example the last distribution the address received from a split;
+0 if there is none. It is not the contract's own latest activity.
+
+The rule behind this, for every copy: a copy in another address's object is only
+updated by an event that already writes to that object. An ordinary event of a contract
+writes to the contract's object and to the objects of the addresses it files events
+under, and nowhere else. Only rare changes of configuration rewrite objects they would
+not otherwise touch: a contract's pause, fee, owner or controller, recipients or parent
+kind rewrite the relations of the related addresses; an address that turns from a user
+into a contract, or a split whose number of recipients changes, rewrites the records
+that name it; a change of an oracle rewrites the swappers that use it.
+
+Not copied: the contract's balances and distribution totals.
 
 Role `ORACLE` is the reverse link from an oracle's address to the swappers that use
 it. Oracles are not accounts; the relation exists so that a change of an oracle finds

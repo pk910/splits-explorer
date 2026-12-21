@@ -28,8 +28,12 @@ type Copies struct {
 	// oracle record of every oracle address.
 	records map[string][]*spxpb.StateRecord
 	oracles map[string]*spxpb.StateRecord
-	// relations holds every stored relation by holder and key.
+	// relations holds every stored relation by holder and key, without
+	// its latest activity, which is in activity; seen holds what each
+	// holder's own events say that activity is.
 	relations map[relationKey][]byte
+	activity  map[relationKey]uint64
+	seen      map[string]copies.Activity
 	// earned holds, per contract, what its recipients' own token amounts
 	// say; copied what the contract's recipient amounts say; distributed an
 	// account's own distribution totals.
@@ -52,6 +56,8 @@ func NewCopies() *Copies {
 		records:     make(map[string][]*spxpb.StateRecord, 1<<10),
 		oracles:     make(map[string]*spxpb.StateRecord, 16),
 		relations:   make(map[relationKey][]byte, 1<<12),
+		activity:    make(map[relationKey]uint64, 1<<12),
+		seen:        make(map[string]copies.Activity, 1<<12),
 		earned:      make(map[string]map[string]*spxpb.RecipientAmount, 1<<10),
 		copied:      make(map[string][]*spxpb.RecipientAmount, 1<<10),
 		distributed: make(map[string][]*spxpb.TokenValue, 1<<10),
@@ -60,13 +66,16 @@ func NewCopies() *Copies {
 
 var copyMarshal = proto.MarshalOptions{Deterministic: true}
 
-// Account takes in one account of the chain.
-func (c *Copies) Account(snap *account.Snapshot) {
+// Account takes in one account of the chain. activity is what the account's
+// own events say about its last activity through each contract.
+func (c *Copies) Account(snap *account.Snapshot, activity copies.Activity) {
 	self := string(snap.Address)
 	state := snap.State
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
+
+	c.seen[self] = activity
 
 	if acct := state.Account(); acct != nil {
 		c.accounts[self] = acct
@@ -95,14 +104,27 @@ func (c *Copies) Account(snap *account.Snapshot) {
 	}
 
 	for _, rel := range snap.Relations {
-		encoded, err := copyMarshal.Marshal(rel)
+		key := relationKey{
+			holder: self, contract: string(rel.GetContract()), role: rel.GetRole(), idx: rel.GetIdx(),
+		}
+
+		// The latest activity is a fact of the pair, not of the contract;
+		// it is compared with the holder's events, the rest with the
+		// contract's records.
+		plain, ok := proto.Clone(rel).(*spxpb.Relation)
+		if !ok {
+			continue
+		}
+
+		plain.LatestActivity = 0
+
+		encoded, err := copyMarshal.Marshal(plain)
 		if err != nil {
 			continue
 		}
 
-		c.relations[relationKey{
-			holder: self, contract: string(rel.GetContract()), role: rel.GetRole(), idx: rel.GetIdx(),
-		}] = encoded
+		c.relations[key] = encoded
+		c.activity[key] = rel.GetLatestActivity()
 	}
 }
 
@@ -273,6 +295,13 @@ func (c *Copies) Differences(limit int) (count int64, samples []string) {
 		}
 	}
 
+	for key, have := range c.activity {
+		if want := c.seen[key.holder].Of([]byte(key.contract)); have != want {
+			note(key.holder, "relation %s to %s has latest activity %d, the address's last event from that contract is at %d",
+				key.role, HexAddr([]byte(key.contract)), have, want)
+		}
+	}
+
 	for key := range c.relations {
 		if _, ok := expected[key]; !ok {
 			note(key.holder, "relation %s to %s follows from no record of that contract",
@@ -297,8 +326,8 @@ func describeRelation(encoded []byte) string {
 		return "?"
 	}
 
-	return fmt.Sprintf("{since %d type %q parent %q activity %d paused %t ownership %x of %x fee %x direction %q split %x}",
+	return fmt.Sprintf("{since %d type %q parent %q paused %t ownership %x of %x fee %x direction %q split %x}",
 		rel.GetSinceBlock(), rel.GetContractType().SubgraphName(), rel.GetParent().SubgraphName(),
-		rel.GetLatestActivity(), rel.GetPaused(), rel.GetOwnership(), rel.GetTotalOwnership(),
+		rel.GetPaused(), rel.GetOwnership(), rel.GetTotalOwnership(),
 		rel.GetDistributorFee(), rel.GetDirection().SubgraphName(), rel.GetSplit())
 }

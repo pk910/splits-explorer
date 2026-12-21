@@ -389,8 +389,6 @@ func (v *verifier) readStore(ctx context.Context, state *chainState, explain row
 				return err
 			}
 
-			check.Account(snap)
-
 			type row struct {
 				table  string
 				values []string
@@ -409,7 +407,7 @@ func (v *verifier) readStore(ctx context.Context, state *chainState, explain row
 				func(values []string) { copies = append(copies, v.hash(values)) },
 				func(upstreamID, eventID string, side int) {
 					links[v.hash([]string{upstreamID, eventID})] += int32(side)
-				})
+				}, check)
 			if err != nil {
 				return err
 			}

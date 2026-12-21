@@ -100,8 +100,6 @@ func decodeAccount(
 		return nil, err
 	}
 
-	check.Account(snap)
-
 	out := &accountResult{links: make(map[uint64]int32, 4)}
 	ids := make([]string, 0, 8)
 
@@ -118,7 +116,7 @@ func decodeAccount(
 		func(values []string) { out.copies = append(out.copies, hashRow(seed, values)) },
 		func(upstreamID, eventID string, side int) {
 			out.links[hashRow(seed, []string{upstreamID, eventID})] += int32(side)
-		})
+		}, check)
 	if err != nil {
 		return nil, err
 	}
