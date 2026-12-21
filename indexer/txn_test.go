@@ -476,3 +476,30 @@ func TestNewTracked(t *testing.T) {
 	_, ok = tracked.Kind(addr(40))
 	assert.False(t, ok, "a v1 split is not followed")
 }
+
+type fakeReceipts struct{ logs []chain.Log }
+
+func (f *fakeReceipts) TransactionLogs(context.Context, []byte) ([]chain.Log, error) {
+	return f.logs, nil
+}
+
+// The batch view hands out transaction receipts if it was given a reader,
+// and says so clearly if it was not.
+func TestTxnTransactionLogs(t *testing.T) {
+	st := newStore(t)
+	seed(t, st)
+
+	txn, _ := newTestTxn(t, st, &fakeCaller{})
+
+	var reader protocol.TransactionLogReader = txn
+
+	_, err := reader.TransactionLogs(context.Background(), make([]byte, 32))
+	require.ErrorIs(t, err, protocol.ErrNoTransactionLogs)
+
+	txn.params.Receipts = &fakeReceipts{logs: []chain.Log{{LogIndex: 7}}}
+
+	logs, err := reader.TransactionLogs(context.Background(), make([]byte, 32))
+	require.NoError(t, err)
+	require.Len(t, logs, 1)
+	assert.Equal(t, uint64(7), logs[0].LogIndex)
+}

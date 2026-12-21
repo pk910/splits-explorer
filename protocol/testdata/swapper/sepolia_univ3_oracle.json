@@ -1,0 +1,118 @@
+{
+ "description": "Uniswap V3 TWAP oracle on Sepolia with an owner.",
+ "chain": "sepolia",
+ "chainId": 11155111,
+ "features": [
+  "swapper",
+  "splits-v2",
+  "splits-v2-1",
+  "splits-v2-2"
+ ],
+ "contracts": {
+  "SplitMain": "0x54e4a6014d36c381fc43b7e24a1492f556139a6f",
+  "VestingModuleFactory": "0x0a2841630f198745a55c4dab3fe98f77271949e5",
+  "WaterfallModuleFactory": "0x4df01754ebd055498c8087b1e9a5c7a9ad19b0f6",
+  "LiquidSplitFactory": "0xb3af150a5902e06373a2d3f177d85435a48c6b33",
+  "Recoup": "0x8cbb4e187ce8a29bacc13fd999a107f3c4b46d3b",
+  "UniV3OracleFactory": "0x074827e8bd77b0a66c6008a51af9bd1f33105caf",
+  "ChainlinkOracleFactory": "0xd28182c2e11519ad081e7fa9da711274b7096098",
+  "SwapperFactory": "0xa244bbe019cf1ba177ee5a532250be2663fb55ca",
+  "PassThroughWalletFactory": "0x52d6838957ec268cc5b50f17f9b490cbab0a9e40",
+  "DiversifierFactory": "0x0eaeafd1c82563b6005c7d09031462d9ff68adab",
+  "SplitsWarehouse": "0x8fb66f38cf86a3d5e8768f8f1754a24a6c661fb8",
+  "PullSplitFactory": "0x80f1b766817d04870f115febbccadf8dbf75e017",
+  "PushSplitFactory": "0xadc87646f736d6a82e9a6539cddc488b2aa07f38",
+  "PullSplitFactoryV2o1": "0x5cba88d55cec83cad5a105ad40c8c9af20be21d1",
+  "PushSplitFactoryV2o1": "0xdc6259e13ec0621e6f19026b2e49d846525548ed",
+  "PullSplitFactoryV2o2": "0x6b9118074ab15142d7524e8c4ea8f62a3bdb98f1",
+  "PushSplitFactoryV2o2": "0x8e8eb0cc6ae34a38b67d5cf91aca38f60bc3ecf4"
+ },
+ "tracked": {},
+ "seedOracles": {},
+ "logs": [
+  {
+   "address": "0xadba522d15130d924591f5f6de3b39859258a1f1",
+   "topics": [
+    "0x8be0079c531659141344cd1fd0a4f28419497f9722a3daafe3b4186f6b6457e0",
+    "0x0000000000000000000000000000000000000000000000000000000000000000",
+    "0x000000000000000000000000c8ef823f4f154415bc4931071f53c61b4f979152"
+   ],
+   "data": "0x",
+   "blockNumber": 7603724,
+   "timestamp": 1738247880,
+   "transactionHash": "0x721e7be8de63037012f4483bfb775642b44d5cd77392f94322fada0403edf59c",
+   "transactionIndex": 124,
+   "logIndex": 205
+  },
+  {
+   "address": "0x074827e8bd77b0a66c6008a51af9bd1f33105caf",
+   "topics": [
+    "0x6ab60cca05d81b8aa58b9480c65308d33e6f8d77f7738c3162f79e06b716a372",
+    "0x000000000000000000000000adba522d15130d924591f5f6de3b39859258a1f1"
+   ],
+   "data": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000c8ef823f4f154415bc4931071f53c61b4f9791520000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000070800000000000000000000000000000000000000000000000000000000000000800000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000071432dd1ae7db41706ee6a22148446087bdd09060000000000000000000000001985134644683848ef81bdd9b1f4b16ddc647ef30000000000000000000000000000000000000000000000000000000000000000",
+   "blockNumber": 7603724,
+   "timestamp": 1738247880,
+   "transactionHash": "0x721e7be8de63037012f4483bfb775642b44d5cd77392f94322fada0403edf59c",
+   "transactionIndex": 124,
+   "logIndex": 206
+  }
+ ],
+ "receipts": {},
+ "ethCalls": [
+  {
+   "to": "0x1985134644683848ef81bdd9b1f4b16ddc647ef3",
+   "data": "0xddca3f43",
+   "result": "0x0000000000000000000000000000000000000000000000000000000000002710"
+  }
+ ],
+ "expect": {
+  "events": [],
+  "balances": [],
+  "swapDiversifierBalances": [],
+  "accounts": [],
+  "splits": [],
+  "recipients": [],
+  "amounts": [],
+  "swappers": [],
+  "pairOverrides": [],
+  "swapBalances": [],
+  "wallets": [],
+  "walletSwapBalances": [],
+  "walletSwapBalanceOutputs": [],
+  "uniOracles": [
+   {
+    "id": "0xadba522d15130d924591f5f6de3b39859258a1f1",
+    "type": "uniswapV3TWAP",
+    "createdBlock": 7603724,
+    "latestBlock": 7603724,
+    "latestActivity": 1738247880,
+    "owner": "0xc8ef823f4f154415bc4931071f53c61b4f979152",
+    "paused": false,
+    "defaultPeriod": "1800"
+   }
+  ],
+  "uniPairDetails": [
+   {
+    "oracle": "0xadba522d15130d924591f5f6de3b39859258a1f1",
+    "base": "0x0000000000000000000000000000000000000000",
+    "quote": "0x71432dd1ae7db41706ee6a22148446087bdd0906",
+    "pool": "0x1985134644683848ef81bdd9b1f4b16ddc647ef3",
+    "fee": 10000,
+    "period": "0"
+   },
+   {
+    "oracle": "0xadba522d15130d924591f5f6de3b39859258a1f1",
+    "base": "0x71432dd1ae7db41706ee6a22148446087bdd0906",
+    "quote": "0x0000000000000000000000000000000000000000",
+    "pool": "0x1985134644683848ef81bdd9b1f4b16ddc647ef3",
+    "fee": 10000,
+    "period": "0"
+   }
+  ],
+  "chainlinkOracles": [],
+  "chainlinkPairDetails": [],
+  "chainlinkFeeds": [],
+  "unknownOracles": []
+ }
+}

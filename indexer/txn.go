@@ -27,6 +27,9 @@ type TxnParams struct {
 	Contracts chain.Contracts
 	// Caller performs the contract reads.
 	Caller chain.Caller
+	// Receipts returns the logs of a transaction. It may be nil; the
+	// handlers that need it then fail.
+	Receipts chain.ReceiptReader
 	// Registry is the chain's registry as loaded from the store. The Txn
 	// adds new contracts and tokens to it; whoever owns it must reload it
 	// when the batch is over and Txn.RegistryChanged reports true, whether
@@ -245,6 +248,16 @@ func (t *Txn) Tx(hash []byte) *protocol.TxScratch {
 // Call runs eth_call against the latest block.
 func (t *Txn) Call(ctx context.Context, to, data []byte) ([]byte, error) {
 	return t.params.Caller.Call(ctx, to, data)
+}
+
+// TransactionLogs returns all logs of a transaction's receipt. It makes the
+// Txn a protocol.TransactionLogReader.
+func (t *Txn) TransactionLogs(ctx context.Context, txHash []byte) ([]chain.Log, error) {
+	if t.params.Receipts == nil {
+		return nil, protocol.ErrNoTransactionLogs
+	}
+
+	return t.params.Receipts.TransactionLogs(ctx, txHash)
 }
 
 // RegistryChanged reports whether the batch added contracts or tokens to the

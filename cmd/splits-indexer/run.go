@@ -239,6 +239,7 @@ func buildChain(ctx context.Context, log logrus.FieldLogger, cfg *Config, name s
 		Fetcher:    fetcher,
 		Head:       head,
 		Caller:     chain.NewCaller(client),
+		Receipts:   chain.NewReceiptReader(client),
 		StartBlock: contracts.FirstBlock(),
 	}, client, nil
 }

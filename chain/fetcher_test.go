@@ -677,3 +677,32 @@ chains:
 	assert.Equal(t, "https://base.example.org/key", base.RPC.Endpoints[0].URL())
 	assert.Zero(t, base.Fetcher.MaxLogRange)
 }
+
+type fakeReceiptSource struct{ receipt *rpc.Receipt }
+
+func (f *fakeReceiptSource) TransactionReceipt(context.Context, []byte) (*rpc.Receipt, error) {
+	if f.receipt == nil {
+		return nil, rpc.ErrNotFound
+	}
+
+	return f.receipt, nil
+}
+
+func TestReceiptReader(t *testing.T) {
+	source := &fakeReceiptSource{receipt: &rpc.Receipt{Logs: []rpc.Log{
+		{Address: []byte{1}, Topics: [][]byte{{2}}, Data: []byte{3}, BlockNumber: 9, LogIndex: 4},
+		{Address: []byte{5}, LogIndex: 5},
+	}}}
+
+	logs, err := NewReceiptReader(source).TransactionLogs(context.Background(), []byte{0xaa})
+	require.NoError(t, err)
+	require.Len(t, logs, 2)
+	assert.Equal(t, []byte{1}, logs[0].Address)
+	assert.Equal(t, [][]byte{{2}}, logs[0].Topics)
+	assert.Equal(t, []byte{3}, logs[0].Data)
+	assert.Equal(t, uint64(9), logs[0].Block)
+	assert.Equal(t, uint64(5), logs[1].LogIndex)
+
+	_, err = NewReceiptReader(&fakeReceiptSource{}).TransactionLogs(context.Background(), []byte{0xaa})
+	require.ErrorIs(t, err, rpc.ErrNotFound)
+}

@@ -1,0 +1,118 @@
+{
+ "description": "Uniswap V3 TWAP oracle on Optimism: created with its pair details; the pools' fees are read.",
+ "chain": "optimism",
+ "chainId": 10,
+ "features": [
+  "swapper",
+  "splits-v2",
+  "splits-v2-1",
+  "splits-v2-2"
+ ],
+ "contracts": {
+  "SplitMain": "0x2ed6c4b5da6378c7897ac67ba9e43102feb694ee",
+  "VestingModuleFactory": "0x0a2841630f198745a55c4dab3fe98f77271949e5",
+  "WaterfallModuleFactory": "0x4df01754ebd055498c8087b1e9a5c7a9ad19b0f6",
+  "LiquidSplitFactory": "0xdecd8b99b7f763e16141450daa5ea414b7994831",
+  "Recoup": "0xcbb386b801ec72a5ab02aeb723decd12f96ede41",
+  "UniV3OracleFactory": "0x73b3b74865ee1dc996ac8ebd31c45cfb4f38e39f",
+  "ChainlinkOracleFactory": "0xd28182c2e11519ad081e7fa9da711274b7096098",
+  "SwapperFactory": "0xa244bbe019cf1ba177ee5a532250be2663fb55ca",
+  "PassThroughWalletFactory": "0x52d6838957ec268cc5b50f17f9b490cbab0a9e40",
+  "DiversifierFactory": "0x1f3f5c7342ae19e2b35b657864106f227201ef8a",
+  "SplitsWarehouse": "0x8fb66f38cf86a3d5e8768f8f1754a24a6c661fb8",
+  "PullSplitFactory": "0x80f1b766817d04870f115febbccadf8dbf75e017",
+  "PushSplitFactory": "0xadc87646f736d6a82e9a6539cddc488b2aa07f38",
+  "PullSplitFactoryV2o1": "0x5cba88d55cec83cad5a105ad40c8c9af20be21d1",
+  "PushSplitFactoryV2o1": "0xdc6259e13ec0621e6f19026b2e49d846525548ed",
+  "PullSplitFactoryV2o2": "0x6b9118074ab15142d7524e8c4ea8f62a3bdb98f1",
+  "PushSplitFactoryV2o2": "0x8e8eb0cc6ae34a38b67d5cf91aca38f60bc3ecf4"
+ },
+ "tracked": {},
+ "seedOracles": {},
+ "logs": [
+  {
+   "address": "0xd0b39f7fb8bfa75c912d138b06abcb63c2b1636f",
+   "topics": [
+    "0x8be0079c531659141344cd1fd0a4f28419497f9722a3daafe3b4186f6b6457e0",
+    "0x0000000000000000000000000000000000000000000000000000000000000000",
+    "0x0000000000000000000000000000000000000000000000000000000000000000"
+   ],
+   "data": "0x",
+   "blockNumber": 125148723,
+   "timestamp": 1725896223,
+   "transactionHash": "0x8e4a7f5dacf1902d5486347e717d5f320ba177b2c3abdb9ff9aa17dce1696256",
+   "transactionIndex": 21,
+   "logIndex": 120
+  },
+  {
+   "address": "0x73b3b74865ee1dc996ac8ebd31c45cfb4f38e39f",
+   "topics": [
+    "0x6ab60cca05d81b8aa58b9480c65308d33e6f8d77f7738c3162f79e06b716a372",
+    "0x000000000000000000000000d0b39f7fb8bfa75c912d138b06abcb63c2b1636f"
+   ],
+   "data": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000708000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000b2c639c533813f4aa9d7837caf62653d097ff8500000000000000000000000042000000000000000000000000000000000000060000000000000000000000001fb3cf6e48f1e7b10213e7b6d87d4c073c7fdb7b0000000000000000000000000000000000000000000000000000000000000000",
+   "blockNumber": 125148723,
+   "timestamp": 1725896223,
+   "transactionHash": "0x8e4a7f5dacf1902d5486347e717d5f320ba177b2c3abdb9ff9aa17dce1696256",
+   "transactionIndex": 21,
+   "logIndex": 121
+  }
+ ],
+ "receipts": {},
+ "ethCalls": [
+  {
+   "to": "0x1fb3cf6e48f1e7b10213e7b6d87d4c073c7fdb7b",
+   "data": "0xddca3f43",
+   "result": "0x00000000000000000000000000000000000000000000000000000000000001f4"
+  }
+ ],
+ "expect": {
+  "events": [],
+  "balances": [],
+  "swapDiversifierBalances": [],
+  "accounts": [],
+  "splits": [],
+  "recipients": [],
+  "amounts": [],
+  "swappers": [],
+  "pairOverrides": [],
+  "swapBalances": [],
+  "wallets": [],
+  "walletSwapBalances": [],
+  "walletSwapBalanceOutputs": [],
+  "uniOracles": [
+   {
+    "id": "0xd0b39f7fb8bfa75c912d138b06abcb63c2b1636f",
+    "type": "uniswapV3TWAP",
+    "createdBlock": 125148723,
+    "latestBlock": 125148723,
+    "latestActivity": 1725896223,
+    "owner": "0x0000000000000000000000000000000000000000",
+    "paused": false,
+    "defaultPeriod": "1800"
+   }
+  ],
+  "uniPairDetails": [
+   {
+    "oracle": "0xd0b39f7fb8bfa75c912d138b06abcb63c2b1636f",
+    "base": "0x0b2c639c533813f4aa9d7837caf62653d097ff85",
+    "quote": "0x4200000000000000000000000000000000000006",
+    "pool": "0x1fb3cf6e48f1e7b10213e7b6d87d4c073c7fdb7b",
+    "fee": 500,
+    "period": "0"
+   },
+   {
+    "oracle": "0xd0b39f7fb8bfa75c912d138b06abcb63c2b1636f",
+    "base": "0x4200000000000000000000000000000000000006",
+    "quote": "0x0b2c639c533813f4aa9d7837caf62653d097ff85",
+    "pool": "0x1fb3cf6e48f1e7b10213e7b6d87d4c073c7fdb7b",
+    "fee": 500,
+    "period": "0"
+   }
+  ],
+  "chainlinkOracles": [],
+  "chainlinkPairDetails": [],
+  "chainlinkFeeds": [],
+  "unknownOracles": []
+ }
+}

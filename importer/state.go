@@ -1157,7 +1157,14 @@ func (c *chainImport) finishState() {
 	}
 
 	for address, oracle := range c.clOracles {
-		// Feeds keep the order of the dump: a pair's feeds form a path.
+		// Feeds are ordered by aggregator, as the handlers store them; the
+		// dump's own order is arbitrary.
+		for _, detail := range oracle.PairDetails {
+			sort.SliceStable(detail.Feeds, func(i, j int) bool {
+				return string(detail.Feeds[i].GetAggregatorV3()) < string(detail.Feeds[j].GetAggregatorV3())
+			})
+		}
+
 		sort.SliceStable(oracle.PairDetails, func(i, j int) bool {
 			a, b := oracle.PairDetails[i], oracle.PairDetails[j]
 

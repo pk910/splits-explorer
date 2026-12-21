@@ -267,8 +267,27 @@ func (c *chainImport) eventFromRow(f *fields, lower uint64, sat *eventSatellites
 			event.SwapBalances = append(event.SwapBalances, b)
 		})
 
+	// The dump's row order within a block is arbitrary. These lists are
+	// stored in the order the handlers produce them, so that a store built
+	// from the dump and one built from the chain are the same.
 	sort.SliceStable(event.Calls, func(i, j int) bool {
 		return event.Calls[i].GetIdx() < event.Calls[j].GetIdx()
+	})
+	sort.SliceStable(event.Balances, func(i, j int) bool {
+		return bytes.Compare(event.Balances[i].GetToken(), event.Balances[j].GetToken()) < 0
+	})
+	sort.SliceStable(event.SwapBalances, func(i, j int) bool {
+		a, b := event.SwapBalances[i], event.SwapBalances[j]
+
+		if c := bytes.Compare(a.GetAccount(), b.GetAccount()); c != 0 {
+			return c < 0
+		}
+
+		if c := bytes.Compare(a.GetInputToken(), b.GetInputToken()); c != 0 {
+			return c < 0
+		}
+
+		return bytes.Compare(a.GetOutputToken(), b.GetOutputToken()) < 0
 	})
 
 	// A receiveOwnerSwappedDiversifierFundsEvent names one swapped amount of

@@ -39,6 +39,9 @@ type Chain struct {
 	Head chain.HeadReader
 	// Caller performs contract reads.
 	Caller chain.Caller
+	// Receipts returns the logs of a transaction, for the handlers that
+	// need more than the event they handle. Optional.
+	Receipts chain.ReceiptReader
 	// StartBlock is the first block to index if the store holds no cursor
 	// for the chain (an index from the chain's deploy blocks instead of a
 	// dump import). It is ignored when there is a cursor.
