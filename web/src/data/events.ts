@@ -116,7 +116,7 @@ export const eventOfLine = (
         detail?.body.case === 'distribution'
           ? detail.body.value.payments.map((payment) => ({
               address: toAddress(payment.recipient),
-              amount: toBigInt(payment.amount),
+              amount: toBigInt(payment.amount, payment.negative),
             }))
           : undefined
       return {
@@ -220,7 +220,7 @@ export const eventOfLine = (
           detail?.body.case === 'distribution'
             ? detail.body.value.payments.map((payment) => ({
                 address: toAddress(payment.recipient),
-                amount: toBigInt(payment.amount),
+                amount: toBigInt(payment.amount, payment.negative),
               }))
             : [],
       }

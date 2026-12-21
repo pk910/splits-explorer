@@ -18,61 +18,61 @@
 // @generated from file splits/v1/files.proto (package splits.v1, syntax proto3)
 /* eslint-disable */
 
-import type { GenEnum, GenFile, GenMessage } from '@bufbuild/protobuf/codegenv2'
-import type { Message } from '@bufbuild/protobuf'
+import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
+import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file splits/v1/files.proto.
  */
-export declare const file_splits_v1_files: GenFile
+export declare const file_splits_v1_files: GenFile;
 
 /**
  * Token is one entry of a file's token table.
  *
  * @generated from message splits.v1.Token
  */
-export declare type Token = Message<'splits.v1.Token'> & {
+export declare type Token = Message<"splits.v1.Token"> & {
   /**
    * @generated from field: bytes address = 1;
    */
-  address: Uint8Array
+  address: Uint8Array;
 
   /**
    * Absent where the token contract does not answer.
    *
    * @generated from field: optional string symbol = 2;
    */
-  symbol?: string | undefined
+  symbol?: string | undefined;
 
   /**
    * @generated from field: optional int32 decimals = 3;
    */
-  decimals?: number | undefined
-}
+  decimals?: number | undefined;
+};
 
 /**
  * Describes the message splits.v1.Token.
  * Use `create(TokenSchema)` to create a new message.
  */
-export declare const TokenSchema: GenMessage<Token>
+export declare const TokenSchema: GenMessage<Token>;
 
 /**
  * @generated from message splits.v1.TokenAmount
  */
-export declare type TokenAmount = Message<'splits.v1.TokenAmount'> & {
+export declare type TokenAmount = Message<"splits.v1.TokenAmount"> & {
   /**
    * Position in the file's token table.
    *
    * @generated from field: uint32 token = 1;
    */
-  token: number
+  token: number;
 
   /**
    * Absolute value.
    *
    * @generated from field: bytes amount = 2;
    */
-  amount: Uint8Array
+  amount: Uint8Array;
 
   /**
    * The amount is below zero. The accounting this store reproduces lets a
@@ -80,14 +80,14 @@ export declare type TokenAmount = Message<'splits.v1.TokenAmount'> & {
    *
    * @generated from field: bool negative = 3;
    */
-  negative: boolean
-}
+  negative: boolean;
+};
 
 /**
  * Describes the message splits.v1.TokenAmount.
  * Use `create(TokenAmountSchema)` to create a new message.
  */
-export declare const TokenAmountSchema: GenMessage<TokenAmount>
+export declare const TokenAmountSchema: GenMessage<TokenAmount>;
 
 /**
  * Line is one event in the activity log of an address: a summary. What a
@@ -96,51 +96,51 @@ export declare const TokenAmountSchema: GenMessage<TokenAmount>
  *
  * @generated from message splits.v1.Line
  */
-export declare type Line = Message<'splits.v1.Line'> & {
+export declare type Line = Message<"splits.v1.Line"> & {
   /**
    * Number of the event in the log of the address, from 0, in the order the
    * events happened. A number is never reused or changed.
    *
    * @generated from field: uint64 seq = 1;
    */
-  seq: bigint
+  seq: bigint;
 
   /**
    * @generated from field: splits.v1.EventKind kind = 2;
    */
-  kind: EventKind
+  kind: EventKind;
 
   /**
    * @generated from field: uint64 block = 3;
    */
-  block: bigint
+  block: bigint;
 
   /**
    * @generated from field: uint64 timestamp = 4;
    */
-  timestamp: bigint
+  timestamp: bigint;
 
   /**
    * @generated from field: bytes tx_hash = 5;
    */
-  txHash: Uint8Array
+  txHash: Uint8Array;
 
   /**
    * @generated from field: uint32 log_index = 6;
    */
-  logIndex: number
+  logIndex: number;
 
   /**
    * A detail file d/{seq} exists.
    *
    * @generated from field: bool detail = 7;
    */
-  detail: boolean
+  detail: boolean;
 
   /**
    * @generated from field: splits.v1.Variant variant = 8;
    */
-  variant: Variant
+  variant: Variant;
 
   /**
    * The contract the line comes from, on lines in the log of another
@@ -148,12 +148,12 @@ export declare type Line = Message<'splits.v1.Line'> & {
    *
    * @generated from field: bytes contract = 9;
    */
-  contract: Uint8Array
+  contract: Uint8Array;
 
   /**
    * @generated from field: splits.v1.AccountType contract_type = 10;
    */
-  contractType: AccountType
+  contractType: AccountType;
 
   /**
    * The other party of the event and its account type when the event
@@ -161,69 +161,69 @@ export declare type Line = Message<'splits.v1.Line'> & {
    *
    * @generated from field: bytes party = 11;
    */
-  party: Uint8Array
+  party: Uint8Array;
 
   /**
    * @generated from field: splits.v1.AccountType party_type = 12;
    */
-  partyType: AccountType
+  partyType: AccountType;
 
   /**
    * Tokens and amounts; what each entry means is said at the kind.
    *
    * @generated from field: repeated splits.v1.TokenAmount amounts = 13;
    */
-  amounts: TokenAmount[]
+  amounts: TokenAmount[];
 
   /**
    * A number of things the event involved (recipients, tokens, calls).
    *
    * @generated from field: uint32 count = 14;
    */
-  count: number
+  count: number;
 
   /**
    * A share and the total it is a part of.
    *
    * @generated from field: bytes share = 15;
    */
-  share: Uint8Array
+  share: Uint8Array;
 
   /**
    * @generated from field: bytes share_total = 16;
    */
-  shareTotal: Uint8Array
+  shareTotal: Uint8Array;
 
   /**
    * A position in the contract's list.
    *
    * @generated from field: uint32 index = 17;
    */
-  index: number
+  index: number;
 
   /**
    * A setting before and after the event: an address or a number.
    *
    * @generated from field: bytes old_value = 18;
    */
-  oldValue: Uint8Array
+  oldValue: Uint8Array;
 
   /**
    * @generated from field: bytes new_value = 19;
    */
-  newValue: Uint8Array
+  newValue: Uint8Array;
 
   /**
    * @generated from field: bool flag = 20;
    */
-  flag: boolean
-}
+  flag: boolean;
+};
 
 /**
  * Describes the message splits.v1.Line.
  * Use `create(LineSchema)` to create a new message.
  */
-export declare const LineSchema: GenMessage<Line>
+export declare const LineSchema: GenMessage<Line>;
 
 /**
  * Head is the first screen of an address. Each list part holds the first
@@ -231,193 +231,185 @@ export declare const LineSchema: GenMessage<Line>
  *
  * @generated from message splits.v1.Head
  */
-export declare type Head = Message<'splits.v1.Head'> & {
+export declare type Head = Message<"splits.v1.Head"> & {
   /**
    * @generated from field: splits.v1.Account account = 1;
    */
-  account?: Account | undefined
+  account?: Account | undefined;
 
   /**
    * @generated from oneof splits.v1.Head.contract
    */
-  contract:
-    | {
-        /**
-         * @generated from field: splits.v1.Split split = 2;
-         */
-        value: Split
-        case: 'split'
-      }
-    | {
-        /**
-         * @generated from field: splits.v1.LiquidSplit liquid_split = 3;
-         */
-        value: LiquidSplit
-        case: 'liquidSplit'
-      }
-    | {
-        /**
-         * @generated from field: splits.v1.Waterfall waterfall = 4;
-         */
-        value: Waterfall
-        case: 'waterfall'
-      }
-    | {
-        /**
-         * @generated from field: splits.v1.Vesting vesting = 5;
-         */
-        value: Vesting
-        case: 'vesting'
-      }
-    | {
-        /**
-         * @generated from field: splits.v1.Swapper swapper = 6;
-         */
-        value: Swapper
-        case: 'swapper'
-      }
-    | {
-        /**
-         * @generated from field: splits.v1.PassThroughWallet pass_through_wallet = 7;
-         */
-        value: PassThroughWallet
-        case: 'passThroughWallet'
-      }
-    | {
-        /**
-         * @generated from field: splits.v1.Oracle oracle = 8;
-         */
-        value: Oracle
-        case: 'oracle'
-      }
-    | { case: undefined; value?: undefined }
+  contract: {
+    /**
+     * @generated from field: splits.v1.Split split = 2;
+     */
+    value: Split;
+    case: "split";
+  } | {
+    /**
+     * @generated from field: splits.v1.LiquidSplit liquid_split = 3;
+     */
+    value: LiquidSplit;
+    case: "liquidSplit";
+  } | {
+    /**
+     * @generated from field: splits.v1.Waterfall waterfall = 4;
+     */
+    value: Waterfall;
+    case: "waterfall";
+  } | {
+    /**
+     * @generated from field: splits.v1.Vesting vesting = 5;
+     */
+    value: Vesting;
+    case: "vesting";
+  } | {
+    /**
+     * @generated from field: splits.v1.Swapper swapper = 6;
+     */
+    value: Swapper;
+    case: "swapper";
+  } | {
+    /**
+     * @generated from field: splits.v1.PassThroughWallet pass_through_wallet = 7;
+     */
+    value: PassThroughWallet;
+    case: "passThroughWallet";
+  } | {
+    /**
+     * @generated from field: splits.v1.Oracle oracle = 8;
+     */
+    value: Oracle;
+    case: "oracle";
+  } | { case: undefined; value?: undefined };
 
   /**
    * The tokens this file mentions.
    *
    * @generated from field: repeated splits.v1.Token tokens = 9;
    */
-  tokens: Token[]
+  tokens: Token[];
 
   /**
    * @generated from field: splits.v1.Totals totals = 10;
    */
-  totals?: Totals | undefined
+  totals?: Totals | undefined;
 
   /**
    * @generated from field: splits.v1.Members members = 11;
    */
-  members?: Members | undefined
+  members?: Members | undefined;
 
   /**
    * @generated from field: splits.v1.Relations relations = 12;
    */
-  relations?: Relations | undefined
+  relations?: Relations | undefined;
 
   /**
    * @generated from field: splits.v1.Activity activity = 13;
    */
-  activity?: Activity | undefined
-}
+  activity?: Activity | undefined;
+};
 
 /**
  * Describes the message splits.v1.Head.
  * Use `create(HeadSchema)` to create a new message.
  */
-export declare const HeadSchema: GenMessage<Head>
+export declare const HeadSchema: GenMessage<Head>;
 
 /**
  * @generated from message splits.v1.Account
  */
-export declare type Account = Message<'splits.v1.Account'> & {
+export declare type Account = Message<"splits.v1.Account"> & {
   /**
    * @generated from field: splits.v1.AccountType type = 1;
    */
-  type: AccountType
+  type: AccountType;
 
   /**
    * @generated from field: splits.v1.ParentKind parent = 2;
    */
-  parent: ParentKind
+  parent: ParentKind;
 
   /**
    * @generated from field: uint64 created_block = 3;
    */
-  createdBlock: bigint
-}
+  createdBlock: bigint;
+};
 
 /**
  * Describes the message splits.v1.Account.
  * Use `create(AccountSchema)` to create a new message.
  */
-export declare const AccountSchema: GenMessage<Account>
+export declare const AccountSchema: GenMessage<Account>;
 
 /**
  * Totals are the sums of an address per token.
  *
  * @generated from message splits.v1.Totals
  */
-export declare type Totals = Message<'splits.v1.Totals'> & {
+export declare type Totals = Message<"splits.v1.Totals"> & {
   /**
    * Number of tokens the address has a total in.
    *
    * @generated from field: uint32 count = 1;
    */
-  count: number
+  count: number;
 
   /**
    * Number of t/ files; zero if rows holds every total.
    *
    * @generated from field: uint32 pages = 2;
    */
-  pages: number
+  pages: number;
 
   /**
    * The most recently changed first, at most 50.
    *
    * @generated from field: repeated splits.v1.Total rows = 3;
    */
-  rows: Total[]
-}
+  rows: Total[];
+};
 
 /**
  * Describes the message splits.v1.Totals.
  * Use `create(TotalsSchema)` to create a new message.
  */
-export declare const TotalsSchema: GenMessage<Totals>
+export declare const TotalsSchema: GenMessage<Totals>;
 
 /**
  * @generated from message splits.v1.Total
  */
-export declare type Total = Message<'splits.v1.Total'> & {
+export declare type Total = Message<"splits.v1.Total"> & {
   /**
    * @generated from field: uint32 token = 1;
    */
-  token: number
+  token: number;
 
   /**
    * What the address has earned from contracts and withdrawn.
    *
    * @generated from field: bytes earned = 2;
    */
-  earned: Uint8Array
+  earned: Uint8Array;
 
   /**
    * @generated from field: bytes withdrawn = 3;
    */
-  withdrawn: Uint8Array
+  withdrawn: Uint8Array;
 
   /**
    * What it holds inside SplitMain and inside the warehouse.
    *
    * @generated from field: bytes split_main_balance = 4;
    */
-  splitMainBalance: Uint8Array
+  splitMainBalance: Uint8Array;
 
   /**
    * @generated from field: bytes warehouse_balance = 5;
    */
-  warehouseBalance: Uint8Array
+  warehouseBalance: Uint8Array;
 
   /**
    * What a contract has distributed. A liquid split carries here what the
@@ -425,75 +417,75 @@ export declare type Total = Message<'splits.v1.Total'> & {
    *
    * @generated from field: bytes distributed = 6;
    */
-  distributed: Uint8Array
+  distributed: Uint8Array;
 
   /**
    * Block of the last change of any of the sums.
    *
    * @generated from field: uint64 changed_block = 7;
    */
-  changedBlock: bigint
+  changedBlock: bigint;
 
   /**
    * @generated from field: bool earned_negative = 8;
    */
-  earnedNegative: boolean
+  earnedNegative: boolean;
 
   /**
    * @generated from field: bool withdrawn_negative = 9;
    */
-  withdrawnNegative: boolean
+  withdrawnNegative: boolean;
 
   /**
    * @generated from field: bool split_main_balance_negative = 10;
    */
-  splitMainBalanceNegative: boolean
+  splitMainBalanceNegative: boolean;
 
   /**
    * @generated from field: bool warehouse_balance_negative = 11;
    */
-  warehouseBalanceNegative: boolean
-}
+  warehouseBalanceNegative: boolean;
+};
 
 /**
  * Describes the message splits.v1.Total.
  * Use `create(TotalSchema)` to create a new message.
  */
-export declare const TotalSchema: GenMessage<Total>
+export declare const TotalSchema: GenMessage<Total>;
 
 /**
  * Members are the recipients of a split or the holders of a liquid split.
  *
  * @generated from message splits.v1.Members
  */
-export declare type Members = Message<'splits.v1.Members'> & {
+export declare type Members = Message<"splits.v1.Members"> & {
   /**
    * Number of current members.
    *
    * @generated from field: uint32 count = 1;
    */
-  count: number
+  count: number;
 
   /**
    * Number of m/ files; zero if rows holds every entry.
    *
    * @generated from field: uint32 pages = 2;
    */
-  pages: number
+  pages: number;
 
   /**
    * Number of entries including former members.
    *
    * @generated from field: uint32 entries = 3;
    */
-  entries: number
+  entries: number;
 
   /**
    * Sum of the shares of the current members: what a share is a part of.
    *
    * @generated from field: bytes total_share = 5;
    */
-  totalShare: Uint8Array
+  totalShare: Uint8Array;
 
   /**
    * The largest share first, at most 10. Earned amounts are given for the
@@ -501,42 +493,42 @@ export declare type Members = Message<'splits.v1.Members'> & {
    *
    * @generated from field: repeated splits.v1.Member rows = 4;
    */
-  rows: Member[]
-}
+  rows: Member[];
+};
 
 /**
  * Describes the message splits.v1.Members.
  * Use `create(MembersSchema)` to create a new message.
  */
-export declare const MembersSchema: GenMessage<Members>
+export declare const MembersSchema: GenMessage<Members>;
 
 /**
  * @generated from message splits.v1.Member
  */
-export declare type Member = Message<'splits.v1.Member'> & {
+export declare type Member = Message<"splits.v1.Member"> & {
   /**
    * @generated from field: bytes address = 1;
    */
-  address: Uint8Array
+  address: Uint8Array;
 
   /**
    * @generated from field: splits.v1.AccountType type = 2;
    */
-  type: AccountType
+  type: AccountType;
 
   /**
    * Allocation of a recipient, holding of a holder.
    *
    * @generated from field: bytes share = 3;
    */
-  share: Uint8Array
+  share: Uint8Array;
 
   /**
    * Position in the contract's list of recipients.
    *
    * @generated from field: uint32 index = 4;
    */
-  index: number
+  index: number;
 
   /**
    * What the address has earned from the contract, per token. For a liquid
@@ -544,7 +536,7 @@ export declare type Member = Message<'splits.v1.Member'> & {
    *
    * @generated from field: repeated splits.v1.TokenAmount earned = 5;
    */
-  earned: TokenAmount[]
+  earned: TokenAmount[];
 
   /**
    * No longer a member. The entry stays because of what it earned; its
@@ -552,48 +544,48 @@ export declare type Member = Message<'splits.v1.Member'> & {
    *
    * @generated from field: bool former = 6;
    */
-  former: boolean
-}
+  former: boolean;
+};
 
 /**
  * Describes the message splits.v1.Member.
  * Use `create(MemberSchema)` to create a new message.
  */
-export declare const MemberSchema: GenMessage<Member>
+export declare const MemberSchema: GenMessage<Member>;
 
 /**
  * Relations are the roles of the address in contracts.
  *
  * @generated from message splits.v1.Relations
  */
-export declare type Relations = Message<'splits.v1.Relations'> & {
+export declare type Relations = Message<"splits.v1.Relations"> & {
   /**
    * Number of roles ever held, ended ones included.
    *
    * @generated from field: uint32 count = 1;
    */
-  count: number
+  count: number;
 
   /**
    * Number of r/ files.
    *
    * @generated from field: uint32 chunks = 2;
    */
-  chunks: number
+  chunks: number;
 
   /**
    * The newest first, at most 25.
    *
    * @generated from field: repeated splits.v1.Relation rows = 3;
    */
-  rows: Relation[]
-}
+  rows: Relation[];
+};
 
 /**
  * Describes the message splits.v1.Relations.
  * Use `create(RelationsSchema)` to create a new message.
  */
-export declare const RelationsSchema: GenMessage<Relations>
+export declare const RelationsSchema: GenMessage<Relations>;
 
 /**
  * Relation is one period in which the address held a role in a contract.
@@ -602,598 +594,597 @@ export declare const RelationsSchema: GenMessage<Relations>
  *
  * @generated from message splits.v1.Relation
  */
-export declare type Relation = Message<'splits.v1.Relation'> & {
+export declare type Relation = Message<"splits.v1.Relation"> & {
   /**
    * @generated from field: bytes contract = 1;
    */
-  contract: Uint8Array
+  contract: Uint8Array;
 
   /**
    * @generated from field: splits.v1.AccountType contract_type = 2;
    */
-  contractType: AccountType
+  contractType: AccountType;
 
   /**
    * @generated from field: splits.v1.ParentKind parent = 3;
    */
-  parent: ParentKind
+  parent: ParentKind;
 
   /**
    * @generated from field: splits.v1.Role role = 4;
    */
-  role: Role
+  role: Role;
 
   /**
    * Position in the contract's list (recipients, tranches).
    *
    * @generated from field: uint32 index = 5;
    */
-  index: number
+  index: number;
 
   /**
    * For recipients and holders.
    *
    * @generated from field: bytes share = 6;
    */
-  share: Uint8Array
+  share: Uint8Array;
 
   /**
    * @generated from field: bytes share_total = 7;
    */
-  shareTotal: Uint8Array
+  shareTotal: Uint8Array;
 
   /**
    * Block in which the role began.
    *
    * @generated from field: uint64 since_block = 8;
    */
-  sinceBlock: bigint
+  sinceBlock: bigint;
 
   /**
    * @generated from field: bool ended = 9;
    */
-  ended: boolean
-}
+  ended: boolean;
+};
 
 /**
  * Describes the message splits.v1.Relation.
  * Use `create(RelationSchema)` to create a new message.
  */
-export declare const RelationSchema: GenMessage<Relation>
+export declare const RelationSchema: GenMessage<Relation>;
 
 /**
  * Activity is the newest part of the log of the address.
  *
  * @generated from message splits.v1.Activity
  */
-export declare type Activity = Message<'splits.v1.Activity'> & {
+export declare type Activity = Message<"splits.v1.Activity"> & {
   /**
    * Number the next event gets: the number of events so far.
    *
    * @generated from field: uint64 next = 1;
    */
-  next: bigint
+  next: bigint;
 
   /**
    * Number of e/ files.
    *
    * @generated from field: uint32 chunks = 2;
    */
-  chunks: number
+  chunks: number;
 
   /**
    * The newest first.
    *
    * @generated from field: repeated splits.v1.Line lines = 3;
    */
-  lines: Line[]
-}
+  lines: Line[];
+};
 
 /**
  * Describes the message splits.v1.Activity.
  * Use `create(ActivitySchema)` to create a new message.
  */
-export declare const ActivitySchema: GenMessage<Activity>
+export declare const ActivitySchema: GenMessage<Activity>;
 
 /**
  * @generated from message splits.v1.Split
  */
-export declare type Split = Message<'splits.v1.Split'> & {
+export declare type Split = Message<"splits.v1.Split"> & {
   /**
    * Controller (v1) or owner (v2). The zero address means "none".
    *
    * @generated from field: bytes controller = 1;
    */
-  controller: Uint8Array
+  controller: Uint8Array;
 
   /**
    * @generated from field: bytes pending_controller = 2;
    */
-  pendingController: Uint8Array
+  pendingController: Uint8Array;
 
   /**
    * @generated from field: bytes distributor_fee = 3;
    */
-  distributorFee: Uint8Array
+  distributorFee: Uint8Array;
 
   /**
    * @generated from field: bool paused = 4;
    */
-  paused: boolean
+  paused: boolean;
 
   /**
    * @generated from field: splits.v1.Direction direction = 5;
    */
-  direction: Direction
+  direction: Direction;
 
   /**
    * @generated from field: bytes creator = 6;
    */
-  creator: Uint8Array
+  creator: Uint8Array;
 
   /**
    * @generated from field: bytes total_allocation = 7;
    */
-  totalAllocation: Uint8Array
+  totalAllocation: Uint8Array;
 
   /**
    * The liquid split this split pays out for.
    *
    * @generated from field: bytes liquid_split = 8;
    */
-  liquidSplit: Uint8Array
+  liquidSplit: Uint8Array;
 
   /**
    * The recipients of the split could not be recovered from the chain.
    *
    * @generated from field: bool recipients_unknown = 9;
    */
-  recipientsUnknown: boolean
-}
+  recipientsUnknown: boolean;
+};
 
 /**
  * Describes the message splits.v1.Split.
  * Use `create(SplitSchema)` to create a new message.
  */
-export declare const SplitSchema: GenMessage<Split>
+export declare const SplitSchema: GenMessage<Split>;
 
 /**
  * @generated from message splits.v1.LiquidSplit
  */
-export declare type LiquidSplit = Message<'splits.v1.LiquidSplit'> & {
+export declare type LiquidSplit = Message<"splits.v1.LiquidSplit"> & {
   /**
    * The split behind it.
    *
    * @generated from field: bytes split = 1;
    */
-  split: Uint8Array
+  split: Uint8Array;
 
   /**
    * @generated from field: bytes distributor_fee = 2;
    */
-  distributorFee: Uint8Array
+  distributorFee: Uint8Array;
 
   /**
    * Created by the factory.
    *
    * @generated from field: bool factory_created = 3;
    */
-  factoryCreated: boolean
-}
+  factoryCreated: boolean;
+};
 
 /**
  * Describes the message splits.v1.LiquidSplit.
  * Use `create(LiquidSplitSchema)` to create a new message.
  */
-export declare const LiquidSplitSchema: GenMessage<LiquidSplit>
+export declare const LiquidSplitSchema: GenMessage<LiquidSplit>;
 
 /**
  * @generated from message splits.v1.Tranche
  */
-export declare type Tranche = Message<'splits.v1.Tranche'> & {
+export declare type Tranche = Message<"splits.v1.Tranche"> & {
   /**
    * @generated from field: bytes start = 1;
    */
-  start: Uint8Array
+  start: Uint8Array;
 
   /**
    * Absent for the last tranche, which has no end.
    *
    * @generated from field: optional bytes size = 2;
    */
-  size?: Uint8Array | undefined
+  size?: Uint8Array | undefined;
 
   /**
    * @generated from field: bytes claimed = 3;
    */
-  claimed: Uint8Array
+  claimed: Uint8Array;
 
   /**
    * @generated from field: bytes recipient = 4;
    */
-  recipient: Uint8Array
+  recipient: Uint8Array;
 
   /**
    * @generated from field: splits.v1.AccountType recipient_type = 5;
    */
-  recipientType: AccountType
-}
+  recipientType: AccountType;
+};
 
 /**
  * Describes the message splits.v1.Tranche.
  * Use `create(TrancheSchema)` to create a new message.
  */
-export declare const TrancheSchema: GenMessage<Tranche>
+export declare const TrancheSchema: GenMessage<Tranche>;
 
 /**
  * @generated from message splits.v1.Waterfall
  */
-export declare type Waterfall = Message<'splits.v1.Waterfall'> & {
+export declare type Waterfall = Message<"splits.v1.Waterfall"> & {
   /**
    * @generated from field: uint32 token = 1;
    */
-  token: number
+  token: number;
 
   /**
    * @generated from field: bytes total_claimed = 2;
    */
-  totalClaimed: Uint8Array
+  totalClaimed: Uint8Array;
 
   /**
    * Recipient of tokens other than the waterfall's.
    *
    * @generated from field: bytes non_waterfall_recipient = 3;
    */
-  nonWaterfallRecipient: Uint8Array
+  nonWaterfallRecipient: Uint8Array;
 
   /**
    * @generated from field: repeated splits.v1.Tranche tranches = 4;
    */
-  tranches: Tranche[]
-}
+  tranches: Tranche[];
+};
 
 /**
  * Describes the message splits.v1.Waterfall.
  * Use `create(WaterfallSchema)` to create a new message.
  */
-export declare const WaterfallSchema: GenMessage<Waterfall>
+export declare const WaterfallSchema: GenMessage<Waterfall>;
 
 /**
  * @generated from message splits.v1.VestingStream
  */
-export declare type VestingStream = Message<'splits.v1.VestingStream'> & {
+export declare type VestingStream = Message<"splits.v1.VestingStream"> & {
   /**
    * @generated from field: uint64 id = 1;
    */
-  id: bigint
+  id: bigint;
 
   /**
    * @generated from field: uint32 token = 2;
    */
-  token: number
+  token: number;
 
   /**
    * @generated from field: bytes total = 3;
    */
-  total: Uint8Array
+  total: Uint8Array;
 
   /**
    * @generated from field: uint64 start_time = 4;
    */
-  startTime: bigint
+  startTime: bigint;
 
   /**
    * @generated from field: bytes claimed = 5;
    */
-  claimed: Uint8Array
-}
+  claimed: Uint8Array;
+};
 
 /**
  * Describes the message splits.v1.VestingStream.
  * Use `create(VestingStreamSchema)` to create a new message.
  */
-export declare const VestingStreamSchema: GenMessage<VestingStream>
+export declare const VestingStreamSchema: GenMessage<VestingStream>;
 
 /**
  * @generated from message splits.v1.Vesting
  */
-export declare type Vesting = Message<'splits.v1.Vesting'> & {
+export declare type Vesting = Message<"splits.v1.Vesting"> & {
   /**
    * @generated from field: bytes beneficiary = 1;
    */
-  beneficiary: Uint8Array
+  beneficiary: Uint8Array;
 
   /**
    * @generated from field: splits.v1.AccountType beneficiary_type = 2;
    */
-  beneficiaryType: AccountType
+  beneficiaryType: AccountType;
 
   /**
    * Seconds.
    *
    * @generated from field: bytes period = 3;
    */
-  period: Uint8Array
+  period: Uint8Array;
 
   /**
    * @generated from field: repeated splits.v1.VestingStream streams = 4;
    */
-  streams: VestingStream[]
-}
+  streams: VestingStream[];
+};
 
 /**
  * Describes the message splits.v1.Vesting.
  * Use `create(VestingSchema)` to create a new message.
  */
-export declare const VestingSchema: GenMessage<Vesting>
+export declare const VestingSchema: GenMessage<Vesting>;
 
 /**
  * @generated from message splits.v1.PairOverride
  */
-export declare type PairOverride = Message<'splits.v1.PairOverride'> & {
+export declare type PairOverride = Message<"splits.v1.PairOverride"> & {
   /**
    * @generated from field: uint32 base = 1;
    */
-  base: number
+  base: number;
 
   /**
    * @generated from field: uint32 quote = 2;
    */
-  quote: number
+  quote: number;
 
   /**
    * @generated from field: bytes offer_factor = 3;
    */
-  offerFactor: Uint8Array
-}
+  offerFactor: Uint8Array;
+};
 
 /**
  * Describes the message splits.v1.PairOverride.
  * Use `create(PairOverrideSchema)` to create a new message.
  */
-export declare const PairOverrideSchema: GenMessage<PairOverride>
+export declare const PairOverrideSchema: GenMessage<PairOverride>;
 
 /**
  * @generated from message splits.v1.SwapTotal
  */
-export declare type SwapTotal = Message<'splits.v1.SwapTotal'> & {
+export declare type SwapTotal = Message<"splits.v1.SwapTotal"> & {
   /**
    * @generated from field: uint32 input_token = 1;
    */
-  inputToken: number
+  inputToken: number;
 
   /**
    * @generated from field: bytes input_amount = 2;
    */
-  inputAmount: Uint8Array
+  inputAmount: Uint8Array;
 
   /**
    * @generated from field: repeated splits.v1.TokenAmount outputs = 3;
    */
-  outputs: TokenAmount[]
-}
+  outputs: TokenAmount[];
+};
 
 /**
  * Describes the message splits.v1.SwapTotal.
  * Use `create(SwapTotalSchema)` to create a new message.
  */
-export declare const SwapTotalSchema: GenMessage<SwapTotal>
+export declare const SwapTotalSchema: GenMessage<SwapTotal>;
 
 /**
  * @generated from message splits.v1.Swapper
  */
-export declare type Swapper = Message<'splits.v1.Swapper'> & {
+export declare type Swapper = Message<"splits.v1.Swapper"> & {
   /**
    * @generated from field: bytes owner = 1;
    */
-  owner: Uint8Array
+  owner: Uint8Array;
 
   /**
    * @generated from field: bytes beneficiary = 2;
    */
-  beneficiary: Uint8Array
+  beneficiary: Uint8Array;
 
   /**
    * Token paid to the beneficiary.
    *
    * @generated from field: uint32 output_token = 3;
    */
-  outputToken: number
+  outputToken: number;
 
   /**
    * @generated from field: bytes oracle = 4;
    */
-  oracle: Uint8Array
+  oracle: Uint8Array;
 
   /**
    * @generated from field: bytes default_offer_factor = 5;
    */
-  defaultOfferFactor: Uint8Array
+  defaultOfferFactor: Uint8Array;
 
   /**
    * @generated from field: repeated splits.v1.PairOverride overrides = 6;
    */
-  overrides: PairOverride[]
+  overrides: PairOverride[];
 
   /**
    * @generated from field: bool paused = 7;
    */
-  paused: boolean
+  paused: boolean;
 
   /**
    * @generated from field: repeated splits.v1.SwapTotal swap_totals = 8;
    */
-  swapTotals: SwapTotal[]
-}
+  swapTotals: SwapTotal[];
+};
 
 /**
  * Describes the message splits.v1.Swapper.
  * Use `create(SwapperSchema)` to create a new message.
  */
-export declare const SwapperSchema: GenMessage<Swapper>
+export declare const SwapperSchema: GenMessage<Swapper>;
 
 /**
  * @generated from message splits.v1.PassThroughWallet
  */
-export declare type PassThroughWallet =
-  Message<'splits.v1.PassThroughWallet'> & {
-    /**
-     * @generated from field: bytes owner = 1;
-     */
-    owner: Uint8Array
+export declare type PassThroughWallet = Message<"splits.v1.PassThroughWallet"> & {
+  /**
+   * @generated from field: bytes owner = 1;
+   */
+  owner: Uint8Array;
 
-    /**
-     * @generated from field: bytes pass_through_account = 2;
-     */
-    passThroughAccount: Uint8Array
+  /**
+   * @generated from field: bytes pass_through_account = 2;
+   */
+  passThroughAccount: Uint8Array;
 
-    /**
-     * @generated from field: splits.v1.AccountType pass_through_account_type = 3;
-     */
-    passThroughAccountType: AccountType
+  /**
+   * @generated from field: splits.v1.AccountType pass_through_account_type = 3;
+   */
+  passThroughAccountType: AccountType;
 
-    /**
-     * @generated from field: bool paused = 4;
-     */
-    paused: boolean
+  /**
+   * @generated from field: bool paused = 4;
+   */
+  paused: boolean;
 
-    /**
-     * @generated from field: repeated splits.v1.SwapTotal swap_totals = 5;
-     */
-    swapTotals: SwapTotal[]
-  }
+  /**
+   * @generated from field: repeated splits.v1.SwapTotal swap_totals = 5;
+   */
+  swapTotals: SwapTotal[];
+};
 
 /**
  * Describes the message splits.v1.PassThroughWallet.
  * Use `create(PassThroughWalletSchema)` to create a new message.
  */
-export declare const PassThroughWalletSchema: GenMessage<PassThroughWallet>
+export declare const PassThroughWalletSchema: GenMessage<PassThroughWallet>;
 
 /**
  * @generated from message splits.v1.ChainlinkFeed
  */
-export declare type ChainlinkFeed = Message<'splits.v1.ChainlinkFeed'> & {
+export declare type ChainlinkFeed = Message<"splits.v1.ChainlinkFeed"> & {
   /**
    * @generated from field: bytes aggregator = 1;
    */
-  aggregator: Uint8Array
+  aggregator: Uint8Array;
 
   /**
    * @generated from field: bytes decimals = 2;
    */
-  decimals: Uint8Array
+  decimals: Uint8Array;
 
   /**
    * @generated from field: bytes stale_after = 3;
    */
-  staleAfter: Uint8Array
+  staleAfter: Uint8Array;
 
   /**
    * @generated from field: bool mul = 4;
    */
-  mul: boolean
-}
+  mul: boolean;
+};
 
 /**
  * Describes the message splits.v1.ChainlinkFeed.
  * Use `create(ChainlinkFeedSchema)` to create a new message.
  */
-export declare const ChainlinkFeedSchema: GenMessage<ChainlinkFeed>
+export declare const ChainlinkFeedSchema: GenMessage<ChainlinkFeed>;
 
 /**
  * @generated from message splits.v1.OraclePair
  */
-export declare type OraclePair = Message<'splits.v1.OraclePair'> & {
+export declare type OraclePair = Message<"splits.v1.OraclePair"> & {
   /**
    * @generated from field: uint32 base = 1;
    */
-  base: number
+  base: number;
 
   /**
    * @generated from field: uint32 quote = 2;
    */
-  quote: number
+  quote: number;
 
   /**
    * Uniswap V3 TWAP.
    *
    * @generated from field: bytes pool = 3;
    */
-  pool: Uint8Array
+  pool: Uint8Array;
 
   /**
    * @generated from field: uint32 fee = 4;
    */
-  fee: number
+  fee: number;
 
   /**
    * @generated from field: bytes period = 5;
    */
-  period: Uint8Array
+  period: Uint8Array;
 
   /**
    * Chainlink.
    *
    * @generated from field: bool inverted = 6;
    */
-  inverted: boolean
+  inverted: boolean;
 
   /**
    * @generated from field: repeated splits.v1.ChainlinkFeed feeds = 7;
    */
-  feeds: ChainlinkFeed[]
-}
+  feeds: ChainlinkFeed[];
+};
 
 /**
  * Describes the message splits.v1.OraclePair.
  * Use `create(OraclePairSchema)` to create a new message.
  */
-export declare const OraclePairSchema: GenMessage<OraclePair>
+export declare const OraclePairSchema: GenMessage<OraclePair>;
 
 /**
  * @generated from message splits.v1.Oracle
  */
-export declare type Oracle = Message<'splits.v1.Oracle'> & {
+export declare type Oracle = Message<"splits.v1.Oracle"> & {
   /**
    * @generated from field: splits.v1.OracleKind kind = 1;
    */
-  kind: OracleKind
+  kind: OracleKind;
 
   /**
    * @generated from field: optional bytes owner = 2;
    */
-  owner?: Uint8Array | undefined
+  owner?: Uint8Array | undefined;
 
   /**
    * @generated from field: optional bool paused = 3;
    */
-  paused?: boolean | undefined
+  paused?: boolean | undefined;
 
   /**
    * Uniswap V3 TWAP.
    *
    * @generated from field: optional bytes default_period = 4;
    */
-  defaultPeriod?: Uint8Array | undefined
+  defaultPeriod?: Uint8Array | undefined;
 
   /**
    * Chainlink.
    *
    * @generated from field: optional bytes sequencer_feed = 5;
    */
-  sequencerFeed?: Uint8Array | undefined
+  sequencerFeed?: Uint8Array | undefined;
 
   /**
    * @generated from field: repeated splits.v1.OraclePair pairs = 6;
    */
-  pairs: OraclePair[]
-}
+  pairs: OraclePair[];
+};
 
 /**
  * Describes the message splits.v1.Oracle.
  * Use `create(OracleSchema)` to create a new message.
  */
-export declare const OracleSchema: GenMessage<Oracle>
+export declare const OracleSchema: GenMessage<Oracle>;
 
 /**
  * ActivityChunk is v1/{chain}/a/{addr}/e/{n}: older lines, the newest first.
@@ -1201,65 +1192,64 @@ export declare const OracleSchema: GenMessage<Oracle>
  *
  * @generated from message splits.v1.ActivityChunk
  */
-export declare type ActivityChunk = Message<'splits.v1.ActivityChunk'> & {
+export declare type ActivityChunk = Message<"splits.v1.ActivityChunk"> & {
   /**
    * @generated from field: repeated splits.v1.Token tokens = 1;
    */
-  tokens: Token[]
+  tokens: Token[];
 
   /**
    * @generated from field: repeated splits.v1.Line lines = 2;
    */
-  lines: Line[]
-}
+  lines: Line[];
+};
 
 /**
  * Describes the message splits.v1.ActivityChunk.
  * Use `create(ActivityChunkSchema)` to create a new message.
  */
-export declare const ActivityChunkSchema: GenMessage<ActivityChunk>
+export declare const ActivityChunkSchema: GenMessage<ActivityChunk>;
 
 /**
  * ActivityIndex is v1/{chain}/a/{addr}/ei: entry n describes chunk n.
  *
  * @generated from message splits.v1.ActivityIndex
  */
-export declare type ActivityIndex = Message<'splits.v1.ActivityIndex'> & {
+export declare type ActivityIndex = Message<"splits.v1.ActivityIndex"> & {
   /**
    * @generated from field: repeated splits.v1.ActivityIndex.Entry chunks = 1;
    */
-  chunks: ActivityIndex_Entry[]
-}
+  chunks: ActivityIndex_Entry[];
+};
 
 /**
  * Describes the message splits.v1.ActivityIndex.
  * Use `create(ActivityIndexSchema)` to create a new message.
  */
-export declare const ActivityIndexSchema: GenMessage<ActivityIndex>
+export declare const ActivityIndexSchema: GenMessage<ActivityIndex>;
 
 /**
  * @generated from message splits.v1.ActivityIndex.Entry
  */
-export declare type ActivityIndex_Entry =
-  Message<'splits.v1.ActivityIndex.Entry'> & {
-    /**
-     * Lowest event number and its timestamp.
-     *
-     * @generated from field: uint64 first_seq = 1;
-     */
-    firstSeq: bigint
+export declare type ActivityIndex_Entry = Message<"splits.v1.ActivityIndex.Entry"> & {
+  /**
+   * Lowest event number and its timestamp.
+   *
+   * @generated from field: uint64 first_seq = 1;
+   */
+  firstSeq: bigint;
 
-    /**
-     * @generated from field: uint64 first_timestamp = 2;
-     */
-    firstTimestamp: bigint
-  }
+  /**
+   * @generated from field: uint64 first_timestamp = 2;
+   */
+  firstTimestamp: bigint;
+};
 
 /**
  * Describes the message splits.v1.ActivityIndex.Entry.
  * Use `create(ActivityIndex_EntrySchema)` to create a new message.
  */
-export declare const ActivityIndex_EntrySchema: GenMessage<ActivityIndex_Entry>
+export declare const ActivityIndex_EntrySchema: GenMessage<ActivityIndex_Entry>;
 
 /**
  * MembersPage is v1/{chain}/a/{addr}/m/{n}. The pages together hold every
@@ -1268,23 +1258,23 @@ export declare const ActivityIndex_EntrySchema: GenMessage<ActivityIndex_Entry>
  *
  * @generated from message splits.v1.MembersPage
  */
-export declare type MembersPage = Message<'splits.v1.MembersPage'> & {
+export declare type MembersPage = Message<"splits.v1.MembersPage"> & {
   /**
    * @generated from field: repeated splits.v1.Token tokens = 1;
    */
-  tokens: Token[]
+  tokens: Token[];
 
   /**
    * @generated from field: repeated splits.v1.Member rows = 2;
    */
-  rows: Member[]
-}
+  rows: Member[];
+};
 
 /**
  * Describes the message splits.v1.MembersPage.
  * Use `create(MembersPageSchema)` to create a new message.
  */
-export declare const MembersPageSchema: GenMessage<MembersPage>
+export declare const MembersPageSchema: GenMessage<MembersPage>;
 
 /**
  * RelationsChunk is v1/{chain}/a/{addr}/r/{n}: the roles older than those
@@ -1292,18 +1282,18 @@ export declare const MembersPageSchema: GenMessage<MembersPage>
  *
  * @generated from message splits.v1.RelationsChunk
  */
-export declare type RelationsChunk = Message<'splits.v1.RelationsChunk'> & {
+export declare type RelationsChunk = Message<"splits.v1.RelationsChunk"> & {
   /**
    * @generated from field: repeated splits.v1.Relation rows = 1;
    */
-  rows: Relation[]
-}
+  rows: Relation[];
+};
 
 /**
  * Describes the message splits.v1.RelationsChunk.
  * Use `create(RelationsChunkSchema)` to create a new message.
  */
-export declare const RelationsChunkSchema: GenMessage<RelationsChunk>
+export declare const RelationsChunkSchema: GenMessage<RelationsChunk>;
 
 /**
  * TotalsPage is v1/{chain}/a/{addr}/t/{n}. The pages together hold every
@@ -1311,23 +1301,23 @@ export declare const RelationsChunkSchema: GenMessage<RelationsChunk>
  *
  * @generated from message splits.v1.TotalsPage
  */
-export declare type TotalsPage = Message<'splits.v1.TotalsPage'> & {
+export declare type TotalsPage = Message<"splits.v1.TotalsPage"> & {
   /**
    * @generated from field: repeated splits.v1.Token tokens = 1;
    */
-  tokens: Token[]
+  tokens: Token[];
 
   /**
    * @generated from field: repeated splits.v1.Total rows = 2;
    */
-  rows: Total[]
-}
+  rows: Total[];
+};
 
 /**
  * Describes the message splits.v1.TotalsPage.
  * Use `create(TotalsPageSchema)` to create a new message.
  */
-export declare const TotalsPageSchema: GenMessage<TotalsPage>
+export declare const TotalsPageSchema: GenMessage<TotalsPage>;
 
 /**
  * Detail is what a click on a line reveals. It is written once, together
@@ -1335,299 +1325,301 @@ export declare const TotalsPageSchema: GenMessage<TotalsPage>
  *
  * @generated from message splits.v1.Detail
  */
-export declare type Detail = Message<'splits.v1.Detail'> & {
+export declare type Detail = Message<"splits.v1.Detail"> & {
   /**
    * @generated from field: repeated splits.v1.Token tokens = 1;
    */
-  tokens: Token[]
+  tokens: Token[];
 
   /**
    * @generated from oneof splits.v1.Detail.body
    */
-  body:
-    | {
-        /**
-         * @generated from field: splits.v1.Distribution distribution = 2;
-         */
-        value: Distribution
-        case: 'distribution'
-      }
-    | {
-        /**
-         * @generated from field: splits.v1.SplitChange split_change = 3;
-         */
-        value: SplitChange
-        case: 'splitChange'
-      }
-    | {
-        /**
-         * @generated from field: splits.v1.Amounts amounts = 4;
-         */
-        value: Amounts
-        case: 'amounts'
-      }
-    | {
-        /**
-         * @generated from field: splits.v1.Calls calls = 5;
-         */
-        value: Calls
-        case: 'calls'
-      }
-    | {
-        /**
-         * @generated from field: splits.v1.Swaps swaps = 6;
-         */
-        value: Swaps
-        case: 'swaps'
-      }
-    | { case: undefined; value?: undefined }
-}
+  body: {
+    /**
+     * @generated from field: splits.v1.Distribution distribution = 2;
+     */
+    value: Distribution;
+    case: "distribution";
+  } | {
+    /**
+     * @generated from field: splits.v1.SplitChange split_change = 3;
+     */
+    value: SplitChange;
+    case: "splitChange";
+  } | {
+    /**
+     * @generated from field: splits.v1.Amounts amounts = 4;
+     */
+    value: Amounts;
+    case: "amounts";
+  } | {
+    /**
+     * @generated from field: splits.v1.Calls calls = 5;
+     */
+    value: Calls;
+    case: "calls";
+  } | {
+    /**
+     * @generated from field: splits.v1.Swaps swaps = 6;
+     */
+    value: Swaps;
+    case: "swaps";
+  } | { case: undefined; value?: undefined };
+};
 
 /**
  * Describes the message splits.v1.Detail.
  * Use `create(DetailSchema)` to create a new message.
  */
-export declare const DetailSchema: GenMessage<Detail>
+export declare const DetailSchema: GenMessage<Detail>;
 
 /**
  * Distribution lists who received what; the token is the line's.
  *
  * @generated from message splits.v1.Distribution
  */
-export declare type Distribution = Message<'splits.v1.Distribution'> & {
+export declare type Distribution = Message<"splits.v1.Distribution"> & {
   /**
    * @generated from field: repeated splits.v1.Distribution.Payment payments = 1;
    */
-  payments: Distribution_Payment[]
-}
+  payments: Distribution_Payment[];
+};
 
 /**
  * Describes the message splits.v1.Distribution.
  * Use `create(DistributionSchema)` to create a new message.
  */
-export declare const DistributionSchema: GenMessage<Distribution>
+export declare const DistributionSchema: GenMessage<Distribution>;
 
 /**
  * @generated from message splits.v1.Distribution.Payment
  */
-export declare type Distribution_Payment =
-  Message<'splits.v1.Distribution.Payment'> & {
-    /**
-     * @generated from field: bytes recipient = 1;
-     */
-    recipient: Uint8Array
+export declare type Distribution_Payment = Message<"splits.v1.Distribution.Payment"> & {
+  /**
+   * @generated from field: bytes recipient = 1;
+   */
+  recipient: Uint8Array;
 
-    /**
-     * @generated from field: splits.v1.AccountType recipient_type = 2;
-     */
-    recipientType: AccountType
+  /**
+   * @generated from field: splits.v1.AccountType recipient_type = 2;
+   */
+  recipientType: AccountType;
 
-    /**
-     * @generated from field: bytes amount = 3;
-     */
-    amount: Uint8Array
-  }
+  /**
+   * Absolute value.
+   *
+   * @generated from field: bytes amount = 3;
+   */
+  amount: Uint8Array;
+
+  /**
+   * The amount is below zero. The accounting this store reproduces
+   * records a few such payments.
+   *
+   * @generated from field: bool negative = 4;
+   */
+  negative: boolean;
+};
 
 /**
  * Describes the message splits.v1.Distribution.Payment.
  * Use `create(Distribution_PaymentSchema)` to create a new message.
  */
-export declare const Distribution_PaymentSchema: GenMessage<Distribution_Payment>
+export declare const Distribution_PaymentSchema: GenMessage<Distribution_Payment>;
 
 /**
  * SplitChange lists the members a creation or update added and removed.
  *
  * @generated from message splits.v1.SplitChange
  */
-export declare type SplitChange = Message<'splits.v1.SplitChange'> & {
+export declare type SplitChange = Message<"splits.v1.SplitChange"> & {
   /**
    * @generated from field: repeated splits.v1.SplitChange.Entry added = 1;
    */
-  added: SplitChange_Entry[]
+  added: SplitChange_Entry[];
 
   /**
    * @generated from field: repeated splits.v1.SplitChange.Entry removed = 2;
    */
-  removed: SplitChange_Entry[]
+  removed: SplitChange_Entry[];
 
   /**
    * @generated from field: bytes total_allocation = 3;
    */
-  totalAllocation: Uint8Array
-}
+  totalAllocation: Uint8Array;
+};
 
 /**
  * Describes the message splits.v1.SplitChange.
  * Use `create(SplitChangeSchema)` to create a new message.
  */
-export declare const SplitChangeSchema: GenMessage<SplitChange>
+export declare const SplitChangeSchema: GenMessage<SplitChange>;
 
 /**
  * @generated from message splits.v1.SplitChange.Entry
  */
-export declare type SplitChange_Entry =
-  Message<'splits.v1.SplitChange.Entry'> & {
-    /**
-     * @generated from field: bytes address = 1;
-     */
-    address: Uint8Array
+export declare type SplitChange_Entry = Message<"splits.v1.SplitChange.Entry"> & {
+  /**
+   * @generated from field: bytes address = 1;
+   */
+  address: Uint8Array;
 
-    /**
-     * @generated from field: splits.v1.AccountType type = 2;
-     */
-    type: AccountType
+  /**
+   * @generated from field: splits.v1.AccountType type = 2;
+   */
+  type: AccountType;
 
-    /**
-     * @generated from field: bytes share = 3;
-     */
-    share: Uint8Array
+  /**
+   * @generated from field: bytes share = 3;
+   */
+  share: Uint8Array;
 
-    /**
-     * @generated from field: uint32 index = 4;
-     */
-    index: number
-  }
+  /**
+   * @generated from field: uint32 index = 4;
+   */
+  index: number;
+};
 
 /**
  * Describes the message splits.v1.SplitChange.Entry.
  * Use `create(SplitChange_EntrySchema)` to create a new message.
  */
-export declare const SplitChange_EntrySchema: GenMessage<SplitChange_Entry>
+export declare const SplitChange_EntrySchema: GenMessage<SplitChange_Entry>;
 
 /**
  * @generated from message splits.v1.Amounts
  */
-export declare type Amounts = Message<'splits.v1.Amounts'> & {
+export declare type Amounts = Message<"splits.v1.Amounts"> & {
   /**
    * @generated from field: repeated splits.v1.TokenAmount amounts = 1;
    */
-  amounts: TokenAmount[]
-}
+  amounts: TokenAmount[];
+};
 
 /**
  * Describes the message splits.v1.Amounts.
  * Use `create(AmountsSchema)` to create a new message.
  */
-export declare const AmountsSchema: GenMessage<Amounts>
+export declare const AmountsSchema: GenMessage<Amounts>;
 
 /**
  * @generated from message splits.v1.Calls
  */
-export declare type Calls = Message<'splits.v1.Calls'> & {
+export declare type Calls = Message<"splits.v1.Calls"> & {
   /**
    * @generated from field: repeated splits.v1.Calls.Call calls = 1;
    */
-  calls: Calls_Call[]
-}
+  calls: Calls_Call[];
+};
 
 /**
  * Describes the message splits.v1.Calls.
  * Use `create(CallsSchema)` to create a new message.
  */
-export declare const CallsSchema: GenMessage<Calls>
+export declare const CallsSchema: GenMessage<Calls>;
 
 /**
  * @generated from message splits.v1.Calls.Call
  */
-export declare type Calls_Call = Message<'splits.v1.Calls.Call'> & {
+export declare type Calls_Call = Message<"splits.v1.Calls.Call"> & {
   /**
    * @generated from field: bytes to = 1;
    */
-  to: Uint8Array
+  to: Uint8Array;
 
   /**
    * @generated from field: bytes data = 2;
    */
-  data: Uint8Array
+  data: Uint8Array;
 
   /**
    * @generated from field: bytes value = 3;
    */
-  value: Uint8Array
-}
+  value: Uint8Array;
+};
 
 /**
  * Describes the message splits.v1.Calls.Call.
  * Use `create(Calls_CallSchema)` to create a new message.
  */
-export declare const Calls_CallSchema: GenMessage<Calls_Call>
+export declare const Calls_CallSchema: GenMessage<Calls_Call>;
 
 /**
  * @generated from message splits.v1.Swaps
  */
-export declare type Swaps = Message<'splits.v1.Swaps'> & {
+export declare type Swaps = Message<"splits.v1.Swaps"> & {
   /**
    * @generated from field: repeated splits.v1.Swaps.Swap swaps = 1;
    */
-  swaps: Swaps_Swap[]
-}
+  swaps: Swaps_Swap[];
+};
 
 /**
  * Describes the message splits.v1.Swaps.
  * Use `create(SwapsSchema)` to create a new message.
  */
-export declare const SwapsSchema: GenMessage<Swaps>
+export declare const SwapsSchema: GenMessage<Swaps>;
 
 /**
  * @generated from message splits.v1.Swaps.Swap
  */
-export declare type Swaps_Swap = Message<'splits.v1.Swaps.Swap'> & {
+export declare type Swaps_Swap = Message<"splits.v1.Swaps.Swap"> & {
   /**
    * The address the swap paid.
    *
    * @generated from field: bytes account = 1;
    */
-  account: Uint8Array
+  account: Uint8Array;
 
   /**
    * @generated from field: uint32 input_token = 2;
    */
-  inputToken: number
+  inputToken: number;
 
   /**
    * @generated from field: bytes input_amount = 3;
    */
-  inputAmount: Uint8Array
+  inputAmount: Uint8Array;
 
   /**
    * @generated from field: uint32 output_token = 4;
    */
-  outputToken: number
+  outputToken: number;
 
   /**
    * @generated from field: bytes output_amount = 5;
    */
-  outputAmount: Uint8Array
-}
+  outputAmount: Uint8Array;
+};
 
 /**
  * Describes the message splits.v1.Swaps.Swap.
  * Use `create(Swaps_SwapSchema)` to create a new message.
  */
-export declare const Swaps_SwapSchema: GenMessage<Swaps_Swap>
+export declare const Swaps_SwapSchema: GenMessage<Swaps_Swap>;
 
 /**
  * FeedLine is a line of a contract's log together with the contract.
  *
  * @generated from message splits.v1.FeedLine
  */
-export declare type FeedLine = Message<'splits.v1.FeedLine'> & {
+export declare type FeedLine = Message<"splits.v1.FeedLine"> & {
   /**
    * Chain id; set in the feed over all chains only.
    *
    * @generated from field: uint64 chain = 1;
    */
-  chain: bigint
+  chain: bigint;
 
   /**
    * @generated from field: bytes contract = 2;
    */
-  contract: Uint8Array
+  contract: Uint8Array;
 
   /**
    * @generated from field: splits.v1.AccountType contract_type = 3;
    */
-  contractType: AccountType
+  contractType: AccountType;
 
   /**
    * The line as it stands in the contract's log; its seq is the event
@@ -1635,44 +1627,44 @@ export declare type FeedLine = Message<'splits.v1.FeedLine'> & {
    *
    * @generated from field: splits.v1.Line line = 4;
    */
-  line?: Line | undefined
-}
+  line?: Line | undefined;
+};
 
 /**
  * Describes the message splits.v1.FeedLine.
  * Use `create(FeedLineSchema)` to create a new message.
  */
-export declare const FeedLineSchema: GenMessage<FeedLine>
+export declare const FeedLineSchema: GenMessage<FeedLine>;
 
 /**
  * Feed is v1/{chain}/feed and v1/feed: the newest lines, the newest first.
  *
  * @generated from message splits.v1.Feed
  */
-export declare type Feed = Message<'splits.v1.Feed'> & {
+export declare type Feed = Message<"splits.v1.Feed"> & {
   /**
    * @generated from field: repeated splits.v1.Token tokens = 1;
    */
-  tokens: Token[]
+  tokens: Token[];
 
   /**
    * Number of feed/{n} files of the chain; zero in the feed over all chains.
    *
    * @generated from field: uint32 chunks = 2;
    */
-  chunks: number
+  chunks: number;
 
   /**
    * @generated from field: repeated splits.v1.FeedLine lines = 3;
    */
-  lines: FeedLine[]
-}
+  lines: FeedLine[];
+};
 
 /**
  * Describes the message splits.v1.Feed.
  * Use `create(FeedSchema)` to create a new message.
  */
-export declare const FeedSchema: GenMessage<Feed>
+export declare const FeedSchema: GenMessage<Feed>;
 
 /**
  * FeedChunk is v1/{chain}/feed/{n}: older lines, the newest first. Chunk 0
@@ -1680,23 +1672,23 @@ export declare const FeedSchema: GenMessage<Feed>
  *
  * @generated from message splits.v1.FeedChunk
  */
-export declare type FeedChunk = Message<'splits.v1.FeedChunk'> & {
+export declare type FeedChunk = Message<"splits.v1.FeedChunk"> & {
   /**
    * @generated from field: repeated splits.v1.Token tokens = 1;
    */
-  tokens: Token[]
+  tokens: Token[];
 
   /**
    * @generated from field: repeated splits.v1.FeedLine lines = 2;
    */
-  lines: FeedLine[]
-}
+  lines: FeedLine[];
+};
 
 /**
  * Describes the message splits.v1.FeedChunk.
  * Use `create(FeedChunkSchema)` to create a new message.
  */
-export declare const FeedChunkSchema: GenMessage<FeedChunk>
+export declare const FeedChunkSchema: GenMessage<FeedChunk>;
 
 /**
  * @generated from enum splits.v1.AccountType
@@ -1768,7 +1760,7 @@ export enum AccountType {
 /**
  * Describes the enum splits.v1.AccountType.
  */
-export declare const AccountTypeSchema: GenEnum<AccountType>
+export declare const AccountTypeSchema: GenEnum<AccountType>;
 
 /**
  * ParentKind says which larger construction a contract is a part of.
@@ -1800,7 +1792,7 @@ export enum ParentKind {
 /**
  * Describes the enum splits.v1.ParentKind.
  */
-export declare const ParentKindSchema: GenEnum<ParentKind>
+export declare const ParentKindSchema: GenEnum<ParentKind>;
 
 /**
  * @generated from enum splits.v1.Direction
@@ -1825,7 +1817,7 @@ export enum Direction {
 /**
  * Describes the enum splits.v1.Direction.
  */
-export declare const DirectionSchema: GenEnum<Direction>
+export declare const DirectionSchema: GenEnum<Direction>;
 
 /**
  * @generated from enum splits.v1.OracleKind
@@ -1857,7 +1849,7 @@ export enum OracleKind {
 /**
  * Describes the enum splits.v1.OracleKind.
  */
-export declare const OracleKindSchema: GenEnum<OracleKind>
+export declare const OracleKindSchema: GenEnum<OracleKind>;
 
 /**
  * @generated from enum splits.v1.Role
@@ -1917,7 +1909,7 @@ export enum Role {
 /**
  * Describes the enum splits.v1.Role.
  */
-export declare const RoleSchema: GenEnum<Role>
+export declare const RoleSchema: GenEnum<Role>;
 
 /**
  * EventKind is the kind of an activity line. The comment of each kind says
@@ -2317,7 +2309,7 @@ export enum EventKind {
 /**
  * Describes the enum splits.v1.EventKind.
  */
-export declare const EventKindSchema: GenEnum<EventKind>
+export declare const EventKindSchema: GenEnum<EventKind>;
 
 /**
  * Variant tells apart the forms of one kind of event.
@@ -2364,4 +2356,5 @@ export enum Variant {
 /**
  * Describes the enum splits.v1.Variant.
  */
-export declare const VariantSchema: GenEnum<Variant>
+export declare const VariantSchema: GenEnum<Variant>;
+
