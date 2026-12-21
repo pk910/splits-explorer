@@ -144,7 +144,11 @@ func NewS3(_ context.Context, log logrus.FieldLogger, cfg *S3Config) (*S3, error
 
 // Capabilities reports what the backend supports.
 func (s *S3) Capabilities() Capabilities {
-	return Capabilities{ConditionalPut: s.cfg.ConditionalWrites, CacheControl: true}
+	return Capabilities{
+		ConditionalPut: s.cfg.ConditionalWrites,
+		CacheControl:   true,
+		PublicACL:      true,
+	}
 }
 
 // URL returns the unsigned URL of a key, as an anonymous reader would use it.
@@ -378,6 +382,10 @@ func (s *S3) Put(ctx context.Context, key string, data []byte, opts PutOptions) 
 
 	if opts.CacheControl != "" {
 		headers["Cache-Control"] = opts.CacheControl
+	}
+
+	if opts.Public {
+		headers["X-Amz-Acl"] = "public-read"
 	}
 
 	if opts.IfVersion != "" && s.cfg.ConditionalWrites {

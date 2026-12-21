@@ -36,6 +36,7 @@ type fakeS3 struct {
 	mu       sync.Mutex
 	objects  map[string][]byte
 	cache    map[string]string
+	acl      map[string]string
 	requests []string
 	// fail returns a status to answer with instead of serving, or 0.
 	fail func(r *http.Request) int
@@ -51,6 +52,7 @@ func newFakeS3(t *testing.T) (*fakeS3, *httptest.Server) {
 		bucket:   "test-bucket",
 		objects:  make(map[string][]byte, 16),
 		cache:    make(map[string]string, 16),
+		acl:      make(map[string]string, 16),
 		pageSize: 1000,
 	}
 
@@ -115,6 +117,7 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 		f.objects[key] = body
 		f.cache[key] = r.Header.Get("Cache-Control")
+		f.acl[key] = r.Header.Get("X-Amz-Acl")
 		w.Header().Set("ETag", etagOf(body))
 	case http.MethodGet, http.MethodHead:
 		body, exists := f.objects[key]
@@ -684,4 +687,25 @@ func TestOpen(t *testing.T) {
 
 	_, err = Open(ctx, quietLog(), &Config{Type: TypeFS})
 	require.Error(t, err)
+}
+
+// Objects browsers read are written with the public-read ACL, journals
+// without any ACL (architecture.md 8.3).
+func TestS3PublicACL(t *testing.T) {
+	fake, srv := newFakeS3(t)
+	st := newTestS3(t, srv, nil)
+	ctx := context.Background()
+
+	_, err := st.Put(ctx, "v1/1/a/aa", []byte("x"), PutOptions{Public: true})
+	require.NoError(t, err)
+
+	_, err = st.Put(ctx, "v1/1/j/0000000001", []byte("x"), PutOptions{})
+	require.NoError(t, err)
+
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+
+	assert.Equal(t, "public-read", fake.acl["pre/v1/1/a/aa"])
+	assert.Empty(t, fake.acl["pre/v1/1/j/0000000001"])
+	assert.True(t, st.Capabilities().PublicACL)
 }

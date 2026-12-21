@@ -99,7 +99,7 @@ func TestS3Live(t *testing.T) {
 	require.NoError(t, err)
 	t.Logf("GET returns Cache-Control %q", resp.header.Get("Cache-Control"))
 
-	assert.Equal(t, []string{key, key + "/e/000000"}, listKeys(t, st, "v1/"))
+	assert.Equal(t, []string{key, key + "/e/000000"}, listKeys(t, st, "v1/1/"))
 	t.Log("LIST ok: a head sorts before its chunks")
 
 	// Missing key, signed.
@@ -107,10 +107,15 @@ func TestS3Live(t *testing.T) {
 	t.Logf("signed GET of a missing key: %v", err)
 	require.ErrorIs(t, err, ErrNotFound)
 
-	// Anonymous requests.
+	// Anonymous requests: public objects are readable, everything else is not.
+	_, err = st.Put(ctx, "v1/public", []byte("public"),
+		PutOptions{CacheControl: CacheHead, Public: true})
+	require.NoError(t, err)
+
 	for name, target := range map[string]string{
-		"existing key": st.URL(key),
-		"missing key":  st.URL("v1/1/a/missing"),
+		"public key":  st.URL("v1/public"),
+		"private key": st.URL(key),
+		"missing key": st.URL("v1/1/a/missing"),
 	} {
 		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 		require.NoError(t, reqErr)
@@ -127,8 +132,8 @@ func TestS3Live(t *testing.T) {
 		var apiErr *S3Error
 
 		_ = errors.As(parsed, &apiErr)
-		t.Logf("anonymous GET of %s: status %d code %q, protocol %s", name, anon.StatusCode,
-			apiErr.Code, anon.Proto)
+		t.Logf("anonymous GET of %s: status %d code %q, protocol %s, Cache-Control %q",
+			name, anon.StatusCode, apiErr.Code, anon.Proto, anon.Header.Get("Cache-Control"))
 	}
 
 	// Conditional writes.

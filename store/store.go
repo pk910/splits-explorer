@@ -39,6 +39,13 @@ const (
 type PutOptions struct {
 	// CacheControl is stored with the object where the backend can do that.
 	CacheControl string
+	// Public makes the object readable without credentials. The s3 backend
+	// sends the canned ACL "public-read" for it; OVHcloud Object Storage has
+	// no bucket policies, so public access is granted per object
+	// (architecture.md 8.3). Everything browsers read is public: heads,
+	// sealed chunks, large state objects, registries, cursor and manifest.
+	// Journals are not.
+	Public bool
 	// IfVersion makes the write conditional: it succeeds only if the stored
 	// object has this version. Backends without conditional writes ignore it;
 	// see Capabilities.
@@ -51,6 +58,8 @@ type Capabilities struct {
 	ConditionalPut bool
 	// CacheControl is true if PutOptions.CacheControl is stored and served.
 	CacheControl bool
+	// PublicACL is true if PutOptions.Public changes who can read the object.
+	PublicACL bool
 }
 
 // Store is a flat object store.
