@@ -14,6 +14,13 @@
       "name": "FaucetToken",
       "symbol": "FAU",
       "decimals": 18
+    },
+    {
+      "chainId": 42161,
+      "address": "0x912CE59144191C1204E64559FE8253a0e49E6548",
+      "name": "Arbitrum",
+      "symbol": "ARB",
+      "decimals": 18
     }
   ]
 }
