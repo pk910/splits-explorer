@@ -21,6 +21,10 @@ var (
 	ErrReverted = errors.New("rpc: execution reverted")
 	// ErrNotFound: the node does not know the block, transaction or receipt.
 	ErrNotFound = errors.New("rpc: not found")
+	// ErrAddressRequired: the endpoint asked last takes an eth_getLogs
+	// query only with an address filter. An error that matches it matches
+	// ErrUnavailable too.
+	ErrAddressRequired = errors.New("rpc: log query needs an address")
 	// ErrUnavailable: no endpoint answered after all attempts.
 	ErrUnavailable = errors.New("rpc: no endpoint available")
 )
@@ -46,6 +50,9 @@ type Error struct {
 	// It holds for the next query only: a wider endpoint may be back by
 	// the one after.
 	Accepted uint64
+	// needsAddress is set when the node refused a log query because it
+	// names no address.
+	needsAddress bool
 }
 
 func (e *Error) Error() string {
@@ -123,6 +130,10 @@ const (
 	kindDisabled
 )
 
+// addressNeedle is the wording of a node that takes a log query only with
+// an address filter.
+const addressNeedle = "specify an address"
+
 // messagePattern maps the wording of a provider onto a kind.
 type messagePattern struct {
 	kind    errorKind
@@ -194,7 +205,7 @@ var messagePatterns = []messagePattern{
 	{kindDisabled, "not enough providers", "dRPC, no provider of the plan serves the request", ""},
 
 	// The endpoint's own trouble.
-	{kindRetry, "specify an address", "measured: publicnode (Gnosis) refuses eth_getLogs without an address, " +
+	{kindRetry, addressNeedle, "measured: publicnode (Gnosis) refuses eth_getLogs without an address, " +
 		"code -32701; another endpoint may accept it", "logs"},
 	{kindRetry, "only the latest", "measured: dRPC free plan (BSC), code -32602, 'only the latest 250 blocks " +
 		"are served: fromBlock must be >= ...'; the endpoint still serves recent blocks and other calls", "logs"},
@@ -303,6 +314,9 @@ func newError(method string, code int, message string, data json.RawMessage) *Er
 		failure.RangeLimit = statedLimit(wording)
 	}
 
+	failure.needsAddress = method == "eth_getLogs" &&
+		strings.Contains(strings.ToLower(wording), addressNeedle)
+
 	if failure.kind != kindResults {
 		return failure
 	}
@@ -337,6 +351,14 @@ type transportError struct {
 	// rateLimited is set when the endpoint answered with a JSON-RPC error
 	// that is a rate limit; status 429 says the same without it.
 	rateLimited bool
+	// needsAddress is set when the endpoint refused a log query because it
+	// names no address.
+	needsAddress bool
+}
+
+// Is lets a caller find out that a log query failed for want of an address.
+func (e *transportError) Is(target error) bool {
+	return target == ErrAddressRequired && e.needsAddress
 }
 
 func (e *transportError) Error() string {

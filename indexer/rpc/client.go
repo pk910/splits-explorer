@@ -80,8 +80,8 @@ const (
 	// usable again before it tries it anyway.
 	maxWait = 15 * time.Second
 	// parkFor is how long an endpoint is left alone after it said that it
-	// does not serve the chain or the request at all: asking again soon
-	// gets the same answer.
+	// does not serve the chain or the request at all, or that its quota is
+	// used up: asking again soon gets the same answer.
 	parkFor = 15 * time.Minute
 	// statusRateLimited is the HTTP status of an endpoint that was asked
 	// too often.
@@ -754,6 +754,7 @@ func (c *client) converse(ctx context.Context, target *endpoint, calls []*Call) 
 	failure := &transportError{endpoint: target.index, reason: reason}
 	failure.disabled = refusal != nil && refusal.kind == kindDisabled
 	failure.rateLimited = refusal != nil && refusal.rateLimit()
+	failure.needsAddress = refusal != nil && refusal.needsAddress
 
 	// Nothing answered: the whole request goes to the next endpoint.
 	if len(remaining) == len(calls) {
@@ -846,6 +847,22 @@ func (c *client) post(ctx context.Context, target *endpoint, body []byte) ([]byt
 	// Nodes answer JSON-RPC errors with status 200, some with 4xx or 5xx
 	// and a JSON-RPC body. A body that is JSON-RPC is always looked at;
 	// anything else with a bad status is the endpoint's failure.
+	// The plan's quota is used up: every request gets this answer until
+	// the quota is renewed, whatever the body says.
+	if response.StatusCode == http.StatusPaymentRequired {
+		reason := "quota used up"
+		if message := refusalMessage(raw); message != "" {
+			reason += ": " + message
+		}
+
+		return nil, &transportError{
+			endpoint: target.index,
+			status:   response.StatusCode,
+			reason:   reason,
+			disabled: true,
+		}
+	}
+
 	if response.StatusCode != http.StatusOK && !looksLikeJSONRPC(raw) {
 		retryAfter, _ := strconv.Atoi(response.Header.Get("Retry-After"))
 

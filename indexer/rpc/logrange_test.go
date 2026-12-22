@@ -208,6 +208,15 @@ func TestEndpointThatDoesNotServeIsParked(t *testing.T) {
 
 			return server
 		}},
+		{"HTTP 402, the quota is used up", func(t *testing.T) *rpctest.Server {
+			t.Helper()
+
+			server := rpctest.NewServer(t, echo)
+			server.FailNext(-1, http.StatusPaymentRequired, nil,
+				`{"jsonrpc":"2.0","id":1,"error":{"code":-32005,"message":"daily request count exceeded"}}`)
+
+			return server
+		}},
 	}
 
 	for _, test := range tests {
