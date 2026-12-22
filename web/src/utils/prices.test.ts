@@ -73,6 +73,7 @@ test('testnets are never asked about', async () => {
   const prices = await fetchTokenPrices([
     { chainId: 11155111, token: ZERO },
     { chainId: 84532, token: ZERO },
+    { chainId: 560048, token: ZERO },
   ])
   assert.equal(prices.size, 0)
   assert.equal(urls.length, 0)

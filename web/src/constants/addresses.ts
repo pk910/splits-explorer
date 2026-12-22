@@ -1,6 +1,7 @@
 import {
   mainnet,
   sepolia,
+  hoodi,
   polygon,
   optimism,
   arbitrum,
@@ -68,6 +69,7 @@ export const POPULAR_TOKENS: { [chainId in SupportedChainId]: IAddress[] } = {
     '0xdAC17F958D2ee523a2206206994597C13D831ec7', // USDT
   ],
   [sepolia.id]: [ADDRESS_ZERO],
+  [hoodi.id]: [ADDRESS_ZERO],
   [polygon.id]: [
     ADDRESS_ZERO,
     '0x7ceB23fD6bC0adD59E62ac25578270cFf1b9f619', // WETH

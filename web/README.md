@@ -140,7 +140,8 @@ appear.
 
 Supported chain ids: 1 (Ethereum), 10 (Optimism), 56 (BSC), 100 (Gnosis),
 137 (Polygon), 8453 (Base), 42161 (Arbitrum), 7777777 (Zora), and the testnets
-11155111 (Sepolia) and 84532 (Base Sepolia). Turn on testnet mode in the
+11155111 (Sepolia), 560048 (Hoodi) and 84532 (Base Sepolia). Hoodi has only
+the warehouse and the v2 split factories, so only v2 splits exist there. Turn on testnet mode in the
 sidebar to see testnets.
 
 ## How fresh the data is

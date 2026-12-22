@@ -16,6 +16,7 @@ import { getAddress, isAddress } from 'viem'
 import Group from '~/components/Group'
 import { SponsorLabel } from '~/components/Label'
 import Link from '~/components/Link'
+import Message from '~/components/Message'
 import NewContractHeader from '~/components/NewContractHeader'
 import InputRow from '~/components/inputs/InputRow'
 import NumberSelectInput from '~/components/inputs/NumberSelectInput'
@@ -94,7 +95,16 @@ export default function NewSplit(): JSX.Element {
           }
         />
         <div className="space-y-6">
-          {!chain?.id || SPLITS_V2_SUPPORTED_CHAIN_IDS.includes(chain.id) ? (
+          {isLiquidSplit &&
+          chain &&
+          !CHAIN_INFO[chain.id].supportsLiquidSplits ? (
+            <Message>
+              <p className="text-sm">
+                Sorry, Liquid Split is not supported on this network at this
+                time.
+              </p>
+            </Message>
+          ) : !chain?.id || SPLITS_V2_SUPPORTED_CHAIN_IDS.includes(chain.id) ? (
             <CreateSplitV2Form />
           ) : (
             <CreateSplitForm />

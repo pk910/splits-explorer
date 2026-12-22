@@ -1,6 +1,7 @@
 import {
   mainnet,
   sepolia,
+  hoodi,
   polygon,
   optimism,
   arbitrum,
@@ -64,6 +65,7 @@ const SupportedChainsList: WagmiChainList = [
   bsc,
   // testnets
   sepolia,
+  hoodi,
   baseSepolia,
 ]
 
@@ -180,6 +182,30 @@ export const CHAIN_INFO: ChainInfo = {
     supportsLiquidSplits: true,
     jiffyscanName: 'sepolia',
     blockscoutURL: 'https://eth-sepolia.blockscout.com/',
+  },
+  // Hoodi has the warehouse and the v2 split factories only.
+  [hoodi.id]: {
+    viemChain: hoodi,
+    explorer: 'https://hoodi.etherscan.io/',
+    explorerName: 'Etherscan',
+    network: SupportedNetwork.ETHEREUM,
+    label: 'Hoodi',
+    logoUrl: '/networks/ethereum_logo_testnet.svg',
+    colors: {
+      assetsBar: 'rgb(120, 120, 120)',
+    },
+    ...getRpcEndpoints(hoodi),
+    nativeCurrency: {
+      name: 'Hoodi ETH',
+      symbol: 'ETH',
+      decimals: 18,
+      logoUri:
+        'https://assets.trustwalletapp.com/blockchains/ethereum/info/logo.png',
+      coingeckoId: 'ethereum',
+    },
+    ensCoinType: 60,
+    supportsEns: true,
+    supportsReverseEns: true,
   },
   [polygon.id]: {
     viemChain: polygon,
@@ -419,7 +445,7 @@ export const SUPPORTED_CHAINS: WagmiChainList = SupportedChainsList
 export const FULL_CHAIN_SUPPORT_LIST = Object.keys(CHAIN_INFO).map(
   (chainId) => CHAIN_INFO[parseInt(chainId)].viemChain,
 ) as WagmiChainList
-export const TESTNETS = [sepolia, baseSepolia]
+export const TESTNETS = [sepolia, hoodi, baseSepolia]
 
 // Chain IDs that support Ethereum ABI (as opposed to Polygon ABI)
 export const SPLIT_MAIN_ETHEREUM_ABI_CHAINS = [mainnet]

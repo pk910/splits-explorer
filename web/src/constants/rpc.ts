@@ -5,7 +5,7 @@
 // does (~/utils/transport).
 //
 // Every endpoint here answers browser requests from any origin (CORS) and
-// JSON-RPC batches; checked 2026-12-21. Endpoints that limit batches hard
+// JSON-RPC batches; checked 2026-12-21 (Hoodi 2026-12-22). Endpoints that limit batches hard
 // come last.
 export const PUBLIC_RPC_URLS: { [chainId: number]: string[] } = {
   // Ethereum
@@ -53,6 +53,11 @@ export const PUBLIC_RPC_URLS: { [chainId: number]: string[] } = {
     'https://ethereum-sepolia-rpc.publicnode.com',
     'https://11155111.rpc.thirdweb.com',
     'https://sepolia.drpc.org',
+  ],
+  // Hoodi
+  560048: [
+    'https://rpc.hoodi.ethpandaops.io',
+    'https://ethereum-hoodi-rpc.publicnode.com',
   ],
   // Base Sepolia
   84532: [

@@ -50,5 +50,6 @@ export const RPC_URL_OVERRIDES: { [chainId: number]: string | undefined } = {
   42161: process.env.NEXT_PUBLIC_RPC_URL_42161,
   7777777: process.env.NEXT_PUBLIC_RPC_URL_7777777,
   84532: process.env.NEXT_PUBLIC_RPC_URL_84532,
+  560048: process.env.NEXT_PUBLIC_RPC_URL_560048,
   11155111: process.env.NEXT_PUBLIC_RPC_URL_11155111,
 }
