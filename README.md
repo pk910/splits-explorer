@@ -1,0 +1,216 @@
+# Splits Explorer, self-hosted
+
+A fork of the [Splits Explorer](https://github.com/0xSplits/explorer) that runs
+without the original backend. The web client is the original one with its data
+layer replaced; the data comes from an indexer in this repository instead of a
+hosted server and database.
+
+This is an unofficial copy. It is not operated by Splits.
+
+## How it works
+
+```
+ chains (JSON-RPC, eth_getLogs)
+        │
+  splits-indexer ──writes──▶ object store (S3 bucket or a directory)
+                                   │  files under v1/
+                             web server / CDN
+                                   │
+                              web client (static site, reads the files)
+```
+
+- **`indexer/`** is a Go module with two programs:
+  - `splits-import` fills an empty store once from a Postgres dump of the
+    original Splits database.
+  - `splits-indexer` then follows the chains and keeps the store current.
+- **The store** is a set of small files, one head per address plus numbered
+  files for long lists. A page reads only the files of the address it shows.
+  [`docs/format.md`](docs/format.md) describes every file; the schema is
+  [`proto/splits/v1/files.proto`](proto/splits/v1/files.proto).
+- **`web/`** is the client, built as a static site. It reads the store over
+  HTTP under `/v1/` and talks to RPC endpoints and the visitor's wallet for
+  live balances and transactions. See [`web/README.md`](web/README.md).
+- **`deploy/`** has example configurations, a container image for the indexer,
+  a systemd unit and an Apache configuration.
+
+There is no database and no API server. Anything that can serve files can serve
+the store.
+
+## Requirements
+
+| For | Needs |
+|---|---|
+| indexer and importer | Go 1.27 |
+| importing the dump | PostgreSQL client tools (`pg_restore`), about 5 GB of free disk for work files |
+| web client | Node 22, pnpm 10 |
+| changing the schema | `protoc` with `protoc-gen-go` (indexer) and `protoc-gen-es` (web) |
+| a store | an S3-compatible bucket, or a local directory for development |
+| following chains | a JSON-RPC endpoint per chain that serves `eth_getLogs` |
+
+## 1. Build
+
+```sh
+cd indexer
+go build -o bin/splits-import  ./cmd/splits-import
+go build -o bin/splits-indexer ./cmd/splits-indexer
+```
+
+`make build`, `make test` and `make lint` do the same with the project's
+settings.
+
+## 2. Configure the store
+
+Both programs take a YAML file. The store section is the same in both and must
+point at the same place.
+
+A local directory, for development:
+
+```yaml
+store:
+  type: fs
+  path: /srv/splits/store
+```
+
+An S3-compatible bucket:
+
+```yaml
+store:
+  type: s3
+  envFile: /etc/splits-indexer/s3.env   # S3_ENDPOINT, S3_REGION, S3_BUCKET, S3_ACCESS_KEY, S3_SECRET_KEY
+  prefix: ""
+  pathStyle: true
+  writesPerSecond: 200
+```
+
+Keys and endpoint URLs live in the env files, never in the YAML. Complete
+examples: [`deploy/import/config.example.yaml`](deploy/import/config.example.yaml)
+and [`deploy/indexer/config.example.yaml`](deploy/indexer/config.example.yaml).
+
+Files a browser reads are written with the `public-read` grant; the indexer's
+own state under `v1/{chain}/x/` is not.
+
+## 3. Import the dump
+
+The import needs an empty store and a dump of the original database in
+`pg_dump` custom format. It reads the dump as a stream:
+
+```sh
+pg_restore -a -f - splits-indexer.dump \
+  | bin/splits-import import --config import.yaml --report import-report
+```
+
+- `import.workDir` in the configuration is where the importer keeps its work
+  files while it runs. Put it on a real disk with a few GB free, not on a
+  RAM-backed `/tmp`.
+- Into a local directory the import takes a few minutes. Into a bucket it is
+  limited by the write rate: about 1.3 million files.
+- A file that would exceed the size its kind allows stops the import with the
+  file's key and size.
+- `import-report.txt` lists, per kind of file, how many were written and the
+  largest ones.
+
+To check the result against the dump:
+
+```sh
+pg_restore -a -f - splits-indexer.dump \
+  | bin/splits-import verify dump --config import.yaml
+```
+
+It compares accounts, contract settings, members and shares, token totals and
+the number of events per address and kind, and prints PASS or FAIL per chain.
+
+## 4. Run the indexer
+
+The indexer continues from where the import stopped. Its configuration adds a
+cache directory, the RPC endpoints and the chains to follow:
+
+```yaml
+store: { ... }                       # as for the import
+cacheDir: /var/lib/splits-indexer/cache
+rpcEnvFile: /etc/splits-indexer/rpc.env   # RPC_MAINNET=url[,url], RPC_BASE=..., one line per chain
+chains:
+  mainnet: { requestsPerSecond: 2 }
+  base:    { requestsPerSecond: 2 }
+  # optimism, arbitrum-one, matic, zora, bsc, xdai, sepolia, base-sepolia
+pollInterval: 60s
+```
+
+```sh
+bin/splits-indexer run --config indexer.yaml
+```
+
+- It indexes finalized blocks only and writes each batch as whole files, so a
+  crash or restart loses nothing.
+- `SIGTERM` finishes the commit in progress and exits.
+- Several endpoints per chain may be listed, the preferred one first. The block
+  range each endpoint accepts for log queries is learned per endpoint.
+- `--chain <name>` restricts a run to some chains; `--until-block <chain>=<n>`
+  stops a chain at a block.
+
+As a service: [`deploy/indexer/splits-indexer.service`](deploy/indexer/splits-indexer.service).
+As a container, from the repository root:
+
+```sh
+docker build -f deploy/indexer/Dockerfile -t splits-indexer .
+docker run -v /etc/splits-indexer:/etc/splits-indexer -v splits-cache:/var/lib/splits-indexer splits-indexer
+```
+
+The image contains the indexer only, not the importer.
+
+To look at what is stored:
+
+```sh
+bin/splits-indexer inspect --config indexer.yaml status
+bin/splits-indexer inspect --config indexer.yaml mainnet <address>
+bin/splits-indexer inspect --config indexer.yaml mainnet feed
+```
+
+## 5. Run the web client
+
+```sh
+cd web
+pnpm install
+cp .env.example .env.local    # every value is optional
+```
+
+Development, against a store in a local directory:
+
+```sh
+pnpm serve --data /srv/splits/store --port 4173 &   # serves the store's v1/ files
+DEV_DATA_URL=http://localhost:4173/v1 pnpm dev      # the site on http://localhost:3000
+```
+
+or against any site that serves a store, by setting `DEV_DATA_URL` to its `/v1`.
+
+Production is a static export:
+
+```sh
+pnpm build        # writes out/
+```
+
+Serve `out/` with any web server and make the store reachable on the same host
+under `/v1/`, for example by proxying that path to the bucket.
+[`deploy/apache/`](deploy/apache) has a configuration that does both, with the
+rewrite rules the site's routes need and caching of the store's files by their
+`Cache-Control` headers. `NEXT_PUBLIC_DATA_URL` changes where the site looks
+for the store if it is not `/v1` on its own host.
+
+RPC endpoints for the browser (`NEXT_PUBLIC_RPC_URL_<chain id>`) are built into
+the site and visible to every visitor: use public endpoints there, never the
+key of a paid provider.
+
+## Repository layout
+
+| Path | Content |
+|---|---|
+| `indexer/` | Go module: importer, indexer, the store's file format, the port of the protocol's accounting |
+| `proto/splits/v1/` | schema of the store's files |
+| `docs/format.md` | description of the storage format |
+| `web/` | the web client |
+| `deploy/` | example configurations, container image, systemd unit, Apache configuration |
+
+## License
+
+The web client is derived from 0xSplits/explorer and stays under its
+Apache-2.0 license; see [`web/LICENSE`](web/LICENSE) and
+[`web/NOTICE`](web/NOTICE).
