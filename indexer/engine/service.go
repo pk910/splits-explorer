@@ -19,10 +19,6 @@ import (
 // only record empty block ranges.
 const emptyCursorInterval = time.Minute
 
-// ErrStalled is the reason Wait and Stop report when a chain could not make
-// progress for longer than Config.StallTimeout.
-var ErrStalled = errors.New("engine: chain stalled")
-
 // Batch is the handlers' side of one batch: what turns the logs of a range
 // of blocks into changes of the accounts of a Txn.
 type Batch interface {
@@ -68,6 +64,13 @@ type Chain struct {
 	// Inputs returns sender, target and input of a transaction, for
 	// the handlers of Ethereum mainnet's SplitMain. Optional.
 	Inputs chain.TransactionReader
+	// Check, if set, tells whether the chain's endpoints serve this chain.
+	// It runs before the first block is indexed and again after every
+	// failure until it passes.
+	Check func(ctx context.Context) error
+	// PollInterval, if not zero, replaces Config.PollInterval for this
+	// chain.
+	PollInterval time.Duration
 	// StartBlock is the first block to index if the store holds no cursor
 	// for the chain (an index from the chain's deploy blocks instead of a
 	// dump import). It is ignored when there is a cursor.
@@ -86,9 +89,8 @@ type Service interface {
 	// behind. It returns what Wait returns.
 	Stop() error
 	// Wait blocks until every chain has ended: all of them reached their
-	// until-block or are frozen, the service was stopped, or one chain
-	// failed, which stops the others. It returns the failure, if any; an
-	// error that wraps ErrStalled means the process should exit non-zero.
+	// until-block or are frozen, or the service was stopped. A chain that
+	// fails does not end: it keeps trying and the others go on.
 	Wait() error
 }
 
@@ -113,7 +115,6 @@ type service struct {
 	started   bool
 	cancel    context.CancelFunc
 	done      chan struct{}
-	err       error
 	publisher *publisher
 }
 
@@ -228,11 +229,7 @@ func (s *service) Start(ctx context.Context) error {
 		go func() {
 			defer wg.Done()
 
-			if err := run.run(loopCtx); err != nil {
-				run.log.WithError(err).Error("chain failed, stopping the service")
-				s.fail(err)
-				cancel()
-			}
+			run.run(loopCtx)
 		}()
 	}
 
@@ -245,16 +242,6 @@ func (s *service) Start(ctx context.Context) error {
 	}()
 
 	return nil
-}
-
-// fail records the first failure.
-func (s *service) fail(err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if s.err == nil {
-		s.err = err
-	}
 }
 
 // Stop ends the loops and waits for them.
@@ -284,8 +271,5 @@ func (s *service) Wait() error {
 
 	<-s.done
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	return s.err
+	return nil
 }

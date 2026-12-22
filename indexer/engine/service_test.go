@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -402,15 +403,11 @@ func TestCrashRecovery(t *testing.T) {
 				backing := newStore(t)
 				seed(t, backing)
 
-				// First life: ends when the store "dies". The loop keeps
-				// failing and gives up after the stall timeout.
+				// First life: the store "dies" and the loop keeps failing
+				// until the service is stopped.
 				crashing := &crashStore{Store: backing, crashBefore: point.crashBefore(batch)}
-				cfg := scenarioConfig()
-				cfg.StallTimeout = 300 * time.Millisecond
-
-				first := newHarness(t, crashing, cfg, scenarioLogs(), 250)
-				require.ErrorIs(t, first.run(t), ErrStalled)
-				require.True(t, crashing.hasCrashed())
+				first := newHarness(t, crashing, scenarioConfig(), scenarioLogs(), 250)
+				first.runUntil(t, crashing.hasCrashed)
 
 				// The cursor still names the batch before; if the batch was
 				// committed its journal is there.
@@ -565,12 +562,8 @@ func TestServiceHandlerErrorWritesNothing(t *testing.T) {
 		toyLog(102, 0, 0, opFail, addr(1), nil),
 	}
 
-	cfg := Config{StallTimeout: 100 * time.Millisecond}
-	h := newHarness(t, st, cfg, logs, 150)
-
-	err := h.run(t)
-	require.ErrorIs(t, err, ErrStalled)
-	require.ErrorContains(t, err, "toy handler failed")
+	h := newHarness(t, st, Config{}, logs, 150)
+	h.runUntil(t, func() bool { return len(h.fetcher.recorded()) > 1 })
 
 	calls := h.fetcher.recorded()
 	require.Greater(t, len(calls), 1, "the batch is tried again")
@@ -942,102 +935,115 @@ func TestServiceStartsWithoutCursor(t *testing.T) {
 type hangingFetcher struct {
 	entered chan struct{}
 	once    sync.Once
+	calls   atomic.Int64
 }
 
 func (f *hangingFetcher) Fetch(ctx context.Context, _, _ uint64, _ chain.Tracked) ([]chain.Log, error) {
+	f.calls.Add(1)
 	f.once.Do(func() { close(f.entered) })
 	<-ctx.Done()
 
 	return nil, ctx.Err()
 }
 
-func TestServiceStallTimeout(t *testing.T) {
-	t.Run("a chain that keeps failing ends the service", func(t *testing.T) {
+func TestServiceKeepsTrying(t *testing.T) {
+	t.Run("a chain that keeps failing is tried again and writes nothing", func(t *testing.T) {
 		st := newStore(t)
 		seed(t, st)
 
 		before := dump(t, st)
 
-		h := newHarness(t, st, Config{StallTimeout: 80 * time.Millisecond}, nil, 200)
+		h := newHarness(t, st, Config{StallTimeout: 20 * time.Millisecond}, nil, 200)
 		h.fetcher.err = errors.New("rpc is down")
 
-		started := time.Now()
-		err := h.run(t)
-
-		require.ErrorIs(t, err, ErrStalled)
-		require.ErrorContains(t, err, "rpc is down")
-		require.ErrorContains(t, err, "base")
-		assert.GreaterOrEqual(t, time.Since(started), 80*time.Millisecond)
-		assert.Greater(t, len(h.fetcher.recorded()), 1, "it retried before giving up")
+		// Longer than the stall timeout: the chain is still at it.
+		h.runUntil(t, func() bool { return len(h.fetcher.recorded()) > 5 })
 		requireSameStore(t, before, dump(t, st))
-
-		// Stop after the end reports the same.
-		require.ErrorIs(t, h.svc.Stop(), ErrStalled)
 	})
 
-	t.Run("a failing head reader counts as well", func(t *testing.T) {
+	t.Run("a failing head reader as well", func(t *testing.T) {
 		st := newStore(t)
 		seed(t, st)
 
-		h := newHarness(t, st, Config{StallTimeout: 50 * time.Millisecond}, nil, 200)
+		h := newHarness(t, st, Config{}, nil, 200)
 		h.head.err = errors.New("no finalized block")
 
-		require.ErrorIs(t, h.run(t), ErrStalled)
+		h.runUntil(t, func() bool { return h.head.called() > 3 })
 	})
 
-	t.Run("a call that hangs is cut off", func(t *testing.T) {
+	t.Run("a call that hangs is cut off and made again", func(t *testing.T) {
 		st := newStore(t)
 		seed(t, st)
 
-		h := newHarness(t, st, Config{StallTimeout: 80 * time.Millisecond}, nil, 200)
-		h.svc.chains[0].Fetcher = &hangingFetcher{entered: make(chan struct{})}
+		hanging := &hangingFetcher{entered: make(chan struct{})}
 
-		err := h.run(t)
-		require.ErrorIs(t, err, ErrStalled)
-		require.ErrorIs(t, err, context.DeadlineExceeded)
+		h := newHarness(t, st, Config{StallTimeout: 40 * time.Millisecond}, nil, 200)
+		h.svc.chains[0].Fetcher = hanging
+
+		h.runUntil(t, func() bool { return hanging.calls.Load() > 1 })
 	})
 
-	t.Run("an idle chain is not stalled", func(t *testing.T) {
+	t.Run("an idle chain goes on asking for the head", func(t *testing.T) {
 		st := newStore(t)
 		seed(t, st)
 
 		h := newHarness(t, st, Config{StallTimeout: 40 * time.Millisecond}, nil, 100)
-		require.NoError(t, h.svc.Start(context.Background()))
-
-		time.Sleep(150 * time.Millisecond)
-
-		require.NoError(t, h.svc.Stop())
-		assert.Greater(t, h.head.called(), 2)
+		h.runUntil(t, func() bool { return h.head.called() > 2 })
 	})
 
-	t.Run("one stalled chain stops the others", func(t *testing.T) {
+	t.Run("a chain has its own poll interval", func(t *testing.T) {
+		st := newStore(t)
+		seed(t, st)
+
+		h := newHarness(t, st, Config{}, nil, 100)
+		h.svc.chains[0].PollInterval = time.Hour
+		require.NoError(t, h.svc.Start(context.Background()))
+
+		time.Sleep(100 * time.Millisecond)
+
+		require.NoError(t, h.svc.Stop())
+		assert.Equal(t, 1, h.head.called())
+	})
+
+	t.Run("a chain whose endpoints are down leaves the others alone", func(t *testing.T) {
 		st := newStore(t)
 		seed(t, st)
 		seedChain(t, st, 100)
 
+		var checks atomic.Int64
+
 		healthy := &fakeFetcher{}
-		broken := &fakeFetcher{err: errors.New("rpc is down")}
+		broken := &fakeFetcher{}
+		head := &fakeHead{block: 250}
 		cfg := Config{
-			StallTimeout: 80 * time.Millisecond, PollInterval: 2 * time.Millisecond,
+			StallTimeout: 20 * time.Millisecond, PollInterval: 2 * time.Millisecond,
 			RetryInterval: 2 * time.Millisecond,
 		}
 
 		svc := NewService(quietLog(), cfg, st, []Chain{
 			{
 				Info: testInfo, Contracts: fakeContracts{id: testChainID},
-				Fetcher: healthy, Head: &fakeHead{block: 100}, Caller: &fakeCaller{},
+				Fetcher: healthy, Head: head, Caller: &fakeCaller{},
 			},
 			{
 				Info: chain.Info{Name: "xdai", ID: 100}, Contracts: fakeContracts{id: 100},
 				Fetcher: broken, Head: &fakeHead{block: 110}, Caller: &fakeCaller{},
+				Check: func(context.Context) error {
+					checks.Add(1)
+
+					return errors.New("no endpoint available")
+				},
 			},
 		}, toyHandlers)
 
 		require.NoError(t, svc.Start(context.Background()))
 
-		err := waitFor(t, svc)
-		require.ErrorIs(t, err, ErrStalled)
-		require.ErrorContains(t, err, "xdai")
+		require.Eventually(t, func() bool {
+			return checks.Load() > 5 && len(healthy.recorded()) > 0 && head.called() > 5
+		}, 30*time.Second, time.Millisecond)
+
+		require.NoError(t, svc.Stop())
+		assert.Empty(t, broken.recorded(), "no log is asked of endpoints that did not pass the check")
 	})
 }
 
@@ -1190,8 +1196,8 @@ func TestServiceRejectsBadFetcherOutput(t *testing.T) {
 
 			before := dump(t, st)
 
-			h := newHarness(t, st, Config{StallTimeout: 50 * time.Millisecond}, test.logs, 200)
-			require.ErrorIs(t, h.run(t), ErrStalled)
+			h := newHarness(t, st, Config{}, test.logs, 200)
+			h.runUntil(t, func() bool { return len(h.fetcher.recorded()) > 2 })
 			requireSameStore(t, before, dump(t, st))
 		})
 	}

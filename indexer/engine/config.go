@@ -16,7 +16,7 @@ import (
 // Config holds the settings of the per-chain loops.
 type Config struct {
 	// PollInterval is how long a chain sleeps when there is no new finalized
-	// block.
+	// block. A chain may have its own (Chain.PollInterval).
 	PollInterval time.Duration `yaml:"pollInterval"`
 	// MaxBatchBlocks is the largest block range of one batch.
 	MaxBatchBlocks uint64 `yaml:"maxBatchBlocks"`
@@ -26,11 +26,12 @@ type Config struct {
 	// WriteConcurrency is the number of file writes of a commit that run
 	// at the same time.
 	WriteConcurrency int `yaml:"writeConcurrency"`
-	// StallTimeout is how long a chain may go without progress while it has
-	// work to do. When it is exceeded the service ends with ErrStalled, so
-	// that the process exits non-zero and a supervisor restarts it.
+	// StallTimeout is how long one pass of a chain and one commit may take
+	// before they are cut off and tried again. A chain that fails for
+	// longer than this is reported as an error once; it keeps trying.
 	StallTimeout time.Duration `yaml:"stallTimeout"`
-	// RetryInterval is the pause after a failed attempt.
+	// RetryInterval is the pause after a failed pass. It doubles with every
+	// further failure in a row, up to five minutes.
 	RetryInterval time.Duration `yaml:"retryInterval"`
 	// UntilBlock stops a chain after the given block, by chain name
 	// (run --until-block <chain>=<n>). Chains without an entry run until the

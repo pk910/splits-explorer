@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/pk910/splits-explorer/indexer/chain"
 	"github.com/pk910/splits-explorer/indexer/config"
@@ -44,9 +45,14 @@ type Config struct {
 	Indexer engine.Config `yaml:",inline"`
 }
 
-// ChainConfig is the configuration of one chain: its endpoints and how logs
-// are fetched from them.
+// ChainConfig is the configuration of one chain: its endpoints, how logs
+// are fetched from them and how often the chain is asked for new blocks.
 type ChainConfig struct {
+	// PollInterval, if set, replaces the pollInterval of the file for this
+	// chain: a chain on an own node can be asked every minute while one on
+	// a plan with a daily quota is asked less often.
+	PollInterval time.Duration `yaml:"pollInterval"`
+
 	RPC     rpc.Config          `yaml:",inline"`
 	Fetcher chain.FetcherConfig `yaml:",inline"`
 }

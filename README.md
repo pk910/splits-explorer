@@ -130,9 +130,9 @@ cacheDir: /var/lib/splits-indexer/cache
 rpcEnvFile: /etc/splits-indexer/rpc.env   # RPC_MAINNET=url[,url], RPC_BASE=..., one line per chain
 chains:
   mainnet: { requestsPerSecond: 2 }
-  base:    { requestsPerSecond: 2 }
+  base:    { requestsPerSecond: 2, pollInterval: 5m }   # this chain is asked less often
   # optimism, arbitrum-one, matic, zora, bsc, xdai, sepolia, base-sepolia
-pollInterval: 60s
+pollInterval: 60s                    # how often a chain is asked for new blocks
 ```
 
 ```sh
@@ -142,6 +142,11 @@ bin/splits-indexer run --config indexer.yaml
 - It indexes finalized blocks only and writes each batch as whole files, so a
   crash or restart loses nothing.
 - `SIGTERM` finishes the commit in progress and exits.
+- A chain whose endpoints fail keeps retrying on its own, with a pause of up to
+  five minutes; the other chains go on. An endpoint that answers that its quota
+  is used up or that it does not serve the chain is left alone for 15 minutes.
+- `pollInterval` may be set per chain, for example a minute on an own node and
+  longer on a plan with a daily quota.
 - Several endpoints per chain may be listed, the preferred one first. The block
   range each endpoint accepts for log queries is learned per endpoint.
 - `--chain <name>` restricts a run to some chains; `--until-block <chain>=<n>`

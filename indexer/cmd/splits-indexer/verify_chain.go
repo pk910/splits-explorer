@@ -62,6 +62,10 @@ func newVerifyChainCommand(log *logrus.Logger) *cobra.Command {
 
 			defer func() { _ = client.Stop() }()
 
+			if err := chain.CheckChainID(ctx, client, contracts); err != nil {
+				return fmt.Errorf("chain %s: %w", info.Name, err)
+			}
+
 			if !cmd.Flags().Changed("seed") {
 				seed = uint64(time.Now().UnixNano())
 			}

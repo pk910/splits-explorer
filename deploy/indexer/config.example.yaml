@@ -30,6 +30,8 @@ chains:
   xdai: { requestsPerSecond: 2 }
   sepolia: { requestsPerSecond: 2 }
   base-sepolia: { requestsPerSecond: 2 }
+# How often a chain is asked for new blocks. A chain may have its own, for
+# example base: { requestsPerSecond: 2, pollInterval: 5m }.
 pollInterval: 60s
 maxBatchBlocks: 50000
 maxBatchLogs: 5000

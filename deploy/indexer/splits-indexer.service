@@ -7,9 +7,9 @@ Wants=network-online.target
 
 [Service]
 ExecStart=/usr/local/bin/splits-indexer run --config /etc/splits-indexer/config.yaml
-# The indexer exits non-zero when a chain cannot commit for longer than
-# stallTimeout; restarting is the remedy. SIGTERM finishes the commit in
-# progress.
+# A chain whose endpoints fail retries on its own; the indexer ends by
+# itself only when its configuration is wrong. SIGTERM finishes the commit
+# in progress.
 Restart=always
 RestartSec=10
 TimeoutStopSec=120

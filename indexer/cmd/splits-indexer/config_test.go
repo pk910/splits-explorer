@@ -31,7 +31,7 @@ chains:
     rpc: ["https://one.example.org/key", "https://two.example.org/key"]
     requestsPerSecond: 2
     maxLogRange: 10000
-  base: {}
+  base: { pollInterval: 5m }
 pollInterval: 60s
 maxBatchBlocks: 50000
 maxBatchLogs: 5000
@@ -63,6 +63,9 @@ func TestLoadConfig(t *testing.T) {
 	assert.Len(t, cfg.Chains["mainnet"].RPC.Endpoints, 2)
 	assert.InDelta(t, 2, cfg.Chains["mainnet"].RPC.RequestsPerSecond, 0)
 	assert.Equal(t, uint64(10000), cfg.Chains["mainnet"].Fetcher.MaxLogRange)
+
+	assert.Equal(t, 5*time.Minute, cfg.Chains["base"].PollInterval)
+	assert.Zero(t, cfg.Chains["mainnet"].PollInterval)
 
 	names, err := selectRunChains(cfg, nil)
 	require.NoError(t, err)

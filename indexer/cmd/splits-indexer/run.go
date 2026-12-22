@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
@@ -38,9 +39,9 @@ func newRunCommand(log *logrus.Logger) *cobra.Command {
 		Short: "Follow the chains and write what happens into the store",
 		Long: "Indexes the chains of the configuration from where their cursor stands, using " +
 			"finalized blocks only, and keeps the status and the feed over all chains up to " +
-			"date. SIGTERM finishes the commit in progress and exits. The exit " +
-			"status is non-zero when a chain cannot commit for longer than stallTimeout, so that " +
-			"a supervisor restarts the process.",
+			"date. SIGTERM finishes the commit in progress and exits. A chain whose endpoints " +
+			"fail keeps trying on its own and does not hold up the others; the process ends " +
+			"by itself only when the configuration is wrong.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
@@ -182,8 +183,8 @@ func selectRunChains(cfg *Config, wanted []string) ([]string, error) {
 }
 
 // connectChain loads the fixed contracts of one chain and starts its RPC
-// client, after checking that the endpoints serve that chain. The caller
-// stops the client.
+// client. No request is sent: whether the endpoints serve the chain is for
+// the caller to check. The caller stops the client.
 func connectChain(
 	ctx context.Context,
 	log logrus.FieldLogger,
@@ -215,12 +216,6 @@ func connectChain(
 		return nil, nil, err
 	}
 
-	if err := chain.CheckChainID(ctx, client, contracts); err != nil {
-		_ = client.Stop()
-
-		return nil, nil, err
-	}
-
 	return contracts, client, nil
 }
 
@@ -232,9 +227,18 @@ func buildChain(ctx context.Context, log logrus.FieldLogger, cfg *Config, name s
 		return nil, nil, err
 	}
 
-	fetcherCfg := chain.FetcherConfig{}
+	var (
+		fetcherCfg   chain.FetcherConfig
+		pollInterval time.Duration
+	)
+
 	if entry := cfg.Chains[name]; entry != nil {
 		fetcherCfg = entry.Fetcher
+		pollInterval = entry.PollInterval
+	}
+
+	if pollInterval < 0 {
+		return nil, nil, fmt.Errorf("pollInterval must not be negative, is %s", pollInterval)
 	}
 
 	chainLog := log.WithField("chain", name)
@@ -269,15 +273,21 @@ func buildChain(ctx context.Context, log logrus.FieldLogger, cfg *Config, name s
 	}
 
 	return &engine.Chain{
-		Info:       info,
-		Contracts:  contracts,
-		Native:     contracts.NativeToken,
-		Fetcher:    fetcher,
-		Head:       head,
-		Caller:     chain.NewCaller(client),
-		Receipts:   chain.NewReceiptReader(client),
-		Inputs:     chain.NewTransactionReader(client),
-		BlockTimes: chain.NewBlockTimeReader(client),
-		StartBlock: contracts.FirstBlock(),
+		Info:      info,
+		Contracts: contracts,
+		// A chain whose endpoints are down at the start is not a reason
+		// to end the process: its loop checks them until they answer.
+		Check: func(ctx context.Context) error {
+			return chain.CheckChainID(ctx, client, contracts)
+		},
+		PollInterval: pollInterval,
+		Native:       contracts.NativeToken,
+		Fetcher:      fetcher,
+		Head:         head,
+		Caller:       chain.NewCaller(client),
+		Receipts:     chain.NewReceiptReader(client),
+		Inputs:       chain.NewTransactionReader(client),
+		BlockTimes:   chain.NewBlockTimeReader(client),
+		StartBlock:   contracts.FirstBlock(),
 	}, client, nil
 }

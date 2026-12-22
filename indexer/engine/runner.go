@@ -16,6 +16,10 @@ import (
 	"github.com/pk910/splits-explorer/indexer/status"
 )
 
+// maxRetryPause is the longest pause between two passes of a chain that
+// keeps failing.
+const maxRetryPause = 5 * time.Minute
+
 // outcome is what one pass of a chain's loop achieved.
 type outcome uint8
 
@@ -35,11 +39,17 @@ type runner struct {
 	log   logrus.FieldLogger
 	// until is the last block to index; 0 means no limit.
 	until uint64
+	// poll is how long the chain sleeps when there is no new block.
+	poll time.Duration
+	// checked is true once Chain.Check has passed.
+	checked bool
 
 	// ready is false until the state below has been read from the store,
-	// and again after any failure: a failed commit may have left a journal
-	// behind that must be applied before anything is computed, and a
-	// dropped batch may have changed the catalog and the feed in memory.
+	// and again once the handlers of a batch have started, until the batch
+	// is committed: a failed commit may have left a journal behind that
+	// must be applied before anything is computed, and a dropped batch may
+	// have changed the catalog and the feed in memory. A pass that fails
+	// before that (no head, no logs) leaves the state as it is.
 	ready bool
 	// next is the first block that is not indexed yet.
 	next uint64
@@ -60,11 +70,17 @@ type runner struct {
 }
 
 func newRunner(svc *service, c Chain) *runner {
+	poll := svc.cfg.PollInterval
+	if c.PollInterval > 0 {
+		poll = c.PollInterval
+	}
+
 	return &runner{
 		svc:   svc,
 		chain: c,
 		log:   svc.log.WithFields(logrus.Fields{"chain": c.Info.Name, "chain_id": c.Info.ID}),
 		until: svc.cfg.UntilBlock[c.Info.Name],
+		poll:  poll,
 	}
 }
 
@@ -114,50 +130,48 @@ func stopping(ctx context.Context) bool {
 	}
 }
 
-// run is the loop of the chain. ctx is the stop signal. It returns nil when
-// the chain is done or the service stops, and an error that wraps ErrStalled
-// when the chain made no progress for Config.StallTimeout.
-func (r *runner) run(ctx context.Context) error {
+// run is the loop of the chain. ctx is the stop signal. It returns when the
+// chain is done or the service stops, never because of a failure: a chain
+// whose endpoints or store fail keeps trying on its own, with a pause that
+// grows up to maxRetryPause, and leaves the other chains alone.
+func (r *runner) run(ctx context.Context) {
 	stall := r.svc.cfg.StallTimeout
-	lastProgress := time.Now()
+	pause := r.svc.cfg.RetryInterval
 
-	// lastErr is the failure of the latest pass since lastProgress.
-	var lastErr error
+	// failingSince is when the first pass of the current run of failures
+	// failed; reported says that the stall was logged as an error.
+	var (
+		failingSince time.Time
+		reported     bool
+	)
 
 	for {
 		if stopping(ctx) {
 			r.shutdown(ctx)
 
-			return nil
-		}
-
-		if since := time.Since(lastProgress); lastErr != nil && since >= stall {
-			return fmt.Errorf("%w: chain %s made no progress for %s (limit %s): %w",
-				ErrStalled, r.chain.Info.Name, since.Round(time.Millisecond), stall, lastErr)
+			return
 		}
 
 		// One pass may take as long as the chain may stay without progress,
-		// not longer: a call that hangs is a stall like any other.
-		passCtx, cancel := context.WithDeadline(ctx, lastProgress.Add(stall))
+		// not longer: a call that hangs fails like any other.
+		passCtx, cancel := context.WithTimeout(ctx, stall)
 		result, err := r.pass(passCtx, ctx)
 
 		cancel()
 
 		if err == nil {
-			lastProgress, lastErr = time.Now(), nil
+			pause, failingSince, reported = r.svc.cfg.RetryInterval, time.Time{}, false
 
 			switch result {
 			case finished:
-				return nil
+				return
 			case idle:
-				sleep(ctx, r.svc.cfg.PollInterval)
+				sleep(ctx, r.poll)
 			case progressed:
 			}
 
 			continue
 		}
-
-		r.ready = false
 
 		if stopping(ctx) {
 			if errors.Is(err, context.Canceled) {
@@ -168,17 +182,26 @@ func (r *runner) run(ctx context.Context) error {
 
 			r.shutdown(ctx)
 
-			return nil
+			return
 		}
 
-		// A pass that only ran into the stall deadline says less than the
-		// failure before it.
-		if lastErr == nil || !errors.Is(err, context.DeadlineExceeded) {
-			lastErr = err
+		if failingSince.IsZero() {
+			failingSince = time.Now()
 		}
 
-		r.log.WithError(err).Warn("pass failed, retrying")
-		sleep(ctx, r.svc.cfg.RetryInterval)
+		entry := r.log.WithError(err).WithField("pause", pause.String())
+
+		if since := time.Since(failingSince); since >= stall && !reported {
+			reported = true
+
+			entry.WithField("failing_for", since.Round(time.Second).String()).
+				Error("chain makes no progress, still retrying")
+		} else {
+			entry.Warn("pass failed, retrying")
+		}
+
+		sleep(ctx, pause)
+		pause = min(pause*2, max(maxRetryPause, r.svc.cfg.RetryInterval))
 	}
 }
 
@@ -389,6 +412,8 @@ func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 	if !r.ready {
 		frozen, err := r.load(ctx)
 		if err != nil {
+			r.ready = false
+
 			return 0, err
 		}
 
@@ -397,6 +422,17 @@ func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 
 			return finished, nil
 		}
+	}
+
+	// The endpoints are checked once, before the first log is asked for. A
+	// chain whose endpoints do not answer yet is checked again by the next
+	// pass.
+	if !r.checked && r.chain.Check != nil {
+		if err := r.chain.Check(ctx); err != nil {
+			return 0, fmt.Errorf("engine: check the chain's endpoints: %w", err)
+		}
+
+		r.checked = true
 	}
 
 	if r.until > 0 && r.next > r.until {

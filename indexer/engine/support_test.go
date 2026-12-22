@@ -743,6 +743,15 @@ func (h *harness) run(t *testing.T) error {
 	return waitFor(t, h.svc)
 }
 
+// runUntil starts the service, waits until reached says so and stops it.
+func (h *harness) runUntil(t *testing.T, reached func() bool) {
+	t.Helper()
+
+	require.NoError(t, h.svc.Start(context.Background()))
+	require.Eventually(t, reached, 30*time.Second, time.Millisecond)
+	require.NoError(t, h.svc.Stop())
+}
+
 func waitFor(t *testing.T, svc Service) error {
 	t.Helper()
 
