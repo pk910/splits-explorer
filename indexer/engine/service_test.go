@@ -80,9 +80,10 @@ func scenarioLogs() []chain.Log {
 
 func scenarioConfig() Config {
 	return Config{
-		MaxBatchBlocks: 10,
-		MaxBatchLogs:   6,
-		UntilBlock:     map[string]uint64{"base": 200},
+		MaxBatchBlocks:   10,
+		MaxBatchLogs:     6,
+		CatchUpBatchLogs: 6,
+		UntilBlock:       map[string]uint64{"base": 200},
 	}
 }
 
@@ -791,6 +792,29 @@ func TestServiceSplitsLargeRanges(t *testing.T) {
 		spans(recording.journals()))
 	assert.Equal(t, uint64(16), readHead(t, st, addr(0x200)).GetActivity().GetNext())
 	assert.Equal(t, blockTime(300), readCursor(t, st).BlockTime, "the time of a block without logs")
+}
+
+// A chain that is more than a full range of blocks behind takes the larger
+// number of logs into a batch; near the head a batch is as small as
+// configured.
+func TestServiceTakesLargerBatchesWhileCatchingUp(t *testing.T) {
+	st := newStore(t)
+	seed(t, st)
+
+	logs := make([]chain.Log, 0, 11)
+	for block := uint64(101); block <= 111; block++ {
+		logs = append(logs, toyLog(block, 0, 0, opTransfer, addr(1), addr(0x200)))
+	}
+
+	cfg := Config{
+		MaxBatchBlocks: 4, MaxBatchLogs: 2, CatchUpBatchLogs: 6,
+		UntilBlock: map[string]uint64{"base": 111},
+	}
+	recording := &crashStore{Store: st}
+	require.NoError(t, newHarness(t, recording, cfg, logs, 111).run(t))
+
+	assert.Equal(t, [][2]uint64{{101, 104}, {105, 108}, {109, 110}, {111, 111}},
+		spans(recording.journals()))
 }
 
 // TestServiceShrinksOversizedBatch: a batch whose files do not fit a journal

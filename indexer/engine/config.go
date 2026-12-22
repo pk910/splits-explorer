@@ -24,6 +24,13 @@ type Config struct {
 	// MaxBatchLogs is the number of logs above which a range is cut at a
 	// block boundary.
 	MaxBatchLogs int `yaml:"maxBatchLogs"`
+	// CatchUpBatchLogs takes the place of MaxBatchLogs while a chain is
+	// far behind: more than MaxBatchBlocks below the finalized block. The
+	// head and the open chunks of an address are rewritten once per batch
+	// it has events in, so larger batches write fewer files per log. Near
+	// the head a batch stays as small as MaxBatchLogs, which is what keeps
+	// a commit short.
+	CatchUpBatchLogs int `yaml:"catchUpBatchLogs"`
 	// WriteConcurrency is the number of file writes of a commit that run
 	// at the same time.
 	WriteConcurrency int `yaml:"writeConcurrency"`
@@ -46,6 +53,7 @@ func DefaultConfig() Config {
 		PollInterval:     60 * time.Second,
 		MaxBatchBlocks:   50000,
 		MaxBatchLogs:     5000,
+		CatchUpBatchLogs: 50000,
 		WriteConcurrency: journal.DefaultConcurrency,
 		StallTimeout:     30 * time.Minute,
 		RetryInterval:    5 * time.Second,
@@ -68,6 +76,10 @@ func (c Config) WithDefaults() Config {
 		c.MaxBatchLogs = def.MaxBatchLogs
 	}
 
+	if c.CatchUpBatchLogs == 0 {
+		c.CatchUpBatchLogs = max(def.CatchUpBatchLogs, c.MaxBatchLogs)
+	}
+
 	if c.WriteConcurrency == 0 {
 		c.WriteConcurrency = def.WriteConcurrency
 	}
@@ -85,7 +97,7 @@ func (c Config) WithDefaults() Config {
 
 // Validate reports settings that cannot work.
 func (c Config) Validate() error {
-	problems := make([]error, 0, 6)
+	problems := make([]error, 0, 7)
 
 	if c.PollInterval <= 0 {
 		problems = append(problems, fmt.Errorf("pollInterval must be positive, is %s", c.PollInterval))
@@ -97,6 +109,11 @@ func (c Config) Validate() error {
 
 	if c.MaxBatchLogs <= 0 {
 		problems = append(problems, fmt.Errorf("maxBatchLogs must be positive, is %d", c.MaxBatchLogs))
+	}
+
+	if c.CatchUpBatchLogs < c.MaxBatchLogs {
+		problems = append(problems, fmt.Errorf("catchUpBatchLogs must not be below maxBatchLogs (%d), is %d",
+			c.MaxBatchLogs, c.CatchUpBatchLogs))
 	}
 
 	if c.WriteConcurrency <= 0 {

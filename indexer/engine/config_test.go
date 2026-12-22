@@ -63,6 +63,7 @@ func TestConfigValidate(t *testing.T) {
 	}{
 		{name: "poll interval", change: func(cfg *Config) { cfg.PollInterval = -time.Second }},
 		{name: "batch logs", change: func(cfg *Config) { cfg.MaxBatchLogs = -1 }},
+		{name: "catch-up batch logs", change: func(cfg *Config) { cfg.CatchUpBatchLogs = cfg.MaxBatchLogs - 1 }},
 		{name: "write concurrency", change: func(cfg *Config) { cfg.WriteConcurrency = -4 }},
 		{name: "stall timeout", change: func(cfg *Config) { cfg.StallTimeout = -time.Minute }},
 		{name: "retry interval", change: func(cfg *Config) { cfg.RetryInterval = -time.Second }},

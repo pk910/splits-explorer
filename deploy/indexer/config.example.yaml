@@ -45,4 +45,9 @@ pollInterval: 60s
 statsInterval: 1h
 maxBatchBlocks: 50000
 maxBatchLogs: 5000
+# While a chain is more than maxBatchBlocks behind the finalized block, a
+# batch takes this many logs instead of maxBatchLogs: the files of an
+# address are rewritten once per batch, so catching up writes fewer files.
+# Needs more memory, about 100 MiB at 50000 on the densest chain seen.
+catchUpBatchLogs: 50000
 writeConcurrency: 32

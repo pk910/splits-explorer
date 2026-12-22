@@ -549,17 +549,20 @@ func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 
 	from := r.next
 	to := head
+	limit := r.svc.cfg.MaxBatchLogs
 
-	// The subtraction keeps the sum from overflowing.
+	// The subtraction keeps the sum from overflowing. A chain with more
+	// than a full range ahead of it is catching up and takes more logs
+	// into a batch.
 	if maxBlocks := r.svc.cfg.MaxBatchBlocks; to-from >= maxBlocks {
 		to = from + maxBlocks - 1
+		limit = r.svc.cfg.CatchUpBatchLogs
 	}
 
 	if r.until > 0 && to > r.until {
 		to = r.until
 	}
 
-	limit := r.svc.cfg.MaxBatchLogs
 	if r.logLimit > 0 {
 		limit = r.logLimit
 	}
