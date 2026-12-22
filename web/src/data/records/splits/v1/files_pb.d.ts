@@ -217,6 +217,11 @@ export declare type Line = Message<'splits.v1.Line'> & {
    * @generated from field: bool flag = 20;
    */
   flag: boolean
+
+  /**
+   * @generated from field: splits.v1.DetailRef detail_at = 21;
+   */
+  detailAt?: DetailRef | undefined
 }
 
 /**
@@ -224,6 +229,37 @@ export declare type Line = Message<'splits.v1.Line'> & {
  * Use `create(LineSchema)` to create a new message.
  */
 export declare const LineSchema: GenMessage<Line>
+
+/**
+ * @generated from message splits.v1.DetailRef
+ */
+export declare type DetailRef = Message<'splits.v1.DetailRef'> & {
+  /**
+   * @generated from field: uint64 batch = 1;
+   */
+  batch: bigint
+
+  /**
+   * @generated from field: uint32 pack = 2;
+   */
+  pack: number
+
+  /**
+   * @generated from field: uint32 offset = 3;
+   */
+  offset: number
+
+  /**
+   * @generated from field: uint32 length = 4;
+   */
+  length: number
+}
+
+/**
+ * Describes the message splits.v1.DetailRef.
+ * Use `create(DetailRefSchema)` to create a new message.
+ */
+export declare const DetailRefSchema: GenMessage<DetailRef>
 
 /**
  * Head is the first screen of an address. Each list part holds the first

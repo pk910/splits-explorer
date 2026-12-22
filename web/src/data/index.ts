@@ -20,7 +20,16 @@ import {
 } from '~/data/account'
 import { TokenTable, toAccountType, toAddress } from '~/data/convert'
 import { StoredLine, activityLines, eventOfLine } from '~/data/events'
-import { KIND, keys, readFile, readJson, requireFile } from '~/data/file'
+import {
+  FileError,
+  KIND,
+  decodeFile,
+  keys,
+  readFile,
+  readJson,
+  readRange,
+  requireFile,
+} from '~/data/file'
 import { PagedSource, Pager, unpaged } from '~/data/paging'
 import {
   Detail,
@@ -58,18 +67,26 @@ type Loaded = {
   view?: AccountView
 }
 
-// The detail of a line, from where the store keeps it. Everything that
-// opens a line reads its detail here.
-const readDetail = (stored: StoredLine, seq: number): Promise<Detail> =>
-  requireFile(
-    keys.detail(stored.owner.chainId, stored.owner.address, seq),
-    KIND.detail,
-    { immutable: true },
-  )
+// The detail of a line, from where the store keeps it: in a file of its
+// own, or as a part of a file that packs the details of many events. The
+// line says which; the part is byte for byte what the file would be.
+// Everything that opens a line reads its detail here.
+const readDetail = async (stored: StoredLine, seq: number): Promise<Detail> => {
+  const { chainId, address } = stored.owner
+  const at = stored.line.detailAt
+  if (!at)
+    return requireFile(keys.detail(chainId, address, seq), KIND.detail, {
+      immutable: true,
+    })
+  const key = keys.detailPack(chainId, at.batch, at.pack)
+  const bytes = await readRange(key, { offset: at.offset, length: at.length })
+  if (!bytes) throw new FileError(`${key} is missing`)
+  return decodeFile(bytes, KIND.detail)
+}
 
-// The line with what its detail file lists filled in. The file is the one
-// of the address in whose activity the line stands; for a line of a feed
-// that is the contract.
+// The line with what its detail lists filled in. A detail in a file of
+// its own is the file of the address in whose activity the line stands;
+// for a line of a feed that is the contract.
 export const loadLineDetail = async (
   line: ActivityLine,
 ): Promise<ActivityLine> => {

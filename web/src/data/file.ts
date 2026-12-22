@@ -59,6 +59,9 @@ export const keys = {
     `${address(chainId, addr)}/ei`,
   detail: (chainId: number, addr: string, seq: number) =>
     `${address(chainId, addr)}/d/${seq}`,
+  // Pack `n` of the details that batch `batch` of the chain produced.
+  detailPack: (chainId: number, batch: bigint, n: number) =>
+    `${chainId}/p/${batch}/${n}`,
   membersPage: (chainId: number, addr: string, n: number) =>
     `${address(chainId, addr)}/m/${n}`,
   relationsChunk: (chainId: number, addr: string, n: number) =>

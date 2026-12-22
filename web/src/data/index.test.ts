@@ -433,3 +433,64 @@ test('feeds: all chains at once, or one chain with its older lines', async () =>
   )
   assert.deepEqual(requested, ['feed', '1/feed', '1/feed/0'])
 })
+
+test('a detail kept as a part of a pack of details', async () => {
+  // Another event's detail first: the parts stand back to back behind the
+  // pack's own four bytes.
+  const other = encodeFile(KIND.detail, { tokens: [] })
+  const created = encodeFile(KIND.detail, {
+    tokens: [],
+    body: {
+      case: 'splitChange',
+      value: {
+        added: [
+          { address: address(0x11), share: amount(600_000n) },
+          { address: address(0x12), share: amount(400_000n) },
+        ],
+      },
+    },
+  })
+  const pack = Uint8Array.from([0x53, 0x58, 10, 1, ...other, ...created])
+  const at = {
+    batch: 7n,
+    pack: 1,
+    offset: 4 + other.length,
+    length: created.length,
+  }
+
+  const requested = serveFiles({
+    ...splitFiles(),
+    [`1/a/${'aa'.repeat(20)}/e/0`]: encodeFile(KIND.activityChunk, {
+      tokens: [],
+      lines: [
+        line(0, EventKind.SPLIT_SET, {
+          variant: Variant.CREATED,
+          detailAt: at,
+          count: 2,
+        }),
+      ],
+    }),
+    '1/p/7/1': pack,
+  })
+  const view = await loadAccountView(1, SPLIT, true)
+  assert.ok(view)
+  const pager = new Pager(view.activity)
+  const { rows } = await pager.loadMore()
+  const creation = rows[rows.length - 1]
+  assert.deepEqual(
+    [creation.seq, creation.event.type, creation.hasDetail],
+    [0, 'CreateSplitEvent', true],
+  )
+  requested.length = 0
+
+  const detailed = await view.loadDetail(creation)
+  assert.deepEqual(requested, [`1/p/7/1@${at.offset}+${at.length}`])
+  assert.ok(detailed.event.type === 'CreateSplitEvent')
+  assert.deepEqual(
+    detailed.event.addedRecipients.map((a) => a.toLowerCase()),
+    [addressText(0x11), addressText(0x12)],
+  )
+  // A second opening asks for nothing.
+  await view.loadDetail(creation)
+  assert.equal(requested.length, 1)
+})

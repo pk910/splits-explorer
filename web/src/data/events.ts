@@ -520,7 +520,7 @@ const linesOf = (
             seq: Number(line.seq),
             event,
             ...(line.count > 0 && { count: line.count }),
-            hasDetail: line.detail,
+            hasDetail: line.detail || line.detailAt !== undefined,
             owner,
             line,
             tokens,
