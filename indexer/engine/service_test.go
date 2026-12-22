@@ -1005,6 +1005,38 @@ func TestServiceKeepsTrying(t *testing.T) {
 		assert.Equal(t, 1, h.head.called())
 	})
 
+	t.Run("a chain at the head waits although the head moves on", func(t *testing.T) {
+		st := newStore(t)
+		seed(t, st)
+
+		h := newHarness(t, st, Config{}, nil, 200)
+		h.svc.chains[0].PollInterval = time.Hour
+		// Every answer names a newer finalized block.
+		h.head.onCall = func() { h.head.block += 10 }
+
+		require.NoError(t, h.svc.Start(context.Background()))
+
+		time.Sleep(100 * time.Millisecond)
+
+		require.NoError(t, h.svc.Stop())
+		assert.Equal(t, 1, h.head.called())
+		assert.Len(t, h.fetcher.recorded(), 1)
+	})
+
+	t.Run("a chain that is behind does not wait", func(t *testing.T) {
+		st := newStore(t)
+		seed(t, st)
+
+		h := newHarness(t, st, Config{MaxBatchBlocks: 10}, nil, 200)
+		h.svc.chains[0].PollInterval = time.Hour
+
+		h.runUntil(t, func() bool {
+			calls := h.fetcher.recorded()
+
+			return len(calls) > 3 && calls[len(calls)-1].to == 200
+		})
+	})
+
 	t.Run("a chain whose endpoints are down leaves the others alone", func(t *testing.T) {
 		st := newStore(t)
 		seed(t, st)

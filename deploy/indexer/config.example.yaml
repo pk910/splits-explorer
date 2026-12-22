@@ -30,7 +30,8 @@ chains:
   xdai: { requestsPerSecond: 2 }
   sepolia: { requestsPerSecond: 2 }
   base-sepolia: { requestsPerSecond: 2 }
-# How often a chain is asked for new blocks. A chain may have its own, for
+# How long a chain that has reached the finalized block waits before it asks
+# for new blocks; a chain that is behind does not wait. A chain may have its own, for
 # example base: { requestsPerSecond: 2, pollInterval: 5m }.
 pollInterval: 60s
 maxBatchBlocks: 50000

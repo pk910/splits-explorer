@@ -31,16 +31,25 @@ type BlockTimeSource interface {
 
 type blockTimeReader struct {
 	source BlockTimeSource
+	known  KnownBlockTimes
 }
 
 var _ BlockTimeReader = (*blockTimeReader)(nil)
 
 // NewBlockTimeReader returns a BlockTimeReader on top of an RPC client.
-func NewBlockTimeReader(source BlockTimeSource) BlockTimeReader {
-	return &blockTimeReader{source: source}
+// known, if not nil, is asked first: the node is asked only for blocks it
+// does not know.
+func NewBlockTimeReader(source BlockTimeSource, known KnownBlockTimes) BlockTimeReader {
+	return &blockTimeReader{source: source, known: known}
 }
 
 func (r *blockTimeReader) BlockTime(ctx context.Context, number uint64) (uint64, error) {
+	if r.known != nil {
+		if timestamp, ok := r.known.KnownBlockTime(number); ok {
+			return timestamp, nil
+		}
+	}
+
 	block, err := r.source.BlockByNumber(ctx, number)
 	if err != nil {
 		return 0, fmt.Errorf("chain: time of block %d: %w", number, err)

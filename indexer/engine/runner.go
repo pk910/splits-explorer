@@ -24,9 +24,11 @@ const maxRetryPause = 5 * time.Minute
 type outcome uint8
 
 const (
-	// progressed: a block range was processed; go on at once.
+	// progressed: a block range was processed and the chain is still
+	// behind; go on at once.
 	progressed outcome = iota
-	// idle: there is no new finalized block; sleep.
+	// idle: the chain stands at the finalized block it was told; sleep
+	// before asking for it again.
 	idle
 	// finished: the chain is frozen or has reached its until-block.
 	finished
@@ -557,7 +559,7 @@ func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 
 		r.log.WithFields(fields).Debug("empty range")
 
-		return progressed, nil
+		return r.after(to, head), nil
 	}
 
 	batch := &journal.Batch{
@@ -617,7 +619,22 @@ func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 		return 0, err
 	}
 
-	return progressed, nil
+	return r.after(to, head), nil
+}
+
+// after tells how the loop goes on when a pass has indexed the blocks up to
+// to and the finalized block was head. A chain that is behind, because the
+// pass was cut at the limits of a batch, continues at once. A chain that
+// reached the finalized block sleeps before it asks for it again, whether
+// or not it has moved by then: on a chain whose finalized block moves every
+// few seconds there is always a new one, and the poll interval is what
+// bounds the requests. A chain at its until-block is not held up.
+func (r *runner) after(to, head uint64) outcome {
+	if to < head || (r.until > 0 && to >= r.until) {
+		return progressed
+	}
+
+	return idle
 }
 
 // commit writes a batch. It runs on a context that the stop signal does not

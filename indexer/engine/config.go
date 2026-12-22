@@ -15,8 +15,9 @@ import (
 
 // Config holds the settings of the per-chain loops.
 type Config struct {
-	// PollInterval is how long a chain sleeps when there is no new finalized
-	// block. A chain may have its own (Chain.PollInterval).
+	// PollInterval is how long a chain that has reached the finalized block
+	// sleeps before it asks for that block again. A chain that is behind
+	// does not sleep. A chain may have its own (Chain.PollInterval).
 	PollInterval time.Duration `yaml:"pollInterval"`
 	// MaxBatchBlocks is the largest block range of one batch.
 	MaxBatchBlocks uint64 `yaml:"maxBatchBlocks"`

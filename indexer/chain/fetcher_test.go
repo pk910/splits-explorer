@@ -817,7 +817,7 @@ func (fakeBlockSource) BlockByNumber(_ context.Context, number uint64) (*rpc.Blo
 }
 
 func TestBlockTimeReader(t *testing.T) {
-	reader := NewBlockTimeReader(fakeBlockSource{})
+	reader := NewBlockTimeReader(fakeBlockSource{}, nil)
 
 	at, err := reader.BlockTime(context.Background(), 7)
 	require.NoError(t, err)
@@ -825,4 +825,40 @@ func TestBlockTimeReader(t *testing.T) {
 
 	_, err = reader.BlockTime(context.Background(), 0)
 	require.ErrorIs(t, err, rpc.ErrNotFound)
+}
+
+type fakeTagSource struct{ block rpc.Block }
+
+func (f fakeTagSource) BlockByTag(context.Context, rpc.BlockTag) (*rpc.Block, error) {
+	block := f.block
+
+	return &block, nil
+}
+
+// The time of the finalized block the head reader returned is not asked
+// for again.
+func TestBlockTimeOfTheFinalizedBlockIsKnown(t *testing.T) {
+	head, err := NewHeadReader(fakeTagSource{block: rpc.Block{Number: 500, Timestamp: 42}},
+		Finality{Mode: FinalityFinalized})
+	require.NoError(t, err)
+
+	known, ok := head.(KnownBlockTimes)
+	require.True(t, ok)
+
+	_, ok = known.KnownBlockTime(500)
+	require.False(t, ok, "nothing is known before the node was asked")
+
+	number, err := head.FinalizedBlock(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, uint64(500), number)
+
+	reader := NewBlockTimeReader(fakeBlockSource{}, known)
+
+	at, err := reader.BlockTime(context.Background(), 500)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(42), at, "from the head reader, not from the node")
+
+	at, err = reader.BlockTime(context.Background(), 499)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(1499), at)
 }

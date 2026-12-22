@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/pk910/splits-explorer/indexer/rpc"
 )
@@ -16,9 +17,43 @@ type BlockSource interface {
 type headReader struct {
 	source   BlockSource
 	finality Finality
+
+	mu sync.Mutex
+	// last is the block the node returned last.
+	last rpc.Block
 }
 
-var _ HeadReader = (*headReader)(nil)
+var (
+	_ HeadReader      = (*headReader)(nil)
+	_ KnownBlockTimes = (*headReader)(nil)
+)
+
+// KnownBlockTimes tells the time of a block without asking the node, where
+// it is known.
+type KnownBlockTimes interface {
+	KnownBlockTime(number uint64) (timestamp uint64, ok bool)
+}
+
+// KnownBlockTime returns the time of the block the node returned last, if
+// number is that block. With finality by tag that is the finalized block:
+// the block a chain at the head writes into its cursor.
+func (h *headReader) KnownBlockTime(number uint64) (uint64, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	if h.last.Timestamp == 0 || h.last.Number != number {
+		return 0, false
+	}
+
+	return h.last.Timestamp, true
+}
+
+func (h *headReader) remember(block *rpc.Block) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	h.last = *block
+}
 
 // NewHeadReader returns the HeadReader for a chain's finality rule.
 func NewHeadReader(source BlockSource, finality Finality) (HeadReader, error) {
@@ -47,6 +82,8 @@ func (h *headReader) FinalizedBlock(ctx context.Context) (uint64, error) {
 			return 0, fmt.Errorf("chain: read the finalized block: %w", err)
 		}
 
+		h.remember(block)
+
 		return block.Number, nil
 	}
 
@@ -54,6 +91,8 @@ func (h *headReader) FinalizedBlock(ctx context.Context) (uint64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("chain: read the latest block: %w", err)
 	}
+
+	h.remember(block)
 
 	if block.Number < h.finality.Confirmations {
 		return 0, nil

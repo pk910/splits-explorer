@@ -132,7 +132,7 @@ chains:
   mainnet: { requestsPerSecond: 2 }
   base:    { requestsPerSecond: 2, pollInterval: 5m }   # this chain is asked less often
   # optimism, arbitrum-one, matic, zora, bsc, xdai, sepolia, base-sepolia
-pollInterval: 60s                    # how often a chain is asked for new blocks
+pollInterval: 60s                    # pause of a chain at the head before it asks for new blocks
 ```
 
 ```sh
@@ -145,8 +145,10 @@ bin/splits-indexer run --config indexer.yaml
 - A chain whose endpoints fail keeps retrying on its own, with a pause of up to
   five minutes; the other chains go on. An endpoint that answers that its quota
   is used up or that it does not serve the chain is left alone for 15 minutes.
-- `pollInterval` may be set per chain, for example a minute on an own node and
-  longer on a plan with a daily quota.
+- `pollInterval` is the pause between two rounds of a chain that has reached
+  the finalized block; a chain that is behind does not pause. It may be set per
+  chain, for example a minute on an own node and longer on a plan with a daily
+  quota.
 - Several endpoints per chain may be listed, the preferred one first. The block
   range each endpoint accepts for log queries is learned per endpoint.
 - `--chain <name>` restricts a run to some chains; `--until-block <chain>=<n>`

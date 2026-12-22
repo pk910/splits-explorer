@@ -272,6 +272,10 @@ func buildChain(ctx context.Context, log logrus.FieldLogger, cfg *Config, name s
 		return nil, nil, err
 	}
 
+	// The head reader has the time of the finalized block it returned: the
+	// cursor of a chain at the head needs no request for it.
+	known, _ := head.(chain.KnownBlockTimes)
+
 	return &engine.Chain{
 		Info:      info,
 		Contracts: contracts,
@@ -287,7 +291,7 @@ func buildChain(ctx context.Context, log logrus.FieldLogger, cfg *Config, name s
 		Caller:       chain.NewCaller(client),
 		Receipts:     chain.NewReceiptReader(client),
 		Inputs:       chain.NewTransactionReader(client),
-		BlockTimes:   chain.NewBlockTimeReader(client),
+		BlockTimes:   chain.NewBlockTimeReader(client, known),
 		StartBlock:   contracts.FirstBlock(),
 	}, client, nil
 }
