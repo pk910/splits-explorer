@@ -14,6 +14,7 @@ import {
   blockTimes,
   eventKey,
   readHead,
+  readStreamTokens,
   readTailLogs,
   tailEntries,
 } from '~/data/tail'
@@ -63,6 +64,7 @@ const tailAccountOf = (
 ): TailAccount | undefined => {
   if (!account || account.isPartial || account.isHeadOnly) return undefined
   const { chainId, address, type } = account
+  const vesting = account.upstreamVesting
   if (isSplit(account))
     return {
       chainId,
@@ -71,10 +73,22 @@ const tailAccountOf = (
       controller: account.controller,
       newPotentialController: account.newPotentialController,
       recipients: account.recipients.map((recipient) => recipient.address),
+      vesting,
     }
   if (account.type === 'waterfall')
-    return { chainId, address, type, token: account.token }
-  return { chainId, address, type }
+    return { chainId, address, type, token: account.token, vesting }
+  if (account.type === 'vesting')
+    return {
+      chainId,
+      address,
+      type,
+      beneficiary: account.beneficiary,
+      streams: (account.streams ?? []).map(({ streamId, token }) => ({
+        id: streamId,
+        token,
+      })),
+    }
+  return { chainId, address, type, vesting }
 }
 
 // The events of an account in the blocks the stored data does not cover
@@ -160,9 +174,15 @@ export const useActivityTail = (
           lastBlock + 1,
           head.block,
         )
+        const streamTokens = await readStreamTokens(client, tailAccount, logs)
         if (progress.current.key !== key) return
         state.lastBlock = head.block
-        const read = tailEntries(tailAccount, logs, blockTimes(known, head))
+        const read = tailEntries(
+          tailAccount,
+          logs,
+          blockTimes(known, head),
+          streamTokens,
+        )
         if (read.length > 0)
           setEntries((shown) => {
             const keys = new Set(shown.map(({ event }) => eventKey(event)))
@@ -271,7 +291,9 @@ export const useActivityTail = (
       handlers.handleDistributeToken(logs, chainId)
     } else if (type === 'waterfall') {
       logs.forEach((log) => handlers.handleWaterfallFunds(log))
-    } else if (type !== 'passThroughWallet' && type !== 'vesting') {
+    } else if (type === 'vesting') {
+      handlers.handleVestingReleaseFunds(logs)
+    } else if (type !== 'passThroughWallet') {
       handlers.handleDistributeTokenV2(logs, chainId)
     }
     pending.forEach((entry) => {

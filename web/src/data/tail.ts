@@ -4,7 +4,8 @@
 // since and shows it above the stored lines.
 //
 // Only events that a node can find by the contract that emits them or by an
-// address in one of their indexed fields are read. What an address received
+// address in one of their indexed fields are read, and what the vesting
+// modules paying the account released. Whatever else an address received
 // from a contract that does not name it that way arrives with the stored
 // data.
 import {
@@ -19,7 +20,16 @@ import {
   warehouseAbi,
   waterfallAbi,
 } from '@0xsplits/splits-sdk/constants/abi'
-import { Abi, Hex, decodeEventLog, getAddress, pad } from 'viem'
+import {
+  Abi,
+  Hex,
+  decodeEventLog,
+  decodeFunctionResult,
+  encodeEventTopics,
+  encodeFunctionData,
+  getAddress,
+  pad,
+} from 'viem'
 
 import { ADDRESS_ZERO } from '~/constants/addresses'
 import { SupportedChainId } from '~/constants/chains'
@@ -47,7 +57,32 @@ export type TailAccount = {
   recipients?: IAddress[]
   // A waterfall: the token it pays out.
   token?: IAddress
+  // A vesting module: the token of each of its streams.
+  streams?: { id: number; token: IAddress }[]
+  // A vesting module: whom it pays.
+  beneficiary?: IAddress
+  // The vesting modules that pay the account.
+  vesting?: IAddress[]
 }
+
+// The vesting modules of one account that are asked about; an account paid
+// by more is rare, and a node refuses a query that names too many.
+const MAX_VESTING_MODULES = 50
+
+const RELEASE_TOPIC = encodeEventTopics({
+  abi: vestingAbi,
+  eventName: 'ReleaseFromVestingStream',
+})[0]
+
+const payingModules = (account: TailAccount): IAddress[] =>
+  (account.vesting ?? [])
+    .filter((module) => module !== account.address)
+    .slice(0, MAX_VESTING_MODULES)
+
+// The token of each vesting stream, by module and stream id.
+export type StreamTokens = { [stream: string]: IAddress }
+const streamKey = (module: IAddress, id: bigint | number): string =>
+  `${module.toLowerCase()}-${id}`
 
 // A log as a node returns it.
 export type TailLog = {
@@ -81,10 +116,20 @@ const singletons = (chainId: number): IAddress[] => {
   }
 }
 
-// The log queries for an account: at most three, each by emitting contract
-// and, for the protocol's shared contracts, by the account in an indexed
-// field.
+// The log queries for an account: each by emitting contract and, for the
+// protocol's shared contracts, by the account in an indexed field. At most
+// three, and one more for an account that vesting modules pay.
 export const tailFilters = (account: TailAccount): LogFilter[] => {
+  const modules = payingModules(account)
+  return [
+    ...ownFilters(account),
+    ...(modules.length > 0
+      ? [{ address: modules, topics: [RELEASE_TOPIC] }]
+      : []),
+  ]
+}
+
+const ownFilters = (account: TailAccount): LogFilter[] => {
   const named = pad(account.address.toLowerCase() as Hex)
   const shared = singletons(account.chainId)
   switch (account.type) {
@@ -116,6 +161,7 @@ const abiOf = (account: TailAccount, emitter: IAddress): Abi | undefined => {
     if (account.type === 'vesting') return vestingAbi as Abi
     return undefined
   }
+  if (payingModules(account).includes(emitter)) return vestingAbi as Abi
   if (emitter === getWarehouseAddress()) return warehouseAbi as Abi
   return splitMainPolygonAbi as Abi
 }
@@ -152,10 +198,30 @@ const bodyOf = (
   account: TailAccount,
   emitter: IAddress,
   { eventName, args }: Decoded,
+  streamTokens: StreamTokens,
 ): EventBody | undefined => {
   const address = (name: string) => getAddress(args[name] as string)
   const isOwn = (name: string) => address(name) === account.address
   const isSelf = emitter === account.address
+
+  if (eventName === 'ReleaseFromVestingStream') {
+    const token = streamTokens[streamKey(emitter, args.id as bigint)]
+    if (!token) return undefined
+    const balancesArray = [{ token, amount: args.amount as bigint }]
+    if (payingModules(account).includes(emitter))
+      return {
+        type: 'ReceiveVestedFundsEvent',
+        vestingModule: emitter,
+        balancesArray,
+      }
+    return account.type === 'vesting' && isSelf && account.beneficiary
+      ? {
+          type: 'ReleaseVestingFundsEvent',
+          beneficiary: account.beneficiary,
+          balancesArray,
+        }
+      : undefined
+  }
 
   if (account.type === 'user') {
     if (eventName === 'Withdrawal' && isOwn('account'))
@@ -316,6 +382,82 @@ const bodyOf = (
   return undefined
 }
 
+const decodeVesting = (log: TailLog): Decoded | undefined => {
+  try {
+    return decodeEventLog({
+      abi: vestingAbi,
+      data: log.data,
+      topics: log.topics as [Hex, ...Hex[]],
+    }) as unknown as Decoded
+  } catch {
+    return undefined
+  }
+}
+
+// The stream tokens that need no asking: those of the module on the page,
+// and those of streams made in the blocks read.
+const knownStreamTokens = (
+  account: TailAccount,
+  logs: TailLog[],
+): StreamTokens => {
+  const tokens: StreamTokens = {}
+  ;(account.streams ?? []).forEach(({ id, token }) => {
+    tokens[streamKey(account.address, id)] = token
+  })
+  logs.forEach((log) => {
+    const decoded = decodeVesting(log)
+    if (decoded?.eventName !== 'CreateVestingStream') return
+    tokens[streamKey(log.address, decoded.args.id as bigint)] = getAddress(
+      decoded.args.token as string,
+    )
+  })
+  return tokens
+}
+
+// The tokens of the streams that the logs release from and that are not
+// known otherwise, asked from the modules: one call per such stream.
+export const readStreamTokens = async (
+  client: TailClient,
+  account: TailAccount,
+  logs: TailLog[],
+): Promise<StreamTokens> => {
+  const known = knownStreamTokens(account, logs)
+  const missing = new Map<string, { module: IAddress; id: bigint }>()
+  logs.forEach((log) => {
+    if (log.removed || log.topics[0] !== RELEASE_TOPIC) return
+    const decoded = decodeVesting(log)
+    if (!decoded) return
+    const id = decoded.args.id as bigint
+    const key = streamKey(log.address, id)
+    if (!known[key]) missing.set(key, { module: log.address, id })
+  })
+  const read = await Promise.all(
+    [...missing].map(async ([key, { module, id }]) => {
+      const result = (await client.request({
+        method: 'eth_call',
+        params: [
+          {
+            to: module,
+            data: encodeFunctionData({
+              abi: vestingAbi,
+              functionName: 'vestingStream',
+              args: [id],
+            }),
+          },
+          'latest',
+        ],
+      })) as Hex
+      const stream = decodeFunctionResult({
+        abi: vestingAbi,
+        functionName: 'vestingStream',
+        data: result,
+      })
+      return [key, getAddress(stream.token)] as const
+    }),
+  )
+  return Object.fromEntries(read)
+}
+
 // A log and the event the activity list shows for it.
 export type TailEntry = { log: TailLog; event: IAccountEvent }
 
@@ -326,12 +468,15 @@ export const eventKey = (event: {
 }): string => `${event.transaction.toLowerCase()}-${event.logIndex}`
 
 // The events of the logs that the account's activity list shows, newest
-// first. `timeOf` gives the time of a block.
+// first. `timeOf` gives the time of a block; `streamTokens` the token of
+// the vesting streams that neither the account nor the logs tell.
 export const tailEntries = (
   account: TailAccount,
   logs: TailLog[],
   timeOf: (block: number) => number,
+  streamTokens: StreamTokens = {},
 ): TailEntry[] => {
+  const tokens = { ...streamTokens, ...knownStreamTokens(account, logs) }
   const entries = logs.flatMap((log): TailEntry[] => {
     if (log.removed) return []
     const emitter = getAddress(log.address)
@@ -348,7 +493,7 @@ export const tailEntries = (
       // An event of the contract that the list does not know.
       return []
     }
-    const body = bodyOf(account, emitter, decoded)
+    const body = bodyOf(account, emitter, decoded, tokens)
     if (!body) return []
     const event = {
       ...body,

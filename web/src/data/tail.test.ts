@@ -4,6 +4,7 @@ import {
 } from '@0xsplits/splits-sdk/constants'
 import {
   splitMainPolygonAbi,
+  vestingAbi,
   warehouseAbi,
 } from '@0xsplits/splits-sdk/constants/abi'
 import assert from 'node:assert/strict'
@@ -168,5 +169,83 @@ test('the time of a block lies between two known ones', () => {
   assert.equal(
     blockTimes({ block: 5, time: 50 }, { block: 5, time: 70 })(5),
     70,
+  )
+})
+
+test('a release from a vesting stream shows on the module and on whom it pays', () => {
+  const MODULE = '0x25941dC771bB64514Fc8abBce970307Fb9d477e9' as IAddress
+  const release = log(
+    MODULE.toLowerCase(),
+    encodeEventTopics({
+      abi: vestingAbi,
+      eventName: 'ReleaseFromVestingStream',
+      args: { id: 2n },
+    }) as Hex[],
+    encodeAbiParameters([{ type: 'uint256' }], [700n]),
+    120,
+    4,
+  )
+  const created = log(
+    MODULE.toLowerCase(),
+    encodeEventTopics({
+      abi: vestingAbi,
+      eventName: 'CreateVestingStream',
+      args: { id: 2n, token: TOKEN },
+    }) as Hex[],
+    encodeAbiParameters([{ type: 'uint256' }], [1000n]),
+    119,
+    1,
+  )
+  const balancesArray = [{ token: TOKEN, amount: 700n }]
+
+  const module: TailAccount = {
+    chainId: 1,
+    address: MODULE,
+    type: 'vesting',
+    beneficiary: USER,
+    streams: [{ id: 2, token: TOKEN }],
+  }
+  const [onModule] = tailEntries(module, [release], () => 0)
+  assert.deepEqual(
+    { ...onModule.event, timestamp: undefined },
+    {
+      type: 'ReleaseVestingFundsEvent',
+      beneficiary: USER,
+      balancesArray,
+      chainId: 1,
+      timestamp: undefined,
+      account: MODULE,
+      transaction: release.transactionHash,
+      logIndex: 4,
+    },
+  )
+  // A stream made in the same blocks tells its token itself.
+  assert.deepEqual(
+    tailEntries({ ...module, streams: [] }, [release, created], () => 0).map(
+      ({ event }) => event.type,
+    ),
+    ['ReleaseVestingFundsEvent', 'CreateVestingStreamEvent'],
+  )
+  // Without the token there is no line.
+  assert.equal(
+    tailEntries({ ...module, streams: [] }, [release], () => 0).length,
+    0,
+  )
+
+  const paid: TailAccount = { ...user, vesting: [MODULE] }
+  assert.deepEqual(tailFilters(paid)[3], {
+    address: [MODULE],
+    topics: release.topics.slice(0, 1),
+  })
+  const [received] = tailEntries(paid, [release], () => 0, {
+    [`${MODULE.toLowerCase()}-2`]: TOKEN,
+  })
+  assert.equal(received.event.type, 'ReceiveVestedFundsEvent')
+  assert.deepEqual(
+    received.event.type === 'ReceiveVestedFundsEvent' && {
+      module: received.event.vestingModule,
+      balancesArray: received.event.balancesArray,
+    },
+    { module: MODULE, balancesArray },
   )
 })
