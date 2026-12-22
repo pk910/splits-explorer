@@ -16,6 +16,7 @@ import {
   passThroughWalletAbi,
   splitMainPolygonAbi,
   splitV2ABI,
+  swapperAbi,
   vestingAbi,
   warehouseAbi,
   waterfallAbi,
@@ -59,10 +60,14 @@ export type TailAccount = {
   token?: IAddress
   // A vesting module: the token of each of its streams.
   streams?: { id: number; token: IAddress }[]
-  // A vesting module: whom it pays.
+  // A vesting module or a swapper: whom it pays.
   beneficiary?: IAddress
   // The vesting modules that pay the account.
   vesting?: IAddress[]
+  // A swapper: whom it pays and in which token.
+  tokenToBeneficiary?: IAddress
+  // A pass-through wallet: where it passes its funds on to.
+  passThroughAccount?: IAddress
 }
 
 // The vesting modules of one account that are asked about; an account paid
@@ -81,6 +86,14 @@ const payingModules = (account: TailAccount): IAddress[] =>
 
 // The token of each vesting stream, by module and stream id.
 export type StreamTokens = { [stream: string]: IAddress }
+
+// What the events need that neither the account nor the logs tell.
+export type TailFacts = {
+  streamTokens?: StreamTokens
+  // The distributor's fee of splits, in millionths, by lower-cased address.
+  distributorFees?: { [split: string]: number }
+}
+const FEE_SCALE = 1_000_000n
 const streamKey = (module: IAddress, id: bigint | number): string =>
   `${module.toLowerCase()}-${id}`
 
@@ -147,6 +160,7 @@ const ownFilters = (account: TailAccount): LogFilter[] => {
     case 'passThroughWallet':
     case 'waterfall':
     case 'vesting':
+    case 'swapper':
       return [{ address: account.address }]
     default:
       return []
@@ -159,6 +173,7 @@ const abiOf = (account: TailAccount, emitter: IAddress): Abi | undefined => {
     if (account.type === 'passThroughWallet') return passThroughWalletAbi as Abi
     if (account.type === 'waterfall') return waterfallAbi as Abi
     if (account.type === 'vesting') return vestingAbi as Abi
+    if (account.type === 'swapper') return swapperAbi as Abi
     return undefined
   }
   if (payingModules(account).includes(emitter)) return vestingAbi as Abi
@@ -186,6 +201,40 @@ const recipientChange = (account: TailAccount, next: IAddress[]) => {
 
 type Decoded = { eventName: string; args: Record<string, unknown> }
 
+// The swaps of one trade with a swapper: one per token the swapper gave,
+// each with what the beneficiary got for it. What the trader paid beyond
+// the price counts as the beneficiary's token given for itself.
+const swapsOf = (args: Record<string, unknown>): EventBody[] => {
+  const outputToken = getAddress(args.tokenToBeneficiary as string)
+  const recipient = getAddress(args.beneficiary as string)
+  const quotes = args.quoteParams as {
+    quotePair: { base: string }
+    baseAmount: bigint
+  }[]
+  const amounts = args.amountsToBeneficiary as bigint[]
+  const excess = args.excessToBeneficiary as bigint
+  const swaps = new Map<string, { input: bigint; output: bigint }>()
+  const add = (token: IAddress, input: bigint, output: bigint) => {
+    const swap = swaps.get(token) ?? { input: 0n, output: 0n }
+    swaps.set(token, {
+      input: swap.input + input,
+      output: swap.output + output,
+    })
+  }
+  quotes.forEach((quote, i) =>
+    add(getAddress(quote.quotePair.base), quote.baseAmount, amounts[i] ?? 0n),
+  )
+  if (excess > 0n) add(outputToken, excess, excess)
+  return [...swaps].map(([inputToken, { input, output }]) => ({
+    type: 'SwapFundsEvent',
+    inputToken: inputToken as IAddress,
+    inputAmount: input,
+    outputToken,
+    outputAmount: output,
+    recipient,
+  }))
+}
+
 // The part of an event that depends on what happened; the caller adds
 // where and when.
 type EventBody = IAccountEvent extends infer E
@@ -198,8 +247,8 @@ const bodyOf = (
   account: TailAccount,
   emitter: IAddress,
   { eventName, args }: Decoded,
-  streamTokens: StreamTokens,
-): EventBody | undefined => {
+  { streamTokens = {}, distributorFees = {} }: TailFacts,
+): EventBody | EventBody[] | undefined => {
   const address = (name: string) => getAddress(args[name] as string)
   const isOwn = (name: string) => address(name) === account.address
   const isSelf = emitter === account.address
@@ -253,6 +302,24 @@ const bodyOf = (
         split: address('split'),
         fromUser: address('previousController'),
       }
+    // What the account earned by distributing a split.
+    if (
+      (eventName === 'DistributeETH' || eventName === 'DistributeERC20') &&
+      isOwn('distributorAddress')
+    ) {
+      const fee = distributorFees[address('split').toLowerCase()]
+      if (!fee) return undefined
+      return {
+        type: 'DistributeDistributionEvent',
+        split: address('split'),
+        splitType: 'split',
+        token:
+          eventName === 'DistributeETH'
+            ? (ADDRESS_ZERO as IAddress)
+            : address('token'),
+        amount: ((args.amount as bigint) * BigInt(fee)) / FEE_SCALE,
+      }
+    }
     return undefined
   }
 
@@ -342,6 +409,42 @@ const bodyOf = (
         action: address('newOwner') === ADDRESS_ZERO ? 'immutable' : 'transfer',
         fromUser: address('oldOwner'),
         toUser: address('newOwner'),
+      }
+    return undefined
+  }
+
+  if (
+    account.type === 'passThroughWallet' &&
+    eventName === 'SetPassThrough' &&
+    account.passThroughAccount
+  )
+    return {
+      type: 'UpdatePassThroughAccountEvent',
+      oldPassThroughAccount: account.passThroughAccount,
+      newPassThroughAccount: address('passThrough'),
+    }
+
+  if (account.type === 'waterfall' && eventName === 'RecoverNonWaterfallFunds')
+    return {
+      type: 'RecoverNonWaterfallFundsEvent',
+      token: address('nonWaterfallToken'),
+      amount: args.amount as bigint,
+      receiver: address('recipient'),
+    }
+
+  if (account.type === 'swapper') {
+    if (eventName === 'Flash') return swapsOf(args)
+    if (eventName === 'SetBeneficiary' && account.beneficiary)
+      return {
+        type: 'UpdateSwapperBeneficiaryEvent',
+        oldBeneficiary: account.beneficiary,
+        newBeneficiary: address('beneficiary'),
+      }
+    if (eventName === 'SetTokenToBeneficiary' && account.tokenToBeneficiary)
+      return {
+        type: 'UpdateSwapperTokenEvent',
+        oldToken: account.tokenToBeneficiary,
+        newToken: address('tokenToBeneficiary'),
       }
     return undefined
   }
@@ -458,25 +561,66 @@ export const readStreamTokens = async (
   return Object.fromEntries(read)
 }
 
+// The splits that the logs show the account distributing: what it earned
+// by that depends on the split's fee.
+export const distributedSplits = (
+  account: TailAccount,
+  logs: TailLog[],
+): IAddress[] => {
+  if (account.type !== 'user') return []
+  const splits = logs.flatMap((log) => {
+    if (log.removed || abiOf(account, getAddress(log.address)) === undefined)
+      return []
+    try {
+      const { eventName, args } = decodeEventLog({
+        abi: splitMainPolygonAbi,
+        data: log.data,
+        topics: log.topics as [Hex, ...Hex[]],
+      })
+      return (eventName === 'DistributeETH' ||
+        eventName === 'DistributeERC20') &&
+        getAddress(args.distributorAddress) === account.address
+        ? [getAddress(args.split)]
+        : []
+    } catch {
+      return []
+    }
+  })
+  return [...new Set(splits)]
+}
+
 // A log and the event the activity list shows for it.
 export type TailEntry = { log: TailLog; event: IAccountEvent }
 
-// The key of an event that tells whether two lines are the same one.
+// The key of an event that tells whether two lines are the same one. One
+// trade with a swapper gives a line per token the swapper gave.
 export const eventKey = (event: {
   transaction: string
   logIndex: number
-}): string => `${event.transaction.toLowerCase()}-${event.logIndex}`
+  type?: string
+  inputToken?: string
+}): string =>
+  `${event.transaction.toLowerCase()}-${event.logIndex}${
+    event.type === 'SwapFundsEvent' && event.inputToken
+      ? `-${event.inputToken.toLowerCase()}`
+      : ''
+  }`
 
 // The events of the logs that the account's activity list shows, newest
-// first. `timeOf` gives the time of a block; `streamTokens` the token of
-// the vesting streams that neither the account nor the logs tell.
+// first. `timeOf` gives the time of a block.
 export const tailEntries = (
   account: TailAccount,
   logs: TailLog[],
   timeOf: (block: number) => number,
-  streamTokens: StreamTokens = {},
+  facts: TailFacts = {},
 ): TailEntry[] => {
-  const tokens = { ...streamTokens, ...knownStreamTokens(account, logs) }
+  const known: TailFacts = {
+    ...facts,
+    streamTokens: {
+      ...facts.streamTokens,
+      ...knownStreamTokens(account, logs),
+    },
+  }
   const entries = logs.flatMap((log): TailEntry[] => {
     if (log.removed) return []
     const emitter = getAddress(log.address)
@@ -493,17 +637,18 @@ export const tailEntries = (
       // An event of the contract that the list does not know.
       return []
     }
-    const body = bodyOf(account, emitter, decoded, tokens)
-    if (!body) return []
-    const event = {
-      ...body,
-      chainId: account.chainId,
-      timestamp: timeOf(Number(log.blockNumber)),
-      account: account.address,
-      transaction: log.transactionHash,
-      logIndex: Number(log.logIndex),
-    } as IAccountEvent
-    return [{ log, event }]
+    const bodies = bodyOf(account, emitter, decoded, known) ?? []
+    return [bodies].flat().map((body) => ({
+      log,
+      event: {
+        ...body,
+        chainId: account.chainId,
+        timestamp: timeOf(Number(log.blockNumber)),
+        account: account.address,
+        transaction: log.transactionHash,
+        logIndex: Number(log.logIndex),
+      } as IAccountEvent,
+    }))
   })
   const seen = new Set<string>()
   return entries

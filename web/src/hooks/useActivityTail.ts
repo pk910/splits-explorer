@@ -4,7 +4,7 @@ import { useStore } from 'react-redux'
 import { Log } from 'viem'
 import { useConnectorClient } from 'wagmi'
 
-import { loadStatus } from '~/data'
+import { loadAccountPreview, loadStatus } from '~/data'
 import {
   ChainHead,
   TAIL_MAX_BLOCKS,
@@ -12,6 +12,7 @@ import {
   TailClient,
   TailEntry,
   blockTimes,
+  distributedSplits,
   eventKey,
   readHead,
   readStreamTokens,
@@ -87,6 +88,23 @@ const tailAccountOf = (
         id: streamId,
         token,
       })),
+    }
+  if (account.type === 'swapper')
+    return {
+      chainId,
+      address,
+      type,
+      beneficiary: account.beneficiary,
+      tokenToBeneficiary: account.tokenToBeneficiary,
+      vesting,
+    }
+  if (account.type === 'passThroughWallet')
+    return {
+      chainId,
+      address,
+      type,
+      passThroughAccount: account.passThroughAccount,
+      vesting,
     }
   return { chainId, address, type, vesting }
 }
@@ -175,14 +193,28 @@ export const useActivityTail = (
           head.block,
         )
         const streamTokens = await readStreamTokens(client, tailAccount, logs)
+        // The fee of a split the account distributed is in the split's
+        // stored file.
+        const distributorFees = Object.fromEntries(
+          await Promise.all(
+            distributedSplits(tailAccount, logs).map(async (split) => {
+              const stored = await loadAccountPreview(
+                split,
+                tailAccount.chainId,
+              )
+              return [
+                split.toLowerCase(),
+                stored?.type === 'split' ? stored.distributorFee : 0,
+              ] as const
+            }),
+          ),
+        )
         if (progress.current.key !== key) return
         state.lastBlock = head.block
-        const read = tailEntries(
-          tailAccount,
-          logs,
-          blockTimes(known, head),
+        const read = tailEntries(tailAccount, logs, blockTimes(known, head), {
           streamTokens,
-        )
+          distributorFees,
+        })
         if (read.length > 0)
           setEntries((shown) => {
             const keys = new Set(shown.map(({ event }) => eventKey(event)))
@@ -293,7 +325,7 @@ export const useActivityTail = (
       logs.forEach((log) => handlers.handleWaterfallFunds(log))
     } else if (type === 'vesting') {
       handlers.handleVestingReleaseFunds(logs)
-    } else if (type !== 'passThroughWallet') {
+    } else if (type !== 'passThroughWallet' && type !== 'swapper') {
       handlers.handleDistributeTokenV2(logs, chainId)
     }
     pending.forEach((entry) => {
