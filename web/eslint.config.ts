@@ -111,7 +111,7 @@ export default defineConfig([
   {
     // The data layer reads files one after the other and stops early.
     // Loops are the plain way to write that.
-    files: ['src/data/**/*.ts', 'src/**/*.test.ts'],
+    files: ['src/data/**/*.ts', 'src/utils/prices.ts', 'src/**/*.test.ts'],
     rules: { 'no-loops/no-loops': 0 },
   },
   {
