@@ -66,20 +66,26 @@ func Apply(ctx context.Context, st store.Store, file *ledger.Output) error {
 	return nil
 }
 
-// applyGroups splits the files of a batch into groups that may be applied
-// concurrently; the files of one group are applied one after the other, in
-// the order of the batch. The result holds indexes into the files.
+// applyStages splits the files of a batch into stages: the files of one
+// stage are applied concurrently, the stages one after the other. The result
+// holds indexes into the files.
 //
 // Files of different keys are independent: each entry replaces its own file.
 // But a file and the files below its key belong together: a head
 // (v1/{chain}/a/{addr}) says how many numbered files (.../e/3, .../m/0)
-// there are, and a feed how many chunks. Their producers list the numbered
-// files before the file that counts them; keeping that order means a
-// browser never reads a head that names a file which is not there yet.
+// there are, an activity index names the chunks, and a feed says how many
+// chunks it has. Their producers list the files that are counted before the
+// file that counts them, kind by kind; keeping that order means a browser
+// never reads a head that names a file which is not there yet.
 //
-// So the group of a file is the shortest key of the batch that is its own
-// key or a parent of it (a prefix that ends where a "/" follows).
-func applyGroups(batch []ledger.Output) [][]int {
+// So the files are grouped by the shortest key of the batch that is their
+// own key or a parent of it (a prefix that ends where a "/" follows). Within
+// a group, the files of one kind that follow each other do not refer to each
+// other and share a stage; a file of another kind starts the group's next
+// stage. An account that takes thousands of event details in one batch thus
+// has them written side by side, and its head after all of them. A key that
+// occurs twice is applied in the order of the batch.
+func applyStages(batch []ledger.Output) [][]int {
 	keys := make(map[string]struct{}, len(batch))
 	for i := range batch {
 		keys[batch[i].Key] = struct{}{}
@@ -99,48 +105,69 @@ func applyGroups(batch []ledger.Output) [][]int {
 		return key
 	}
 
-	position := make(map[string]int, len(batch))
-	groups := make([][]int, 0, len(batch))
+	type progress struct {
+		kind  files.Kind
+		stage int
+	}
+
+	groups := make(map[string]*progress, len(batch))
+	written := make(map[string]int, len(batch))
+	stages := make([][]int, 0, 8)
 
 	for i := range batch {
-		name := root(batch[i].Key)
+		file := &batch[i]
+		name := root(file.Key)
 
-		at, ok := position[name]
+		group, ok := groups[name]
 		if !ok {
-			at = len(groups)
-			position[name] = at
-			groups = append(groups, make([]int, 0, 1))
+			group = &progress{kind: file.Kind}
+			groups[name] = group
 		}
 
-		groups[at] = append(groups[at], i)
+		if previous, twice := written[file.Key]; twice || group.kind != file.Kind {
+			group.stage = max(group.stage, previous) + 1
+			group.kind = file.Kind
+		}
+
+		written[file.Key] = group.stage
+
+		for len(stages) <= group.stage {
+			stages = append(stages, make([]int, 0, 1))
+		}
+
+		stages[group.stage] = append(stages[group.stage], i)
 	}
 
-	return groups
+	return stages
 }
 
-// applyAll applies every file of the batch, up to concurrency groups at a
-// time (see applyGroups).
+// applyAll applies every file of the batch, up to concurrency files at a
+// time (see applyStages).
 func applyAll(ctx context.Context, st store.Store, b *Batch, concurrency int) error {
-	group, groupCtx := errgroup.WithContext(ctx)
-	group.SetLimit(concurrency)
+	for _, stage := range applyStages(b.Files) {
+		group, groupCtx := errgroup.WithContext(ctx)
+		group.SetLimit(concurrency)
 
-	for _, members := range applyGroups(b.Files) {
-		group.Go(func() error {
-			for _, index := range members {
-				if err := groupCtx.Err(); err != nil {
-					return err
-				}
-
-				if err := Apply(groupCtx, st, &b.Files[index]); err != nil {
-					return err
-				}
+		for _, index := range stage {
+			if groupCtx.Err() != nil {
+				break
 			}
 
-			return nil
-		})
+			group.Go(func() error {
+				return Apply(groupCtx, st, &b.Files[index])
+			})
+		}
+
+		if err := group.Wait(); err != nil {
+			return err
+		}
+
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
 
-	return group.Wait()
+	return nil
 }
 
 // WriteCursor stores the cursor of a chain. A range of blocks without
