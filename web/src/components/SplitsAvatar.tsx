@@ -1,10 +1,11 @@
-import React from 'react'
+import React, { useContext } from 'react'
 
 import { mainnet } from 'viem/chains'
 import { normalize } from 'viem/ens'
 import { useEnsAvatar } from 'wagmi'
 
 import Avatar from '~/components/Avatar'
+import { KnownAccountTypesContext } from '~/components/knownAccountTypes'
 import { SupportedChainId } from '~/constants/chains'
 import { useAppSelector } from '~/hooks/redux'
 import { hasENSDomain } from '~/hooks/useENS'
@@ -49,8 +50,12 @@ const SplitsAvatar = ({
   const account = useAppSelector((state) =>
     chainId ? selectAccount(state, address, chainId) : undefined,
   )
+  const recordedType = useContext(KnownAccountTypesContext)[
+    address.toLowerCase()
+  ]
   // use the first non-null account type
-  const accountType = account?.type ?? accounts[0]?.type ?? fallbackType
+  const accountType =
+    recordedType ?? account?.type ?? accounts[0]?.type ?? fallbackType
 
   return (
     <div className={className}>

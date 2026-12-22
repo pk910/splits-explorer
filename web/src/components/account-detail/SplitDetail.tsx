@@ -2,6 +2,7 @@ import React, { useMemo } from 'react'
 
 import AccountHistory from '~/components/account-detail/account-history/AccountHistory'
 import SplitDetailView from '~/components/contract-detail/SplitDetailView'
+import { KnownAccountTypesContext } from '~/components/knownAccountTypes'
 import { useAppSelector } from '~/hooks/redux'
 import { selectAccount, selectWeb3ConnectedAddress } from '~/store/splitsSlice'
 import styles from '~/styles/components/account-detail/SplitDetail.module.scss'
@@ -39,13 +40,28 @@ const SplitDetail = ({ account }: { account: IAccount }): JSX.Element => {
     [split.address, split.chainId, split.recipients, split.recipientEarnings],
   )
 
+  // What each recipient is, for the icons in the list.
+  const recipientTypes = useMemo(
+    () =>
+      split.recipients.reduce(
+        (types, { address, type }) => {
+          if (type) types[address.toLowerCase()] = type
+          return types
+        },
+        {} as { [address: string]: IAccountType['type'] },
+      ),
+    [split.recipients],
+  )
+
   return (
     <div className={styles.wrap}>
-      <SplitDetailView
-        split={split}
-        viewingAsAddress={connectedAddress}
-        recipientAccounts={recipientAccounts}
-      />
+      <KnownAccountTypesContext.Provider value={recipientTypes}>
+        <SplitDetailView
+          split={split}
+          viewingAsAddress={connectedAddress}
+          recipientAccounts={recipientAccounts}
+        />
+      </KnownAccountTypesContext.Provider>
 
       <div className={styles.feed}>
         <AccountHistory account={account} />

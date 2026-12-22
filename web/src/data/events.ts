@@ -11,13 +11,20 @@ import {
   toHash,
 } from '~/data/convert'
 import {
+  AccountType,
   Detail,
   EventKind,
   Line,
   Variant,
 } from '~/data/records/splits/v1/files_pb'
 import { ActivityLine } from '~/data/types'
-import { IAccountEvent, IAddress, IBalance, SplitType } from '~/types'
+import {
+  IAccountEvent,
+  IAccountType,
+  IAddress,
+  IBalance,
+  SplitType,
+} from '~/types'
 
 // Whose log a line stands in.
 export type LogOwner = {
@@ -27,6 +34,33 @@ export type LogOwner = {
   // The recipients of a waterfall's tranches. They never change, so the
   // module's own file names them for the line of its creation.
   trancheRecipients?: IAddress[]
+}
+
+// What the log, the line and its detail say the addresses they name are.
+const accountTypesOf = (
+  owner: LogOwner,
+  line: Line,
+  detail?: Detail,
+): { [address: string]: IAccountType['type'] } => {
+  const types: { [address: string]: IAccountType['type'] } = {}
+  if (owner.type)
+    types[owner.address.toLowerCase()] = owner.type as IAccountType['type']
+  const add = (address: Uint8Array, type: AccountType) => {
+    const known = toAccountType(type)
+    if (known && address.length > 0)
+      types[toAddress(address).toLowerCase()] = known
+  }
+  add(line.contract, line.contractType)
+  add(line.party, line.partyType)
+  if (detail?.body.case === 'distribution')
+    detail.body.value.payments.forEach((payment) =>
+      add(payment.recipient, payment.recipientType),
+    )
+  if (detail?.body.case === 'splitChange')
+    [...detail.body.value.added, ...detail.body.value.removed].forEach(
+      (entry) => add(entry.address, entry.type),
+    )
+  return types
 }
 
 // The warehouse keeps the chain's own currency under an address of its
@@ -59,6 +93,7 @@ export const eventOfLine = (
     account: owner.address,
     transaction: toHash(line.txHash),
     logIndex: line.logIndex,
+    accountTypes: accountTypesOf(owner, line, detail),
   }
   const amounts = line.amounts.map((entry) => tokens.amount(entry))
   const first = amounts[0] ?? { token: ADDRESS_ZERO as IAddress, amount: 0n }

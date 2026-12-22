@@ -251,6 +251,9 @@ type IBaseEventData = {
   account: IAddress
   transaction: string
   logIndex: number
+  // What the addresses named by the event are, as recorded with it, by
+  // lower-cased address.
+  accountTypes?: { [address: string]: IAccountType['type'] }
 }
 
 export type IRecieveDistributionEvent = IBaseEventData & {

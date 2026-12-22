@@ -60,6 +60,7 @@ import {
   HistoryEventWaterfallRecipientAdded,
 } from '~/components/account-detail/account-history/Waterfall'
 import { ActivityDetailContext } from '~/components/account-detail/account-history/detail'
+import { KnownAccountTypesContext } from '~/components/knownAccountTypes'
 import Button from '~/components/ui/button'
 import { summaryNeedsDetail } from '~/data/events'
 import { forEachLimited } from '~/data/pool'
@@ -94,6 +95,9 @@ import { displayBigNumber } from '~/utils/display'
 import { captureException } from '~/utils/errors'
 import { getPercentFromBigNumbers } from '~/utils/numbers'
 import { displayUsd, displayUsdSuffix, displayUsdTotal } from '~/utils/pricing'
+
+const NO_TYPES = {}
+
 const FIRST_LINES = 100
 
 // How many detail files the CSV export reads at a time.
@@ -245,12 +249,15 @@ const HistoryLine = ({
   }, [isOnScreen, needsDetail, onOpen])
 
   const context = useMemo(() => ({ onOpen, isLoading }), [onOpen, isLoading])
+  const event = (detailed ?? line).event
 
   return (
     <ActivityDetailContext.Provider value={context}>
-      <div ref={row}>
-        <HistoryItem event={(detailed ?? line).event} index={index} />
-      </div>
+      <KnownAccountTypesContext.Provider value={event.accountTypes ?? NO_TYPES}>
+        <div ref={row}>
+          <HistoryItem event={event} index={index} />
+        </div>
+      </KnownAccountTypesContext.Provider>
     </ActivityDetailContext.Provider>
   )
 }

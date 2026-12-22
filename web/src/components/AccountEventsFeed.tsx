@@ -13,6 +13,7 @@ import { ActivityItemSkeleton } from '~/components/Skeleton'
 import SplitsAvatar from '~/components/SplitsAvatar'
 import Token from '~/components/Token'
 import Tooltip from '~/components/Tooltip'
+import { KnownAccountTypesContext } from '~/components/knownAccountTypes'
 import { SupportedChainId } from '~/constants/chains'
 import useAccountEvents, {
   AccountEventFilters,
@@ -61,11 +62,16 @@ const FeedRow = ({
 }: {
   event: IAccountEvent
   renderEvent: (event: IAccountEvent) => JSX.Element
-}): JSX.Element => (
-  <div className="h-[90px] overflow-hidden">
-    {renderEvent(useFeedEvent(event))}
-  </div>
-)
+}): JSX.Element => {
+  const shown = useFeedEvent(event)
+  return (
+    <KnownAccountTypesContext.Provider value={shown.accountTypes ?? NO_TYPES}>
+      <div className="h-[90px] overflow-hidden">{renderEvent(shown)}</div>
+    </KnownAccountTypesContext.Provider>
+  )
+}
+
+const NO_TYPES = {}
 
 export const EventTime = ({ event }: { event: IAccountEvent }) => {
   const date = new Date(event.timestamp * 1000)
