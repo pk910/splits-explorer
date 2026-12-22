@@ -398,7 +398,7 @@ func newFixture(t *testing.T) *fixture {
 	logger.SetLevel(logrus.PanicLevel)
 
 	client, err := rpc.NewClient(logger, &rpc.Config{
-		Endpoints:         []rpc.Endpoint{rpc.Endpoint(server.URL())},
+		Endpoints:         rpc.Single(server.URL()),
 		RequestsPerSecond: -1,
 		MaxAttempts:       2,
 	})

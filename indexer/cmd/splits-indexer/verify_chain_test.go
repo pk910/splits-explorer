@@ -140,7 +140,7 @@ func TestVerifyChainCommand(t *testing.T) {
 			node := verifyChainNode(t, test.chainHash)
 
 			configPath := writeFile(t, "c.yaml", "store:\n  type: fs\n  path: "+dir+
-				"\nchains:\n  xdai:\n    rpc: [\""+node.URL()+"\"]\n    requestsPerSecond: -1\n")
+				"\nchains:\n  xdai:\n    rpc: [{ url: \""+node.URL()+"\" }]\n    requestsPerSecond: -1\n")
 
 			out, err := runVerifyChain(t, "--config", configPath, "--chain", "xdai", "--seed", "3")
 
@@ -171,11 +171,11 @@ func TestVerifyChainCommandArguments(t *testing.T) {
 	node := verifyChainNode(t, hash)
 
 	configPath := writeFile(t, "c.yaml", "store:\n  type: fs\n  path: "+dir+
-		"\nchains:\n  xdai:\n    rpc: [\""+node.URL()+"\"]\n")
+		"\nchains:\n  xdai:\n    rpc: [{ url: \""+node.URL()+"\" }]\n")
 
 	// The same node configured for bsc: its chain id does not match.
 	bscPath := writeFile(t, "c.yaml", "store:\n  type: fs\n  path: "+dir+
-		"\nchains:\n  bsc:\n    rpc: [\""+node.URL()+"\"]\n")
+		"\nchains:\n  bsc:\n    rpc: [{ url: \""+node.URL()+"\" }]\n")
 
 	tests := []struct {
 		name string

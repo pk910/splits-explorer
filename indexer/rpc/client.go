@@ -65,6 +65,8 @@ type Call struct {
 	Err error
 	// null is set when the node answered with a JSON null result.
 	null bool
+	// by is the endpoint that answered.
+	by *endpoint
 }
 
 const (
@@ -100,9 +102,18 @@ const (
 
 // endpoint is one node with its own rate limit and health.
 type endpoint struct {
-	index   int
-	url     string
-	limiter *limiter
+	// index is the endpoint's position in the configuration.
+	index    int
+	url      string
+	priority int
+	weight   int
+	limiter  *limiter
+
+	// turn is the endpoint's standing in the weighted rotation of its
+	// priority; the client's turns mutex guards it.
+	turn int
+	// height is the highest block the endpoint is known to have.
+	height atomic.Uint64
 
 	mu sync.Mutex
 	// failures counts consecutive failures; until is when the endpoint may
@@ -126,6 +137,16 @@ type endpoint struct {
 	logTooWide uint64
 
 	counted counters
+}
+
+// saw takes in that the endpoint has a block.
+func (e *endpoint) saw(block uint64) {
+	for {
+		known := e.height.Load()
+		if block <= known || e.height.CompareAndSwap(known, block) {
+			return
+		}
+	}
 }
 
 // takesLogs reports whether the endpoint is asked for a log query over
@@ -266,6 +287,8 @@ type client struct {
 	cfg       Config
 	http      *http.Client
 	endpoints []*endpoint
+	// turns guards the turn of every endpoint.
+	turns sync.Mutex
 	// coolDown is coolDownBase and patience logPatience; tests shorten them.
 	coolDown time.Duration
 	patience time.Duration
@@ -310,11 +333,19 @@ func NewClient(log logrus.FieldLogger, cfg *Config) (Client, error) {
 
 	for i, configured := range resolved.Endpoints {
 		created.endpoints = append(created.endpoints, &endpoint{
-			index:   i,
-			url:     configured.URL(),
-			limiter: newLimiter(resolved.RequestsPerSecond),
+			index:    i,
+			url:      configured.URL.URL(),
+			priority: configured.Priority,
+			weight:   configured.Weight,
+			limiter:  newLimiter(resolved.RequestsPerSecond),
 		})
 	}
+
+	// Better priorities first; every list of endpoints below keeps that
+	// order.
+	sort.SliceStable(created.endpoints, func(i, j int) bool {
+		return created.endpoints[i].priority < created.endpoints[j].priority
+	})
 
 	return created, nil
 }
@@ -334,6 +365,9 @@ func (c *client) Stop() error {
 	for _, stats := range c.EndpointStats() {
 		c.log.WithFields(logrus.Fields{
 			"endpoint":      stats.Index,
+			"priority":      stats.Priority,
+			"weight":        stats.Weight,
+			"behind":        stats.Behind,
 			"requests":      stats.Requests,
 			"calls":         stats.Calls,
 			"logQueries":    stats.LogQueries,
@@ -445,7 +479,73 @@ func (c *client) putAside(target *endpoint, err error, calls []*Call, attempt in
 	}).WithError(err).Warn("rpc endpoint failed")
 }
 
-// candidates lists the endpoints to try now, preferred first, without
+// byPriority cuts a list of endpoints into its priorities, best first.
+func byPriority(targets []*endpoint) [][]*endpoint {
+	groups := make([][]*endpoint, 0, 2)
+
+	for start := 0; start < len(targets); {
+		end := start + 1
+		for end < len(targets) && targets[end].priority == targets[start].priority {
+			end++
+		}
+
+		groups = append(groups, targets[start:end])
+		start = end
+	}
+
+	return groups
+}
+
+// inTurn orders endpoints for one request: the better priority first, and
+// within a priority the endpoint whose turn it is, then the others. The
+// turns go round by weight, interleaved: of two endpoints with weights 3
+// and 1 the first is ahead three times out of four, never three times in a
+// row more often than that takes. Endpoints that are not in the list take
+// no turn, so those that are share the requests by their weights.
+func (c *client) inTurn(targets []*endpoint) []*endpoint {
+	c.turns.Lock()
+	defer c.turns.Unlock()
+
+	out := make([]*endpoint, 0, len(targets))
+
+	for _, group := range byPriority(targets) {
+		if len(group) == 1 {
+			out = append(out, group[0])
+
+			continue
+		}
+
+		total := 0
+		first := group[0]
+
+		for _, target := range group {
+			target.turn += target.weight
+			total += target.weight
+
+			if target.turn > first.turn {
+				first = target
+			}
+		}
+
+		first.turn -= total
+
+		rest := make([]*endpoint, 0, len(group)-1)
+
+		for _, target := range group {
+			if target != first {
+				rest = append(rest, target)
+			}
+		}
+
+		sort.SliceStable(rest, func(i, j int) bool { return rest[i].turn > rest[j].turn })
+
+		out = append(append(out, first), rest...)
+	}
+
+	return out
+}
+
+// candidates lists the endpoints to try now, in the order of inTurn, without
 // those that failed recently. If that leaves none, it returns the ones that
 // merely failed, or all of them if every endpoint is parked, and how long
 // to wait before the first may be used again, with a little extra so that
@@ -465,7 +565,7 @@ func (c *client) candidates() (targets []*endpoint, wait time.Duration) {
 	}
 
 	if len(usable) > 0 {
-		return usable, 0
+		return c.inTurn(usable), 0
 	}
 
 	if len(failed) == 0 {
@@ -507,118 +607,181 @@ func (c *client) logCandidates() []*endpoint {
 	return targets
 }
 
-// logs makes one eth_getLogs call over asked blocks. Each endpoint has its
-// own range limit: the call goes only to endpoints that take the range, a
-// refusal for the width narrows that endpoint alone and the next one is
-// asked, and endpoints that never refused a range come before those with a
-// known limit, wider before narrower.
+// logs makes one eth_getLogs call over asked blocks that end at block to.
 //
-// If no endpoint in reach takes the range, the outcome of the call is an
-// error matching ErrRangeTooLarge whose Accepted field is the widest range
-// one of them takes.
-func (c *client) logs(ctx context.Context, call *Call, asked uint64) error {
+// The call goes to the best priority that has an endpoint in reach. Each
+// endpoint has its own range limit: within the priority the call goes round
+// by weight among the endpoints that take the range, a refusal for the width
+// narrows that endpoint alone, and if no endpoint of the priority takes the
+// range, the outcome of the call is an error matching ErrRangeTooLarge whose
+// Accepted field is the widest range one of them takes. A wide range is
+// thus never sent to a narrow endpoint twice, and a narrow endpoint takes
+// part as soon as the ranges asked for fit it.
+//
+// An endpoint is asked only if it has block to: one that lags behind the
+// endpoint that named the block would answer with the logs it has, and
+// nothing in its answer would tell. An endpoint that is not known to have
+// the block is asked for its block number first, and left out of this call
+// if it is behind.
+//
+// When every endpoint of a priority failed, the next priority is asked.
+func (c *client) logs(ctx context.Context, call *Call, asked, to uint64) error {
 	var (
 		last    error
 		refusal *Error
 	)
 
 	for attempt := 0; attempt < c.cfg.MaxAttempts; attempt++ {
-		targets := c.logCandidates()
-		able := make([]*endpoint, 0, len(targets))
+		refused, behind := false, false
 
-		var accepted uint64
+		for position, group := range byPriority(c.logCandidates()) {
+			able := make([]*endpoint, 0, len(group))
 
-		for _, target := range targets {
-			if target.takesLogs(asked) {
-				able = append(able, target)
+			var accepted uint64
 
-				continue
-			}
+			for _, target := range group {
+				if target.takesLogs(asked) {
+					able = append(able, target)
 
-			width, _ := target.logRange()
-			accepted = max(accepted, width)
-		}
-
-		if len(able) == 0 {
-			if refusal == nil {
-				refusal = NewRangeError(asked, 0)
-			}
-
-			refusal.Accepted = accepted
-			call.Err = refusal
-
-			return nil
-		}
-
-		now := time.Now()
-
-		sort.SliceStable(able, func(i, j int) bool {
-			readyI, readyJ := able[i].wait(now) == 0, able[j].wait(now) == 0
-			if readyI != readyJ {
-				return readyI
-			}
-
-			widthI, knownI := able[i].logRange()
-			widthJ, knownJ := able[j].logRange()
-
-			if knownI != knownJ {
-				return !knownI
-			}
-
-			return widthI > widthJ
-		})
-
-		refused := false
-
-		for _, target := range able {
-			if pause := min(target.wait(time.Now()), maxWait); pause > 0 {
-				if err := sleep(ctx, pause); err != nil {
-					return err
-				}
-			}
-
-			err := c.exchange(ctx, target, []*Call{call})
-			if err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
+					continue
 				}
 
-				last = err
-
-				c.putAside(target, err, []*Call{call}, attempt+1)
-
-				continue
+				width, _ := target.logRange()
+				accepted = max(accepted, width)
 			}
 
-			target.succeeded()
+			// A worse priority that does not take the range is no reason
+			// to narrow it while endpoints of a better one that do are in
+			// reach: they failed just now, and the next attempt waits for
+			// them.
+			if len(able) == 0 && position > 0 {
+				break
+			}
 
-			if !errors.As(call.Err, &refusal) || refusal.kind != kindRange {
-				if call.Err == nil {
-					target.logsAccepted(asked)
+			if len(able) == 0 {
+				if refusal == nil {
+					refusal = NewRangeError(asked, 0)
 				}
+
+				refusal.Accepted = accepted
+				call.Err = refusal
 
 				return nil
 			}
 
-			refused = true
+			// Those that can be asked now come before those that are still
+			// put aside; among each the turns decide.
+			now := time.Now()
+			ready := make([]*endpoint, 0, len(able))
+			waiting := make([]*endpoint, 0, len(able))
 
-			target.counted.rangeRefusals.Add(1)
+			for _, target := range able {
+				if target.wait(now) == 0 {
+					ready = append(ready, target)
+				} else {
+					waiting = append(waiting, target)
+				}
+			}
 
-			c.log.WithFields(logrus.Fields{
-				"endpoint": target.index,
-				"asked":    asked,
-				"width":    target.logsRefused(asked, refusal.RangeLimit),
-			}).WithError(refusal).Debug("rpc endpoint refused the block range of a log query")
+			for _, target := range append(c.inTurn(ready), waiting...) {
+				if pause := min(target.wait(time.Now()), maxWait); pause > 0 {
+					if err := sleep(ctx, pause); err != nil {
+						return err
+					}
+				}
+
+				has, err := c.reaches(ctx, target, to)
+				if err == nil && !has {
+					behind = true
+					last = &transportError{endpoint: target.index, reason: fmt.Sprintf(
+						"is behind: its newest block is %d, asked for logs up to block %d", target.height.Load(), to)}
+
+					target.counted.behind.Add(1)
+
+					continue
+				}
+
+				if err == nil {
+					err = c.exchange(ctx, target, []*Call{call})
+				}
+
+				if err != nil {
+					if ctx.Err() != nil {
+						return ctx.Err()
+					}
+
+					last = err
+
+					c.putAside(target, err, []*Call{call}, attempt+1)
+
+					continue
+				}
+
+				target.succeeded()
+
+				if !errors.As(call.Err, &refusal) || refusal.kind != kindRange {
+					if call.Err == nil {
+						target.logsAccepted(asked)
+					}
+
+					return nil
+				}
+
+				refused = true
+
+				target.counted.rangeRefusals.Add(1)
+
+				c.log.WithFields(logrus.Fields{
+					"endpoint": target.index,
+					"asked":    asked,
+					"width":    target.logsRefused(asked, refusal.RangeLimit),
+				}).WithError(refusal).Debug("rpc endpoint refused the block range of a log query")
+			}
+
+			// The endpoints that refused are out of the next round, which
+			// starts with the best priority again.
+			if refused {
+				break
+			}
 		}
 
-		// A round that ended in refusals is no failed attempt: the endpoints
-		// that refused are out of the next one.
-		if refused {
+		switch {
+		case refused:
+			// A round that ended in refusals is no failed attempt.
 			attempt--
+		case behind:
+			// Give the endpoints that lag a moment to catch up.
+			if err := sleep(ctx, c.coolDown); err != nil {
+				return err
+			}
 		}
 	}
 
 	return fmt.Errorf("%w: %s after %d attempts: %w", ErrUnavailable, call.Method, c.cfg.MaxAttempts, last)
+}
+
+// reaches tells whether an endpoint has a block. With one endpoint there is
+// nothing to compare: the block it was asked about is one it named itself.
+func (c *client) reaches(ctx context.Context, target *endpoint, block uint64) (bool, error) {
+	if len(c.endpoints) == 1 || target.height.Load() >= block {
+		return true, nil
+	}
+
+	var latest hexUint
+
+	probe := &Call{Method: "eth_blockNumber", Result: &latest}
+	if err := c.exchange(ctx, target, []*Call{probe}); err != nil {
+		return false, err
+	}
+
+	// A node that does not say where it stands is asked all the same.
+	if answered := probe.Err == nil && !probe.null; !answered {
+		return true, nil
+	}
+
+	target.saw(latest.value)
+
+	return latest.value >= block, nil
 }
 
 func sleep(ctx context.Context, pause time.Duration) error {
@@ -728,7 +891,7 @@ func (c *client) converse(ctx context.Context, target *endpoint, calls []*Call) 
 			continue
 		}
 
-		call.Err, call.null = nil, false
+		call.Err, call.null, call.by = nil, false, target
 
 		switch {
 		case failures[i] != nil:

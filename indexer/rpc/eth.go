@@ -347,6 +347,12 @@ func (c *client) block(ctx context.Context, reference string) (*Block, error) {
 		return nil, err
 	}
 
+	// The endpoint that named a block has it: log queries up to this block
+	// may go to it without asking where it stands.
+	if call.by != nil {
+		call.by.saw(block.Number)
+	}
+
 	return block, nil
 }
 
@@ -389,7 +395,7 @@ func (c *client) Logs(ctx context.Context, filter *LogFilter) ([]Log, error) {
 	logs := make([]Log, 0, 64)
 
 	call := &Call{Method: "eth_getLogs", Params: []any{filter.params()}, Result: &logs}
-	if err := c.logs(ctx, call, filter.ToBlock-filter.FromBlock+1); err != nil {
+	if err := c.logs(ctx, call, filter.ToBlock-filter.FromBlock+1, filter.ToBlock); err != nil {
 		return nil, err
 	}
 

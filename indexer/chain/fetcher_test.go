@@ -355,7 +355,9 @@ func TestFetchFailover(t *testing.T) {
 	logger.SetLevel(logrus.PanicLevel)
 
 	client, err := rpc.NewClient(logger, &rpc.Config{
-		Endpoints:         []rpc.Endpoint{rpc.Endpoint(broken.URL()), rpc.Endpoint(fix.server.URL())},
+		Endpoints: []rpc.EndpointConfig{
+			{URL: rpc.Endpoint(broken.URL())}, {URL: rpc.Endpoint(fix.server.URL()), Priority: 2},
+		},
 		RequestsPerSecond: -1,
 	})
 	require.NoError(t, err)
@@ -758,10 +760,10 @@ func TestChainSectionOfIndexerConfig(t *testing.T) {
 	require.NoError(t, yaml.Unmarshal([]byte(`
 chains:
   mainnet:
-    rpc: ["https://one.example.org/key", "https://two.example.org/key"]
+    rpc: [{ url: "https://one.example.org/key" }, { url: "https://two.example.org/key", priority: 2 }]
     requestsPerSecond: 10
     maxLogRange: 10000
-  base: { rpc: ["https://base.example.org/key"] }
+  base: { rpc: [{ url: "https://base.example.org/key" }] }
 `), &parsed))
 
 	mainnet := parsed.Chains["mainnet"]
@@ -773,7 +775,7 @@ chains:
 
 	base := parsed.Chains["base"]
 	require.NoError(t, base.RPC.Validate())
-	assert.Equal(t, "https://base.example.org/key", base.RPC.Endpoints[0].URL())
+	assert.Equal(t, "https://base.example.org/key", base.RPC.Endpoints[0].URL.URL())
 	assert.Zero(t, base.Fetcher.MaxLogRange)
 }
 

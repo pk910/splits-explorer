@@ -97,7 +97,7 @@ func measureEndpoint(t *testing.T, endpoint Endpoint) {
 
 	// Gentle: three calls per second, and a failure is reported, not retried.
 	client, err := NewClient(logger, &Config{
-		Endpoints: []Endpoint{endpoint}, RequestsPerSecond: 3, MaxAttempts: 1, Timeout: 60 * time.Second,
+		Endpoints: []EndpointConfig{{URL: endpoint}}, RequestsPerSecond: 3, MaxAttempts: 1, Timeout: 60 * time.Second,
 	})
 	require.NoError(t, err)
 

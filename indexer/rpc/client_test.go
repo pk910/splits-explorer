@@ -35,11 +35,17 @@ func testLogger() (logrus.FieldLogger, *bytes.Buffer) {
 	return logger, buffer
 }
 
+// allBlocks is a block height no test asks beyond.
+const allBlocks = 1 << 60
+
 func newTestClient(t *testing.T, cfg Config, servers ...*rpctest.Server) (Client, *bytes.Buffer) {
 	t.Helper()
 
-	for _, server := range servers {
-		cfg.Endpoints = append(cfg.Endpoints, Endpoint(server.URL()+"/v3/"+secret))
+	// Each server is a priority of its own, in the order given: the tests
+	// of failover name a first and a second endpoint.
+	for i, server := range servers {
+		cfg.Endpoints = append(cfg.Endpoints,
+			EndpointConfig{URL: Endpoint(server.URL() + "/v3/" + secret), Priority: i + 1})
 	}
 
 	if cfg.RequestsPerSecond == 0 {
@@ -54,6 +60,12 @@ func newTestClient(t *testing.T, cfg Config, servers ...*rpctest.Server) (Client
 
 	// Failed endpoints come back quickly in tests.
 	setCoolDown(created, testCoolDown)
+
+	// The endpoints are taken to have every block, so that no log query
+	// asks one where it stands; the tests of lagging endpoints undo this.
+	for i := range servers {
+		endpointOf(created, i).saw(allBlocks)
+	}
 
 	t.Cleanup(func() { require.NoError(t, created.Stop()) })
 
@@ -363,7 +375,7 @@ func TestRateLimit(t *testing.T) {
 
 func TestEndpointIsNeverPrinted(t *testing.T) {
 	url := "https://mainnet.example.org/v3/" + secret
-	cfg := Config{Endpoints: []Endpoint{Endpoint(url)}, MaxAttempts: 3}
+	cfg := Config{Endpoints: Single(url), MaxAttempts: 3}
 
 	asYAML, err := yaml.Marshal(cfg)
 	require.NoError(t, err)
@@ -373,40 +385,43 @@ func TestEndpointIsNeverPrinted(t *testing.T) {
 
 	for _, text := range []string{
 		fmt.Sprint(cfg), fmt.Sprintf("%v", cfg), fmt.Sprintf("%+v", cfg), fmt.Sprintf("%#v", cfg),
-		fmt.Sprintf("%s", cfg.Endpoints), fmt.Sprintf("%q", cfg.Endpoints[0]), fmt.Sprintf("%v", &cfg),
+		cfg.Endpoints[0].URL.String(), fmt.Sprintf("%q", cfg.Endpoints[0].URL), fmt.Sprint(cfg.Endpoints), fmt.Sprintf("%v", &cfg),
 		string(asYAML), string(asJSON),
 	} {
 		assert.NotContains(t, text, secret)
 		assert.NotContains(t, text, "example.org")
 	}
 
-	assert.Equal(t, url, cfg.Endpoints[0].URL())
+	assert.Equal(t, url, cfg.Endpoints[0].URL.URL())
 
 	var parsed Config
 	require.NoError(t, yaml.Unmarshal([]byte(
-		"rpc: [\""+url+"\", \"https://second.example.org\"]\nrequestsPerSecond: 5\n",
+		"rpc:\n  - { url: \""+url+"\" }\n  - { url: \"https://second.example.org\", priority: 2, weight: 3 }\n"+
+			"requestsPerSecond: 5\n",
 	), &parsed))
 	require.NoError(t, parsed.Validate())
 	require.Len(t, parsed.Endpoints, 2)
-	assert.Equal(t, url, parsed.Endpoints[0].URL())
+	assert.Equal(t, url, parsed.Endpoints[0].URL.URL())
+	assert.Equal(t, EndpointConfig{URL: "https://second.example.org", Priority: 2, Weight: 3}, parsed.Endpoints[1])
 	assert.InDelta(t, 5.0, parsed.RequestsPerSecond, 0)
 }
 
 func TestConfigValidate(t *testing.T) {
-	good := Endpoint("https://example.org/" + secret)
+	good := EndpointConfig{URL: Endpoint("https://example.org/" + secret)}
 
 	tests := []struct {
 		name string
 		cfg  Config
 		ok   bool
 	}{
-		{"ok", Config{Endpoints: []Endpoint{good}}, true},
-		{"http", Config{Endpoints: []Endpoint{"http://localhost:8545"}}, true},
+		{"ok", Config{Endpoints: []EndpointConfig{good}}, true},
+		{"http", Config{Endpoints: Single("http://localhost:8545")}, true},
 		{"none", Config{}, false},
-		{"no scheme", Config{Endpoints: []Endpoint{Endpoint("example.org/" + secret)}}, false},
-		{"websocket", Config{Endpoints: []Endpoint{Endpoint("wss://example.org/" + secret)}}, false},
-		{"garbage", Config{Endpoints: []Endpoint{good, Endpoint("://" + secret)}}, false},
-		{"negative attempts", Config{Endpoints: []Endpoint{good}, MaxAttempts: -1}, false},
+		{"no scheme", Config{Endpoints: Single("example.org/" + secret)}, false},
+		{"websocket", Config{Endpoints: Single("wss://example.org/" + secret)}, false},
+		{"garbage", Config{Endpoints: []EndpointConfig{good, {URL: Endpoint("://" + secret)}}}, false},
+		{"negative weight", Config{Endpoints: []EndpointConfig{{URL: good.URL, Weight: -1}}}, false},
+		{"negative attempts", Config{Endpoints: []EndpointConfig{good}, MaxAttempts: -1}, false},
 	}
 
 	for _, test := range tests {
@@ -568,7 +583,7 @@ func TestPartiallyAnsweredBatch(t *testing.T) {
 	// Two attempts are far fewer than the rounds needed: progress must
 	// start them over.
 	created, err := NewClient(logger, &Config{
-		Endpoints: []Endpoint{Endpoint(server.URL)}, RequestsPerSecond: -1, MaxAttempts: 2,
+		Endpoints: Single(server.URL), RequestsPerSecond: -1, MaxAttempts: 2,
 	})
 	require.NoError(t, err)
 	setCoolDown(created, testCoolDown)

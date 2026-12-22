@@ -42,7 +42,7 @@ func liveClient(t *testing.T, key string) rpc.Client {
 
 // liveEndpoints returns the endpoints of one entry of the endpoint file, or
 // skips the test if there is no file or no such entry.
-func liveEndpoints(t *testing.T, key string) []rpc.Endpoint {
+func liveEndpoints(t *testing.T, key string) []rpc.EndpointConfig {
 	t.Helper()
 
 	path := os.Getenv("SPX_RPC_ENV_FILE")
@@ -55,7 +55,7 @@ func liveEndpoints(t *testing.T, key string) []rpc.Endpoint {
 
 	defer func() { _ = file.Close() }()
 
-	endpoints := make([]rpc.Endpoint, 0, 4)
+	endpoints := make([]rpc.EndpointConfig, 0, 4)
 
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
@@ -64,11 +64,10 @@ func liveEndpoints(t *testing.T, key string) []rpc.Endpoint {
 			continue
 		}
 
-		for _, url := range strings.Split(value, ",") {
-			if url = strings.TrimSpace(url); url != "" {
-				endpoints = append(endpoints, rpc.Endpoint(url))
-			}
-		}
+		parsed, err := rpc.ParseEndpoints(value)
+		require.NoError(t, err)
+
+		endpoints = append(endpoints, parsed...)
 	}
 
 	require.NoError(t, scanner.Err())

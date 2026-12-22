@@ -17,7 +17,11 @@ store:
 # restarts to be of use; it may be deleted at any time.
 cacheDir: /var/lib/splits-indexer/cache
 cacheMaxBytes: 2147483648
-# RPC_<CHAIN>=url[,url] lines, for example RPC_MAINNET, RPC_ARBITRUM_ONE
+# One RPC_<CHAIN>=... line per chain, for example RPC_MAINNET, RPC_ARBITRUM_ONE:
+# priority groups separated by ";", endpoints of a group by ",", an optional
+# weight as "N*" in front of a URL. Requests go to the first group that has an
+# endpoint available and go round within it by weight.
+#   RPC_MAINNET=http://own-node:8545;2*https://one.example/key,https://two.example/key
 rpcEnvFile: /etc/splits-indexer/rpc.env
 chains:
   mainnet: { requestsPerSecond: 2 }

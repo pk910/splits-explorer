@@ -327,7 +327,7 @@ func (w *world) check(opts ChainOptions, contracts chain.Contracts) (*ChainRepor
 	log.SetOutput(io.Discard)
 
 	client, err := rpc.NewClient(log, &rpc.Config{
-		Endpoints: []rpc.Endpoint{rpc.Endpoint(server.URL())}, RequestsPerSecond: -1,
+		Endpoints: rpc.Single(server.URL()), RequestsPerSecond: -1,
 	})
 	require.NoError(w.t, err)
 	require.NoError(w.t, client.Start(context.Background()))

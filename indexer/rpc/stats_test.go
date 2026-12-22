@@ -40,8 +40,8 @@ func TestEndpointStatsCountRequestsAndCalls(t *testing.T) {
 
 	// Two batches (4 and 2 calls) and one log query, all on the preferred
 	// endpoint.
-	assert.Equal(t, EndpointStats{Index: 0, Requests: 3, Calls: 7, LogQueries: 1}, stats[0])
-	assert.Equal(t, EndpointStats{Index: 1}, stats[1])
+	assert.Equal(t, EndpointStats{Index: 0, Priority: 1, Weight: 1, Requests: 3, Calls: 7, LogQueries: 1}, stats[0])
+	assert.Equal(t, EndpointStats{Index: 1, Priority: 2, Weight: 1}, stats[1])
 }
 
 func TestEndpointStatsTellRateLimitsFromOtherFailures(t *testing.T) {
@@ -214,7 +214,10 @@ func TestStopLogsEndpointStatistics(t *testing.T) {
 	second := rpctest.NewServer(t, echo)
 
 	cfg := Config{
-		Endpoints:         []Endpoint{Endpoint(first.URL() + "/v3/" + secret), Endpoint(second.URL() + "/v3/" + secret)},
+		Endpoints: []EndpointConfig{
+			{URL: Endpoint(first.URL() + "/v3/" + secret)},
+			{URL: Endpoint(second.URL() + "/v3/" + secret), Priority: 2},
+		},
 		RequestsPerSecond: -1,
 	}
 

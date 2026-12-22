@@ -12,6 +12,8 @@ import (
 // by its position in the configuration; the URL is not part of it.
 type EndpointStats struct {
 	Index int
+	// Priority and Weight are the endpoint's place among the others.
+	Priority, Weight int
 	// Requests are the HTTP requests sent, Calls the JSON-RPC calls in
 	// them, LogQueries the requests that were an eth_getLogs call.
 	Requests, Calls, LogQueries int64
@@ -22,6 +24,9 @@ type EndpointStats struct {
 	// RangeRefusals are the eth_getLogs calls the endpoint refused for the
 	// width of their block range. They are answers, not failures.
 	RangeRefusals int64
+	// Behind counts the log queries that were not sent to the endpoint
+	// because it did not have the last block of their range yet.
+	Behind int64
 	// LogRange is the widest block range the endpoint is asked for in one
 	// eth_getLogs query; it means something only if LogRangeKnown is set,
 	// which is the case once the endpoint refused a range.
@@ -34,8 +39,8 @@ type EndpointStats struct {
 
 // StatsReader is implemented by the Client NewClient returns.
 type StatsReader interface {
-	// EndpointStats returns the statistics of every endpoint, in the order
-	// of the configuration.
+	// EndpointStats returns the statistics of every endpoint, better
+	// priorities first.
 	EndpointStats() []EndpointStats
 }
 
@@ -43,7 +48,7 @@ type StatsReader interface {
 type counters struct {
 	requests, calls, logQueries atomic.Int64
 	failures, rateLimited       atomic.Int64
-	rangeRefusals               atomic.Int64
+	rangeRefusals, behind       atomic.Int64
 }
 
 // sent counts a request that goes out.
@@ -74,6 +79,9 @@ func (c *client) EndpointStats() []EndpointStats {
 
 		out = append(out, EndpointStats{
 			Index:         target.index,
+			Priority:      target.priority,
+			Weight:        target.weight,
+			Behind:        target.counted.behind.Load(),
 			Requests:      target.counted.requests.Load(),
 			Calls:         target.counted.calls.Load(),
 			LogQueries:    target.counted.logQueries.Load(),

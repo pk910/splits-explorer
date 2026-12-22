@@ -144,7 +144,8 @@ var recordTargets = []recordTarget{
 	back("base", "PullSplit", "", baseResume, 1, sigSplitUpdated, "SplitDistributed(address,address,uint256)"),
 }
 
-// readEndpoints reads RPC_<CHAIN>=url[,url] lines.
+// readEndpoints reads the URLs of RPC_<CHAIN>=... lines: endpoints separated
+// by "," or ";", each with an optional weight as "N*" in front.
 func readEndpoints(path string) (map[string][]string, error) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -167,7 +168,11 @@ func readEndpoints(path string) (map[string][]string, error) {
 			continue
 		}
 
-		for _, endpoint := range strings.Split(value, ",") {
+		for _, endpoint := range strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == ';' }) {
+			if _, url, weighted := strings.Cut(endpoint, "*"); weighted {
+				endpoint = url
+			}
+
 			if endpoint = strings.TrimSpace(endpoint); endpoint != "" {
 				endpoints[strings.TrimSpace(key)] = append(endpoints[strings.TrimSpace(key)], endpoint)
 			}

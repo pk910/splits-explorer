@@ -127,7 +127,7 @@ cache directory, the RPC endpoints and the chains to follow:
 ```yaml
 store: { ... }                       # as for the import
 cacheDir: /var/lib/splits-indexer/cache
-rpcEnvFile: /etc/splits-indexer/rpc.env   # RPC_MAINNET=url[,url], RPC_BASE=..., one line per chain
+rpcEnvFile: /etc/splits-indexer/rpc.env   # RPC_MAINNET=..., RPC_BASE=..., one line per chain, see below
 chains:
   mainnet: { requestsPerSecond: 2 }
   base:    { requestsPerSecond: 2, pollInterval: 5m }   # this chain is asked less often
@@ -149,8 +149,23 @@ bin/splits-indexer run --config indexer.yaml
   the finalized block; a chain that is behind does not pause. It may be set per
   chain, for example a minute on an own node and longer on a plan with a daily
   quota.
-- Several endpoints per chain may be listed, the preferred one first. The block
-  range each endpoint accepts for log queries is learned per endpoint.
+- A chain may have several endpoints, with priorities and weights. A line of the
+  env file lists priority groups separated by `;`, the endpoints of a group
+  separated by `,`, and an optional weight as `N*` in front of a URL:
+
+  ```
+  RPC_MAINNET=http://own-node:8545;2*https://one.example/key,https://two.example/key
+  ```
+
+  A request goes to the first group that has an endpoint available; within the
+  group the requests go round by weight (here two of three to the first). An
+  endpoint that failed, is rate limited or said that its quota is used up is
+  not available for a while; the next group is used only while a whole group
+  is unavailable. In the YAML file the same is
+  `rpc: [{ url: ..., priority: 1, weight: 2 }, ...]`.
+- The block range each endpoint accepts for log queries is learned per
+  endpoint, and a log query goes only to endpoints that take its range and have
+  its last block.
 - `--chain <name>` restricts a run to some chains; `--until-block <chain>=<n>`
   stops a chain at a block.
 

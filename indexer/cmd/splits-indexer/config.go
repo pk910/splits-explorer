@@ -29,8 +29,9 @@ type Config struct {
 
 	// Chains are the chains to index, by their indexer name.
 	Chains map[string]*ChainConfig `yaml:"chains"`
-	// RPCEnvFile is a file of RPC_<CHAIN>=url[,url] lines, used for chains
-	// that list no endpoint here. Endpoint URLs carry keys, so they belong
+	// RPCEnvFile is a file of RPC_<CHAIN>=... lines, used for chains that
+	// list no endpoint here: priority groups separated by ";", endpoints of
+	// a group by ",", an optional weight as "N*" in front of a URL. Endpoint URLs carry keys, so they belong
 	// there or in the environment rather than in this file.
 	RPCEnvFile string `yaml:"rpcEnvFile"`
 
@@ -64,8 +65,9 @@ func rpcEnvName(chainName string) string {
 }
 
 // endpoints returns the endpoints of a chain: those in the configuration, or
-// else those in the env file or the environment.
-func (c *Config) endpoints(chainName string) ([]rpc.Endpoint, error) {
+// else those in the env file or the environment, in the form
+// rpc.ParseEndpoints reads.
+func (c *Config) endpoints(chainName string) ([]rpc.EndpointConfig, error) {
 	if entry := c.Chains[chainName]; entry != nil && len(entry.RPC.Endpoints) > 0 {
 		return entry.RPC.Endpoints, nil
 	}
@@ -83,12 +85,9 @@ func (c *Config) endpoints(chainName string) ([]rpc.Endpoint, error) {
 		}
 	}
 
-	out := make([]rpc.Endpoint, 0, 2)
-
-	for _, part := range strings.Split(value, ",") {
-		if part = strings.TrimSpace(part); part != "" {
-			out = append(out, rpc.Endpoint(part))
-		}
+	out, err := rpc.ParseEndpoints(value)
+	if err != nil {
+		return nil, fmt.Errorf("chain %s: %s: %w", chainName, rpcEnvName(chainName), err)
 	}
 
 	if len(out) == 0 {

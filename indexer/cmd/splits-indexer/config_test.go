@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/pk910/splits-explorer/indexer/rpc"
 	"github.com/pk910/splits-explorer/indexer/store"
 )
 
@@ -28,7 +30,9 @@ cacheDir: ./cache
 cacheMaxBytes: 2147483648
 chains:
   mainnet:
-    rpc: ["https://one.example.org/key", "https://two.example.org/key"]
+    rpc:
+      - { url: "https://one.example.org/key" }
+      - { url: "https://two.example.org/key", priority: 2, weight: 3 }
     requestsPerSecond: 2
     maxLogRange: 10000
   base: { pollInterval: 5m }
@@ -100,13 +104,25 @@ func TestEndpointsComeFromFileOrEnvironment(t *testing.T) {
 	require.ErrorContains(t, err, "RPC_BASE")
 
 	cfg.RPCEnvFile = writeFile(t, "rpc.env",
-		"RPC_BASE=https://base.example.org/secret-key, https://second.example.org\nRPC_ARBITRUM_ONE=\n")
+		"RPC_BASE=https://base.example.org/secret-key; 3*https://second.example.org, https://third.example.org\n"+
+			"RPC_ARBITRUM_ONE=\n")
 
 	fromFile, err := cfg.endpoints("base")
 	require.NoError(t, err)
-	require.Len(t, fromFile, 2)
-	assert.Equal(t, "https://base.example.org/secret-key", fromFile[0].URL())
-	assert.NotContains(t, fromFile[0].String(), "secret-key")
+	require.Len(t, fromFile, 3)
+	assert.Equal(t, "https://base.example.org/secret-key", fromFile[0].URL.URL())
+	assert.NotContains(t, fmt.Sprint(fromFile[0]), "secret-key")
+	assert.Equal(t, rpc.EndpointConfig{URL: "https://base.example.org/secret-key", Priority: 1, Weight: 1}, fromFile[0])
+	assert.Equal(t, rpc.EndpointConfig{URL: "https://second.example.org", Priority: 2, Weight: 3}, fromFile[1])
+	assert.Equal(t, rpc.EndpointConfig{URL: "https://third.example.org", Priority: 2, Weight: 1}, fromFile[2])
+
+	cfg.RPCEnvFile = writeFile(t, "bad.env", "RPC_BASE=x*https://base.example.org/secret-key\n")
+
+	_, err = cfg.endpoints("base")
+	require.ErrorContains(t, err, "weight")
+	assert.NotContains(t, err.Error(), "secret-key")
+
+	cfg.RPCEnvFile = writeFile(t, "rpc.env", "RPC_ARBITRUM_ONE=\n")
 
 	_, err = cfg.endpoints("arbitrum-one")
 	require.ErrorContains(t, err, "RPC_ARBITRUM_ONE")
