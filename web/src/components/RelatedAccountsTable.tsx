@@ -89,9 +89,12 @@ const RelatedAccountsTable = ({
           (account, index, self) =>
             self.findIndex((a) => a && a.address === account.address) === index,
         )
-        // By when the address got its role in the contract, newest first.
-        // For a related contract latestBlock is that block.
-        .sort((a, b) => b.latestBlock - a.latestBlock)
+        // Contracts the address has recent activity from first, then by
+        // when it got its role, newest first.
+        .sort(
+          (a, b) =>
+            (b.listedOrder ?? b.latestBlock) - (a.listedOrder ?? a.latestBlock),
+        )
         .map((account, index) => {
           const parentAddress = accounts[0].address
           return {

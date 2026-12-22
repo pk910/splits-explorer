@@ -23,6 +23,11 @@ type IAccountSharedFields = IAccount & {
   // holders there are in all. A page that shows the account reads the rest.
   isHeadOnly?: boolean
   memberCount?: number
+  // For a contract listed among an address's contracts: what the list is
+  // ordered by, largest first. Contracts the address has recent activity
+  // from come first, by the time of the newest; then the others by when
+  // the address got its role.
+  listedOrder?: number
   // For a partial account: the only tokens whose balance is worth reading.
   balanceTokens?: string[]
   latestBlock: number

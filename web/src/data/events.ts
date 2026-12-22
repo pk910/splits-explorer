@@ -433,7 +433,46 @@ export const summaryNeedsDetail = (
 
 // The lines of a file as the lists show them, in the file's order. Kinds
 // the lists do not show are left out.
+const NFT_EVENTS = [
+  'LiquidSplitNFTTransferEvent',
+  'LiquidSplitNFTAddedEvent',
+  'LiquidSplitNFTRemovedEvent',
+]
+
+// The transfers of a liquid split's tokens in one transaction are one line
+// with all of them. In a file they stand next to each other.
+const joinTransfers = (lines: StoredLine[]): StoredLine[] =>
+  lines.reduce((joined, line) => {
+    const last = joined.at(-1)
+    if (
+      last &&
+      NFT_EVENTS.includes(line.event.type) &&
+      last.event.type === line.event.type &&
+      last.event.transaction === line.event.transaction &&
+      'transactionsList' in last.event &&
+      'transactionsList' in line.event
+    ) {
+      joined[joined.length - 1] = {
+        ...last,
+        event: {
+          ...last.event,
+          transactionsList: [
+            ...last.event.transactionsList,
+            ...line.event.transactionsList,
+          ],
+        } as IAccountEvent,
+      }
+    } else joined.push(line)
+    return joined
+  }, [] as StoredLine[])
+
 export const activityLines = (
+  owner: LogOwner,
+  lines: Line[],
+  tokens: TokenTable,
+): StoredLine[] => joinTransfers(linesOf(owner, lines, tokens))
+
+const linesOf = (
   owner: LogOwner,
   lines: Line[],
   tokens: TokenTable,

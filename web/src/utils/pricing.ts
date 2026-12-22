@@ -46,10 +46,10 @@ export const unpricedNote = ({ unpriced }: TokenValue): string =>
 //   "$12.34"                            every token has a price
 //   "$12.34 + 2 tokens without price"   some have none
 //   "2 tokens"                          none has a price
-//   ""                                  there is nothing
+//   "$0.00"                             there is nothing
 export const displayUsdTotal = (total: TokenValue): string => {
   if (total.priced === 0)
-    return total.unpriced > 0 ? tokens(total.unpriced) : ''
+    return total.unpriced > 0 ? tokens(total.unpriced) : displayCurrency(0)
   const note = unpricedNote(total)
   return `${displayCurrency(total.value)}${note ? ` ${note}` : ''}`
 }

@@ -310,6 +310,10 @@ export const loadAccountPreview = async (
   return { ...view.account, ...addresses, ...(isHeadOnly && { isHeadOnly }) }
 }
 
+// Added to the time of a contract's newest activity so that it orders
+// above every block number.
+const ACTIVITY_FIRST = 1e11
+
 // How many related contracts a page lists at most, newest first.
 const MAX_RELATED = 1000
 
@@ -344,6 +348,22 @@ export const loadFullAccount = async (
     balanceTokensOf(view),
     account.type,
   )
+  // Contracts the address has activity from are listed first, the most
+  // recently active first. Times are far above block numbers, which order
+  // the rest.
+  const newest = new Map<string, number>()
+  view.activity.first.forEach((line) => {
+    const { contract, timestamp } = (line as StoredLine).line
+    const address = toAddress(contract)
+    if (contract.length > 0 && !newest.has(address))
+      newest.set(address, Number(timestamp))
+  })
+  Object.values(related)
+    .flat()
+    .forEach((contract) => {
+      const time = newest.get(contract.address)
+      contract.listedOrder = time ? ACTIVITY_FIRST + time : contract.latestBlock
+    })
   Object.assign(response, related)
   response.account = { ...account, ...addresses }
 

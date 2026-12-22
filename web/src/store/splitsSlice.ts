@@ -433,9 +433,13 @@ export const fetchAccountsById = createAsyncThunk(
           state.splits.accounts.accountsByAddress[passThroughWallet.chainId]?.[
             passThroughWallet.address
           ]
+        // A wallet the store knows only from a role in it, or from a
+        // preview, is not loaded yet.
+        const isLoaded = !!account && !account.isPartial && !account.isHeadOnly
         return (
           isFull(passThroughWallet) &&
-          (account as IPassThroughWallet)?.balanceQuoteAmounts === undefined
+          (!isLoaded ||
+            (account as IPassThroughWallet).balanceQuoteAmounts === undefined)
         )
       },
     )

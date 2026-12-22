@@ -128,29 +128,20 @@ const earningsOf = (members: Member[]): { [recipient: string]: IBalance } =>
     {} as { [recipient: string]: IBalance },
   )
 
-// The holders of a liquid split with their holdings as a share of the
-// whole. `total` is what all holdings add up to; without it `members` are
-// all holders and their sum is the whole.
+// The holders of a liquid split. A holding is stored on the scale shares
+// are shown on, as a part of the whole supply, so a holder's share does not
+// grow when other tokens lose their holder.
 export const holdersOf = (
   members: Member[],
-  total?: bigint,
 ): {
   holders: IHolder[]
   recipientEarnings: { [recipient: string]: IBalance }
-} => {
-  const current = members.filter((member) => !member.former)
-  const supply =
-    total ?? current.reduce((sum, member) => sum + member.allocation, 0n)
-  return {
-    holders: current.map(({ address, allocation, type }) => ({
-      address,
-      ownership:
-        supply > 0n ? Number((allocation * BigInt(SCALE)) / supply) : 0,
-      type,
-    })),
-    recipientEarnings: earningsOf(members),
-  }
-}
+} => ({
+  holders: members
+    .filter((member) => !member.former)
+    .map(({ address, ownership, type }) => ({ address, ownership, type })),
+  recipientEarnings: earningsOf(members),
+})
 
 const swapBalancesOf = (
   totals: SwapTotal[],
@@ -290,7 +281,7 @@ export const accountOfHead = (
         type: 'liquidSplit',
         splitId: toAddress(liquid.split),
         distributorFee: toNumber(liquid.distributorFee),
-        ...holdersOf(memberRows, toBigInt(head.members?.totalShare)),
+        ...holdersOf(memberRows),
         totalOwnership: SCALE,
         isFactoryGenerated: liquid.factoryCreated,
       } satisfies ILiquidSplit

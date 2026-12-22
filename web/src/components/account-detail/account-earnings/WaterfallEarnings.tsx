@@ -32,7 +32,7 @@ import { IBalance, ISplit, IWaterfallModule } from '~/types'
 import { validateSplit } from '~/utils/account'
 import { shortenAddress } from '~/utils/addresses'
 import { displayBigNumber } from '~/utils/display'
-import { displayUsd, displayUsdTotal } from '~/utils/pricing'
+import { displayUsdTotal } from '~/utils/pricing'
 import { isSplitV2Type } from '~/utils/splits'
 import { getWaterfallTotals } from '~/utils/waterfall'
 
@@ -43,14 +43,9 @@ const WaterfallEarnings = ({
   waterfallModule: IWaterfallModule
   render?: (distributed: IBalance, balances: IBalance) => JSX.Element
 }): JSX.Element => {
-  const { parseTokenToCurrency } = useParseTokens()
+  const { parseTokensToCurrency } = useParseTokens()
   const { funded: totalWaterfallFunding } = getWaterfallTotals(waterfallModule)
 
-  const totalEarnings = parseTokenToCurrency(
-    waterfallModule.token,
-    totalWaterfallFunding,
-    waterfallModule.chainId,
-  )
 
   if (render)
     return render(waterfallModule.distributions, waterfallModule.balances)
@@ -58,7 +53,12 @@ const WaterfallEarnings = ({
   return (
     <SecondarySegment
       title={'Earnings'}
-      count={displayUsd(totalEarnings)}
+      count={displayUsdTotal(
+        parseTokensToCurrency.summary(
+          { [waterfallModule.token]: totalWaterfallFunding },
+          waterfallModule.chainId,
+        ),
+      )}
       body={
         <div className="space-y-6">
           <WaterfallBalances waterfallModule={waterfallModule} />
@@ -98,7 +98,7 @@ const WaterfallBalances = ({
     useWithdrawFunds()
   const { warehouseWithdrawFundsCallData } = useWarehouseWithdrawFunds()
   const { withdrawFundsCallData } = useContractWithdrawFunds()
-  const { parseTokenToCurrency } = useParseTokens()
+  const { parseTokensToCurrency } = useParseTokens()
   const { distributeFundsCallData } = useDistributeFunds()
 
   const recoverTrancheIndex = waterfallModule.tranches.findIndex(
@@ -117,11 +117,6 @@ const WaterfallBalances = ({
           : `tranche ${recoverTrancheIndex + 1}`
         : shortenAddress(waterfallModule.nonWaterfallRecipient)
 
-  const totalBalance = parseTokenToCurrency(
-    waterfallModule.token,
-    waterfallModule.balances[waterfallModule.token] ?? ZERO,
-    waterfallModule.chainId,
-  )
 
   const trancheAccounts = waterfallModule.tranches.map((tranche) => {
     return { address: tranche.recipient, chainId: waterfallModule.chainId }
@@ -381,7 +376,15 @@ const WaterfallBalances = ({
     <SelectableList
       title={'Balance'}
       tooltip={'These funds are waiting to be distributed'}
-      count={displayUsd(totalBalance)}
+      count={displayUsdTotal(
+        parseTokensToCurrency.summary(
+          {
+            [waterfallModule.token]:
+              waterfallModule.balances[waterfallModule.token] ?? ZERO,
+          },
+          waterfallModule.chainId,
+        ),
+      )}
       listItems={Object.keys(waterfallModule.balances)
         .map((token) => {
           return {

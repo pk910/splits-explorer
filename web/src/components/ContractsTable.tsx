@@ -48,7 +48,9 @@ import {
   getAccountEarnings,
 } from '~/utils/account'
 import { captureException } from '~/utils/errors'
-import { SHOW_USD_VALUES, displayUsd } from '~/utils/pricing'
+import { SHOW_USD_VALUES, displayUsd, displayUsdTotal } from '~/utils/pricing'
+
+const NOTHING = { value: 0, priced: 0, unpriced: 0 }
 
 const PAGE_SIZE = 20
 
@@ -233,30 +235,43 @@ const ContractsTable = ({
         footer: function TotalEarningsFooterCell({
           table,
         }: HeaderContext<ContractsTableData, number>) {
-          const sumEarned = table
-            .getFilteredRowModel()
-            .rows.reduce((acc, row) => acc + Number(row.getValue('total')), 0)
+          // The sum covers the contracts whose own file has been read.
+          const rows = table.getFilteredRowModel().rows
+          const loaded = rows.filter((row) => row.original.loaded)
+          const sumEarned = loaded.reduce(
+            (acc, row) => acc + Number(row.getValue('total')),
+            0,
+          )
           return (
             <div className="text-right font-normal">
-              {displayUsd(sumEarned)}
+              {displayUsd(sumEarned) || displayUsdTotal(NOTHING)}
+              {loaded.length < rows.length && (
+                <div className="text-gray-400 dark:text-gray-500">
+                  {loaded.length} of {rows.length} contracts
+                </div>
+              )}
             </div>
           )
         },
       }),
       // Shown: when the contract was last active, from its own file. Sorted
-      // by: the block in which the address got its role in the contract,
-      // which is known for every row before any contract's file is read.
-      columnHelper.accessor((row) => row.account.latestBlock, {
-        id: 'lastActivity',
-        header: 'Last activity',
-        maxSize: 100,
-        cell: function LastActivityCell(ctx) {
-          const { loaded } = ctx.row.original
-          if (!loaded) return <ValuePlaceholder />
-          return <AccountLastActivity account={loaded} />
+      // by what is known for every row before any contract's file is read:
+      // the address's newest activity from the contract, then the block in
+      // which it got its role.
+      columnHelper.accessor(
+        (row) => row.account.listedOrder ?? row.account.latestBlock,
+        {
+          id: 'lastActivity',
+          header: 'Last activity',
+          maxSize: 100,
+          cell: function LastActivityCell(ctx) {
+            const { loaded } = ctx.row.original
+            if (!loaded) return <ValuePlaceholder />
+            return <AccountLastActivity account={loaded} />
+          },
+          footer: '',
         },
-        footer: '',
-      }),
+      ),
     ]
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
