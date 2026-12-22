@@ -82,7 +82,7 @@ export default function RecipientPreview({
 
   useEffect(() => setIsExpanded(false), [recipientAddress])
 
-  const isRecipientSplitLoaded = !!recipientSplit
+  const isRecipientSplitLoaded = !!recipientSplit && !recipientSplit.isHeadOnly
   useEffect(() => {
     if (!isRecipientSplit || isRecipientSplitLoaded) return
     loadAccount(recipientAddress, chainId)
@@ -151,7 +151,7 @@ export default function RecipientPreview({
                   }
                 >
                   {recipientSplit
-                    ? `(${recipientSplit.recipients.length})`
+                    ? `(${recipientSplit.memberCount ?? recipientSplit.recipients.length})`
                     : ''}
                 </button>
               )}

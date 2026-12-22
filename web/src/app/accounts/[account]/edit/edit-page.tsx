@@ -56,9 +56,10 @@ function EditPage({ params }: { params: { account: string } }) {
 
   const address = getAddress(params.account)
   const account = useMemo(() => ({ address, chainId }), [address, chainId])
-  const fullAccount = useAppSelector((state) =>
-    selectAccount(state, address, chainId),
-  )
+  const fullAccount = useAppSelector((state) => {
+    const known = selectAccount(state, address, chainId)
+    return known?.isHeadOnly ? undefined : known
+  })
   const accountEvents = useAppSelector((state) =>
     selectAccountEvents(state, address, chainId),
   )

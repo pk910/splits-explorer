@@ -18,7 +18,7 @@ import {
   HoverCardTrigger,
 } from '~/components/ui/hover-card'
 import { CHAIN_INFO } from '~/constants/chains'
-import { loadAccount } from '~/data'
+import { loadAccountPreview } from '~/data'
 import { useAppDispatch, useAppSelector } from '~/hooks/redux'
 import { useDisplayName } from '~/hooks/useENS'
 import useParseTokens from '~/hooks/useParseTokens'
@@ -71,7 +71,7 @@ const AccountPopoverContent = ({ account }: { account: IAccount }) => {
     if (isKnown || !address) return
     let isCanceled = false
     setIsLoading(true)
-    loadAccount(address, chainId)
+    loadAccountPreview(address, chainId)
       .then((loaded) => {
         if (loaded && !isCanceled) {
           dispatch(splitsActions.loadAccounts([loaded]))
@@ -168,7 +168,7 @@ const AccountPopoverContentBody = ({
               fullAccount.type !== 'user' && (
                 <div>
                   {isSplit(fullAccount)
-                    ? `${fullAccount.recipients.length} recipients`
+                    ? `${fullAccount.memberCount ?? fullAccount.recipients.length} recipients`
                     : subtitle}
                 </div>
               )

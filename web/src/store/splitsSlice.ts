@@ -940,9 +940,21 @@ export const splitsSlice = createSlice({
         state.accounts.accountsByAddress[chainId] =
           state.accounts.accountsByAddress[chainId] ?? {}
         accounts.map((account) => {
+          const known =
+            state.accounts.accountsByAddress[chainId][account.address]
+          // What an account's file alone says adds nothing to an account
+          // that was read in full.
+          if (
+            account.isHeadOnly &&
+            known &&
+            !known.isPartial &&
+            !known.isHeadOnly
+          )
+            return
           state.accounts.accountsByAddress[chainId][account.address] = {
-            ...state.accounts.accountsByAddress[chainId][account.address],
+            ...known,
             ...account,
+            isHeadOnly: account.isHeadOnly ?? false,
           }
         })
       })
@@ -1426,6 +1438,7 @@ export const splitsSlice = createSlice({
           ...account,
           // A full account replaces a partial one.
           isPartial: account.isPartial ?? false,
+          isHeadOnly: false,
         }
       })
     })

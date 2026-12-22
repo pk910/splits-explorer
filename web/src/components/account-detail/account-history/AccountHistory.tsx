@@ -66,6 +66,7 @@ import { forEachLimited } from '~/data/pool'
 import { ActivityLine } from '~/data/types'
 import { useAppSelector } from '~/hooks/redux'
 import { useAccountActivity } from '~/hooks/useAccountActivity'
+import { useOnScreen } from '~/hooks/useOnScreen'
 import { usePagedList } from '~/hooks/usePagedList'
 import useParseTokens from '~/hooks/useParseTokens'
 import { useTokenMetadata } from '~/hooks/useTokens'
@@ -234,17 +235,22 @@ const HistoryLine = ({
       .finally(() => setIsLoading(false))
   }, [detailed, isLoading, line, loadDetail])
 
-  // A line whose own text needs its detail gets it at once.
+  // A line whose own text needs its detail gets it when the line comes on
+  // screen.
+  const row = useRef<HTMLDivElement>(null)
   const needsDetail = summaryNeedsDetail(line)
+  const isOnScreen = useOnScreen(row, needsDetail)
   useEffect(() => {
-    if (needsDetail) onOpen()
-  }, [needsDetail, onOpen])
+    if (needsDetail && isOnScreen) onOpen()
+  }, [isOnScreen, needsDetail, onOpen])
 
   const context = useMemo(() => ({ onOpen, isLoading }), [onOpen, isLoading])
 
   return (
     <ActivityDetailContext.Provider value={context}>
-      <HistoryItem event={(detailed ?? line).event} index={index} />
+      <div ref={row}>
+        <HistoryItem event={(detailed ?? line).event} index={index} />
+      </div>
     </ActivityDetailContext.Provider>
   )
 }

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { Listbox } from '@headlessui/react'
 import {
@@ -35,8 +35,11 @@ import {
   AccountTotalEarnings,
 } from '~/components/account-preview/AccountPreview'
 import DebouncedInput from '~/components/inputs/DebouncedInput'
+import { loadAccountPreview } from '~/data'
 import { useDisplayNames } from '~/hooks/useENS'
+import { useHasScrolled, useOnScreen } from '~/hooks/useOnScreen'
 import useParseTokens from '~/hooks/useParseTokens'
+import { IAccount, IAccountType } from '~/types'
 import { customStringify } from '~/utils'
 import {
   checkForBalance,
@@ -44,7 +47,8 @@ import {
   getAccountBalances,
   getAccountEarnings,
 } from '~/utils/account'
-import { displayUsd } from '~/utils/pricing'
+import { captureException } from '~/utils/errors'
+import { SHOW_USD_VALUES, displayUsd } from '~/utils/pricing'
 
 const PAGE_SIZE = 20
 
@@ -52,7 +56,49 @@ type ContractsTableData = RelatedAccountsTableData & {
   totalEarnings: number
   totalBalance: number
   displayName: string
+  // The contract with the totals and last activity of its own file, once
+  // that is read.
+  loaded?: IAccountType
 }
+
+// What a listed contract has earned and when it was last active is in the
+// contract's own file. It is read for rows on screen. Before the visitor
+// scrolls, only for this many rows, so that opening a page reads a bounded
+// number of files.
+const FIRST_ROWS = 10
+
+const accountKey = ({ address, chainId }: IAccount): string =>
+  `${chainId}:${address}`
+
+// A row of the table. Tells when it has been on screen.
+const ContractRow = ({
+  enabled,
+  onVisible,
+  children,
+}: {
+  enabled: boolean
+  onVisible: () => void
+  children: React.ReactNode
+}): JSX.Element => {
+  const ref = useRef<HTMLTableRowElement>(null)
+  const wasOnScreen = useOnScreen(ref, enabled)
+  useEffect(() => {
+    if (wasOnScreen) onVisible()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wasOnScreen])
+  return (
+    <tr
+      ref={ref}
+      className="group align-top text-xs even:bg-gray-100/40 dark:even:bg-white/[3%]"
+    >
+      {children}
+    </tr>
+  )
+}
+
+const ValuePlaceholder = (): JSX.Element => (
+  <div className="ml-auto h-4 w-14 animate-pulse rounded bg-black/5 dark:bg-white/5" />
+)
 
 const ContractsTable = ({
   relatedContracts,
@@ -97,9 +143,34 @@ const ContractsTable = ({
   )
 
   const accountDisplayNamesString = customStringify(accountDisplayNames)
+  const [loadedAccounts, setLoadedAccounts] = useState<{
+    [key: string]: IAccountType
+  }>({})
+  const requested = useRef(new Set<string>())
+  const hasScrolled = useHasScrolled()
+  const loadRow = useCallback((account: IAccount) => {
+    const key = accountKey(account)
+    if (requested.current.has(key)) return
+    requested.current.add(key)
+    loadAccountPreview(account.address, account.chainId)
+      .then((loaded) => {
+        if (loaded) setLoadedAccounts((known) => ({ ...known, [key]: loaded }))
+      })
+      .catch(captureException)
+  }, [])
+
   const contractsTableData: ContractsTableData[] = useMemo(() => {
     return relatedContracts.map((row) => {
-      const account = row.account
+      // The sums are the contract's own; its live balances were read with
+      // the list.
+      const fromFile = loadedAccounts[accountKey(row.account)]
+      const loaded =
+        fromFile &&
+        ({
+          ...fromFile,
+          ...('balances' in row.account && { balances: row.account.balances }),
+        } as IAccountType)
+      const account = loaded ?? row.account
       const totalBalance = checkForBalance(getAccountBalances(account))
         ? parseTokensToCurrency(
             getAccountBalances(account) ?? {},
@@ -112,6 +183,7 @@ const ContractsTable = ({
       )
       return {
         ...row,
+        loaded,
         totalEarnings,
         totalBalance,
         displayName:
@@ -120,7 +192,7 @@ const ContractsTable = ({
       }
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [relatedContracts, accountDisplayNamesString])
+  }, [relatedContracts, accountDisplayNamesString, loadedAccounts])
 
   const columns = useMemo(() => {
     return [
@@ -150,6 +222,7 @@ const ContractsTable = ({
         header: 'Total',
         maxSize: 70,
         cell: function TotalEarningsCell(ctx) {
+          if (!ctx.row.original.loaded) return <ValuePlaceholder />
           return (
             <AccountTotalEarnings
               totalBalance={ctx.row.original.totalBalance}
@@ -170,15 +243,17 @@ const ContractsTable = ({
           )
         },
       }),
-      // Sorted by, never shown: the block in which the address got its role
-      // in the contract. (The column showed the contract's own last
-      // activity, which the list of an address's contracts does not have.)
+      // Shown: when the contract was last active, from its own file. Sorted
+      // by: the block in which the address got its role in the contract,
+      // which is known for every row before any contract's file is read.
       columnHelper.accessor((row) => row.account.latestBlock, {
         id: 'lastActivity',
         header: 'Last activity',
         maxSize: 100,
         cell: function LastActivityCell(ctx) {
-          return <AccountLastActivity account={ctx.row.original.account} />
+          const { loaded } = ctx.row.original
+          if (!loaded) return <ValuePlaceholder />
+          return <AccountLastActivity account={loaded} />
         },
         footer: '',
       }),
@@ -209,10 +284,8 @@ const ContractsTable = ({
       sorting,
       globalFilter,
       columnFilters,
-      // No Total column. It showed the related contract's own balance and
-      // earnings, which are in that contract's data and not in the list of
-      // an address's contracts.
-      columnVisibility: { total: false, lastActivity: false },
+      // The total is a USD amount
+      columnVisibility: { total: SHOW_USD_VALUES },
     },
     initialState: {
       pagination: {
@@ -325,11 +398,12 @@ const ContractsTable = ({
               ))}
             </thead>
             <tbody className="">
-              {table.getRowModel().rows.map((row) => {
+              {table.getRowModel().rows.map((row, position) => {
                 return (
-                  <tr
+                  <ContractRow
                     key={row.id}
-                    className="group align-top text-xs even:bg-gray-100/40 dark:even:bg-white/[3%]"
+                    enabled={hasScrolled || position < FIRST_ROWS}
+                    onVisible={() => loadRow(row.original.account)}
                   >
                     {row.getVisibleCells().map((cell) => {
                       return (
@@ -347,7 +421,7 @@ const ContractsTable = ({
                         </td>
                       )
                     })}
-                  </tr>
+                  </ContractRow>
                 )
               })}
             </tbody>

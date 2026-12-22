@@ -14,7 +14,10 @@ import SplitsAvatar from '~/components/SplitsAvatar'
 import Token from '~/components/Token'
 import Tooltip from '~/components/Tooltip'
 import { SupportedChainId } from '~/constants/chains'
-import useAccountEvents, { AccountEventFilters } from '~/hooks/useAccountEvents'
+import useAccountEvents, {
+  AccountEventFilters,
+  useFeedEvent,
+} from '~/hooks/useAccountEvents'
 import { IAccountEvent, IAccountType, IAddress, IBalance } from '~/types'
 import { getExplorerTransactionLinkChainId } from '~/utils/addresses'
 import { getPercentFromBigNumbers } from '~/utils/numbers'
@@ -44,13 +47,25 @@ const AccountEventsFeed = ({
           list={events}
           loadNextPage={fetchNextPage}
           renderItem={(event) => (
-            <div className="h-[90px] overflow-hidden">{renderEvent(event)}</div>
+            <FeedRow event={event} renderEvent={renderEvent} />
           )}
         />
       )}
     </div>
   )
 }
+
+const FeedRow = ({
+  event,
+  renderEvent,
+}: {
+  event: IAccountEvent
+  renderEvent: (event: IAccountEvent) => JSX.Element
+}): JSX.Element => (
+  <div className="h-[90px] overflow-hidden">
+    {renderEvent(useFeedEvent(event))}
+  </div>
+)
 
 export const EventTime = ({ event }: { event: IAccountEvent }) => {
   const date = new Date(event.timestamp * 1000)

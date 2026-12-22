@@ -64,8 +64,13 @@ Decisions worth knowing:
   type, the share and the block the role began. Its fee and pause state
   are read with the contract when it is opened. Its balance is read from
   the chain for the ten tokens the address most recently had totals in.
-- The list of an address's contracts has no Total and no last-activity
-  column: both are in each listed contract's own file.
+- The list of an address's contracts shows each contract's total and last
+  activity from the contract's own file, read for the rows on screen: the
+  first ten before the visitor scrolls. The list is ordered by when the
+  address got its role. A contract with totals in more than 50 tokens
+  shows the total over its 50 most recently changed.
+- A hover preview reads one file. It shows the number of recipients from
+  it, and upstream contracts among the address's newest 25 roles.
 - An account page does not look for the address on other chains.
 
 ## Run it
@@ -164,7 +169,10 @@ USD values come from DefiLlama's public price API
 (`https://coins.llama.fi/prices/current/...`, no key), asked from the browser
 for all tokens of a page at once and kept for five minutes
 (`src/utils/prices.ts`). A token without a confident price is shown by its
-amount, never as $0.00, and a total says how many tokens it left out. While
+amount, never as $0.00, and a total says how many tokens it left out. A token
+DefiLlama returns nothing for is looked up at CoinGecko's keyless API, one
+address per request, at most five for the tokens of a page and eight a
+minute. While
 the API cannot be reached, and on testnets, the app shows token amounts only.
 
 ## Checks

@@ -93,9 +93,11 @@ function Account({ params }: { params: { account: string } }) {
   const hasTooManyBalances = useAppSelector((state) =>
     selectHasTooManyBalances(state, address, chainId),
   )
-  const fullAccount = useAppSelector((state) =>
-    selectAccount(state, address, chainId),
-  )
+  // An account that was read for a preview is not the whole account.
+  const fullAccount = useAppSelector((state) => {
+    const known = selectAccount(state, address, chainId)
+    return known?.isHeadOnly ? undefined : known
+  })
   const accountEvents = useAppSelector((state) =>
     selectAccountEvents(state, address, chainId),
   )

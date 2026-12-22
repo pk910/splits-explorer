@@ -67,6 +67,30 @@ const sourcesOf = async ({
       )
 }
 
+// The line an event of a feed came from.
+const lineOfEvent = new WeakMap<IAccountEvent, ActivityLine>()
+
+// An event of a feed as its item shows it. Some items show sums over what
+// only the detail of their line lists; that is read when the item is
+// rendered, which a feed does for the items on screen.
+export const useFeedEvent = (event: IAccountEvent): IAccountEvent => {
+  const [detailed, setDetailed] = useState<IAccountEvent>()
+  useEffect(() => {
+    const line = lineOfEvent.get(event)
+    if (!line || !summaryNeedsDetail(line, true)) return
+    let isCanceled = false
+    loadLineDetail(line)
+      .then((loaded) => {
+        if (!isCanceled) setDetailed(loaded.event)
+      })
+      .catch(captureException)
+    return () => {
+      isCanceled = true
+    }
+  }, [event])
+  return detailed ?? event
+}
+
 const useAccountEvents = (
   filters: AccountEventFilters,
 ): {
@@ -95,16 +119,11 @@ const useAccountEvents = (
     )
     pending.current = merged.current
       .then((pager) => pager.next(pageSize))
-      .then(async (page) => {
-        // Some items show sums over what only their detail lists.
-        const lines = await Promise.all(
-          page.rows.map((line) =>
-            summaryNeedsDetail(line, true)
-              ? loadLineDetail(line).catch(() => line)
-              : line,
-          ),
-        )
-        const added = lines.map((line) => line.event)
+      .then((page) => {
+        const added = page.rows.map((line) => {
+          lineOfEvent.set(line.event, line)
+          return line.event
+        })
         setEvents((shown) => [...shown, ...added])
         setHasMore(page.hasMore)
         return added

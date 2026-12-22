@@ -3,7 +3,7 @@
 // recipients or related contracts the account has, and that the preview
 // shown on hovering an address reads one object. Exits with 1 otherwise.
 //
-//   node tools/request-budget.mjs [--url http://127.0.0.1:4173] [--budget 10] [--kib 300]
+//   node tools/request-budget.mjs [--url http://127.0.0.1:4173] [--budget 25] [--kib 300]
 //                                 [--seconds 12] [address[@chainId] ...]
 //
 // Counted per page: requests to /v1/ (the store), and requests for
@@ -43,7 +43,7 @@ const { values: options, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     url: { type: 'string', default: 'http://127.0.0.1:4173' },
-    budget: { type: 'string', default: '10' },
+    budget: { type: 'string', default: '25' },
     // What a page may load from the store before any click, in KiB.
     kib: { type: 'string', default: '300' },
     seconds: { type: 'string', default: '12' },

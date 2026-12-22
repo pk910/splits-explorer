@@ -17,6 +17,12 @@ type IAccountSharedFields = IAccount & {
   // one: enough to list it and to work out a share of its balances. The
   // account itself is loaded when it is opened.
   isPartial?: boolean
+  // The account as its own file alone describes it, read for a preview or
+  // a row of a list: its largest recipients, its most recently changed
+  // totals, its newest roles. `memberCount` says how many recipients or
+  // holders there are in all. A page that shows the account reads the rest.
+  isHeadOnly?: boolean
+  memberCount?: number
   // For a partial account: the only tokens whose balance is worth reading.
   balanceTokens?: string[]
   latestBlock: number

@@ -166,7 +166,7 @@ const WaterfallTrancheDisplay = ({
   const split = validateSplit(
     useAppSelector((state) => selectAccount(state, tranche.recipient, chainId)),
   )
-  const isSplitLoaded = !!split
+  const isSplitLoaded = !!split && !split.isHeadOnly
   useEffect(() => {
     if (!isRecipientSplit || isSplitLoaded) return
     loadAccount(tranche.recipient, chainId)

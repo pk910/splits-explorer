@@ -287,6 +287,29 @@ export const loadAccount = async (
 ): Promise<IAccountType | undefined> =>
   (await loadAccountView(chainId as SupportedChainId, address, fresh))?.account
 
+// What a preview of an address or a row of a list shows: the address's
+// file and nothing else. Its largest recipients, with the number of all of
+// them; its most recently changed totals; the contracts of its newest
+// roles.
+export const loadAccountPreview = async (
+  address: string,
+  chainId: number,
+): Promise<IAccountType | undefined> => {
+  const view = (await loadHead(chainId as SupportedChainId, address))?.view
+  if (!view) return undefined
+  const { addresses } = relatedOf(
+    view.relations.first,
+    view.account.address,
+    [],
+    view.account.type,
+  )
+  const isHeadOnly =
+    view.members.first.length < view.members.total ||
+    view.totals.pages > 0 ||
+    view.relations.pages > 0
+  return { ...view.account, ...addresses, ...(isHeadOnly && { isHeadOnly }) }
+}
+
 // How many related contracts a page lists at most, newest first.
 const MAX_RELATED = 1000
 
