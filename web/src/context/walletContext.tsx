@@ -31,6 +31,7 @@ import { CHAIN_INFO, SupportedChain } from '~/constants/chains'
 import { useAppDispatch, useAppSelector } from '~/hooks/redux'
 import { useAutoConnect } from '~/hooks/useAutoConnect'
 import { useNetworkMatch } from '~/hooks/useNetworkMatch'
+import { useWalletRestoreLimit } from '~/hooks/useWalletRestoreLimit'
 import { selectTestnetModeInit, settingsActions } from '~/store/settingsSlice'
 import {
   selectWeb3Chain,
@@ -68,6 +69,8 @@ export default function WalletContextComp({
     isReconnecting,
     status: wagmiStatus,
   } = useAccount()
+
+  useWalletRestoreLimit()
 
   const isLoading =
     wagmiStatus === 'reconnecting' || wagmiStatus === 'connecting'
