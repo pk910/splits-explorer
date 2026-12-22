@@ -103,6 +103,19 @@ func TestCatalog(t *testing.T) {
 	_, ok = again.Token(addr(902))
 	assert.False(t, ok)
 
+	// The chain's own currency is the zero address; nothing is stored for
+	// it.
+	_, ok = again.Token(make([]byte, 20))
+	assert.False(t, ok)
+
+	again.SetNative("xDAI", 18)
+
+	native, ok := again.Token(make([]byte, 20))
+	require.True(t, ok)
+	assert.Equal(t, "xDAI", native.GetSymbol())
+	assert.Equal(t, int32(18), native.GetDecimals())
+	assert.False(t, again.Changed())
+
 	_, err = Load(ctx, store, 10, Size{ContractChunks: 3})
 	require.ErrorContains(t, err, "is missing")
 }

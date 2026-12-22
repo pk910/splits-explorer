@@ -289,9 +289,16 @@ func (i *importer) importChain(
 
 	log.Info("pass 2: loading state tables")
 
+	// The chain's own currency is the token at the zero address. The dump's
+	// tokens table has no symbol for it.
+	symbol, decimals := nativeToken(info.Name)
+	c.catalog.SetNative(symbol, decimals)
+
 	if err := c.loadState(ctx); err != nil {
 		return nil, nil, err
 	}
+
+	c.tokens[string(make([]byte, 20))] = catalog.NativeToken(symbol, decimals)
 
 	report.Timings.State = time.Since(started)
 
@@ -530,6 +537,8 @@ func (i *importer) earlier(ctx context.Context, done []*imported) ([]*imported, 
 			return nil, err
 		}
 
+		known.SetNative(nativeToken(entry.Name))
+
 		feed, err := ledger.LoadFeed(ctx, source, entry.ID)
 		if err != nil {
 			return nil, err
@@ -603,4 +612,15 @@ func (i *importer) writeShared(ctx context.Context, done []*imported, report *Re
 	count(nameStatus, files.StatusKey, len(encoded))
 
 	return nil
+}
+
+// nativeToken returns symbol and decimals of a chain's own currency: what
+// the chain's configuration says, and ether for the chains of the dump the
+// indexer has no configuration for, which are all chains of ether.
+func nativeToken(name string) (symbol string, decimals uint8) {
+	if cfg, err := chain.LoadConfig(name); err == nil && cfg.NativeToken.Symbol != "" {
+		return cfg.NativeToken.Symbol, cfg.NativeToken.Decimals
+	}
+
+	return "ETH", 18
 }

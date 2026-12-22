@@ -252,6 +252,10 @@ func (r *runner) load(ctx context.Context) (frozen bool, err error) {
 		return false, err
 	}
 
+	if native := r.chain.Native; native.Symbol != "" {
+		r.catalog.SetNative(native.Symbol, native.Decimals)
+	}
+
 	if r.feed, err = ledger.LoadFeed(ctx, r.svc.reader, id); err != nil {
 		return false, err
 	}

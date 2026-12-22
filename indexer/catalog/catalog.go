@@ -43,6 +43,35 @@ type Catalog struct {
 	tokens       map[string]*splitspb.Token
 	tokenOrder   []*splitspb.Token
 	tokensStored int
+
+	// native is the chain's own currency, which the protocol names by the
+	// zero address. No contract answers for it, so it is not looked up and
+	// not stored: the chain's configuration says what it is.
+	native *splitspb.Token
+}
+
+// NativeToken returns the token entry of a chain's own currency: the zero
+// address with the given symbol and decimals.
+func NativeToken(symbol string, decimals uint8) *splitspb.Token {
+	places := int32(decimals)
+
+	return &splitspb.Token{Address: make([]byte, 20), Symbol: &symbol, Decimals: &places}
+}
+
+// SetNative tells the catalog the chain's own currency. Token then answers
+// for the zero address with it.
+func (c *Catalog) SetNative(symbol string, decimals uint8) {
+	c.native = NativeToken(symbol, decimals)
+}
+
+func zeroAddress(address []byte) bool {
+	for _, b := range address {
+		if b != 0 {
+			return false
+		}
+	}
+
+	return len(address) == 20
 }
 
 // New returns the catalog of a chain that has no files.
@@ -137,6 +166,10 @@ func (c *Catalog) AddContract(contract *splitspb.Contract) {
 // token contract answered. ok is false for a token that was never looked
 // up.
 func (c *Catalog) Token(address []byte) (*splitspb.Token, bool) {
+	if c.native != nil && zeroAddress(address) {
+		return c.native, true
+	}
+
 	token, ok := c.tokens[string(address)]
 
 	return token, ok

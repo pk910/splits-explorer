@@ -271,6 +271,7 @@ func buildChain(ctx context.Context, log logrus.FieldLogger, cfg *Config, name s
 	return &engine.Chain{
 		Info:       info,
 		Contracts:  contracts,
+		Native:     contracts.NativeToken,
 		Fetcher:    fetcher,
 		Head:       head,
 		Caller:     chain.NewCaller(client),

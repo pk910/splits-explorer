@@ -51,6 +51,8 @@ type Chain struct {
 	Info chain.Info
 	// Contracts describes the fixed contracts of the chain.
 	Contracts chain.Contracts
+	// Native is the chain's own currency, the token at the zero address.
+	Native chain.NativeToken
 	// Fetcher returns the logs of a block range.
 	Fetcher chain.LogFetcher
 	// Head tells how far the chain can be indexed.
