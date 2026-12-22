@@ -178,6 +178,12 @@ func (s *eventSet) flush(ctx context.Context, r *logRun) error {
 			return fmt.Errorf("protocol: event %s: %w", e.id, err)
 		}
 
+		// A line is written only where the page of that kind of account
+		// lists it; the type is the one the address has at this log.
+		if !activity.Shown(account.Type(), e.event.Type) {
+			continue
+		}
+
 		resolver := &lineResolver{ctx: ctx, run: r, account: account}
 
 		line, detail, err := activity.Line(e.event, resolver)

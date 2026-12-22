@@ -178,7 +178,8 @@ func (c *chainImport) build(ctx context.Context, job *accountJob) (*ledger.Accou
 			return nil, err
 		}
 
-		if line != nil {
+		// The type is the one the address has in the dump.
+		if line != nil && activity.Shown(account.Type(), event.Type) {
 			lines = append(lines, builtLine{line: line, detail: detail})
 		}
 	}

@@ -22,6 +22,7 @@ const (
 	reasonClosed       = "row was removed (closed block_range)"
 	reasonTable        = "the store does not hold this table"
 	reasonNoLine       = "event type has no line"
+	reasonNotListed    = "event is not listed for the account's type"
 	reasonNoParent     = "the row it belongs to is missing or removed"
 	reasonRecipientID  = "account is a recipient id, not an address"
 	reasonUnknownType  = "unknown type name"
@@ -59,6 +60,15 @@ var columns = map[string][]string{
 	"tokens":                                   {"id", "symbol", "decimals"},
 	"pass_through_wallet_swap_balances":        {"id", "pass_through_wallet", "input_token", "input_amount"},
 	"pass_through_wallet_swap_balance_outputs": {"pass_through_wallet_swap_balance", "token", "amount"},
+}
+
+// keptWhenRemoved are the tables whose removed rows still count: what a
+// swapper or wallet swapped stays what it swapped when the accounting drops
+// the row.
+var keptWhenRemoved = map[string]bool{
+	"swap_balances":                            true,
+	"pass_through_wallet_swap_balances":        true,
+	"pass_through_wallet_swap_balance_outputs": true,
 }
 
 // Tables whose rows belong to events and are not compared on their own.
@@ -205,7 +215,7 @@ func (c *chainState) take(table *pgdump.Table, row *pgdump.Row) error {
 		c.dump.events[eventKey{account: row.Text("account"), kind: kind}]++
 	case !held:
 		c.notStored(name, reasonTable, 1)
-	case !open:
+	case !open && !keptWhenRemoved[name]:
 		c.notStored(name, reasonClosed, 1)
 	default:
 		values := make([]string, len(kept))
@@ -414,6 +424,14 @@ func (c *dumpChain) finish(expect func(table string, values ...string), skip fun
 	}
 
 	for key, count := range c.events {
+		// An event is listed only where the page of the address's kind of
+		// account shows it.
+		if eventType, ok := activity.TypeOf(key.kind); ok && !activity.Shown(j.types[key.account], eventType) {
+			skip(tableEventRows, reasonNotListed, count)
+
+			continue
+		}
+
 		expect(tableEvents, key.account, key.kind.String(), strconv.FormatInt(count, 10))
 	}
 }

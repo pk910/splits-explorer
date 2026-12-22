@@ -373,7 +373,8 @@ func checkLines(t *testing.T, env *testEnv, events map[string]*activity.Event) {
 
 	for _, id := range ids {
 		event := events[id]
-		if _, listed := activity.KindOf(event.Type); listed {
+		if _, listed := activity.KindOf(event.Type); listed &&
+			activity.Shown(env.accountType(event.Account), event.Type) {
 			byAccount[string(event.Account)] = append(byAccount[string(event.Account)], event)
 			addresses[string(event.Account)] = struct{}{}
 		}
@@ -1118,18 +1119,19 @@ func TestDispatchUnhandled(t *testing.T) {
 
 		// SplitCreated (log 41) ran first: SplitUpdated (39) found the
 		// split and its recipients unchanged (it added nobody),
-		// OwnershipTransferred (40) found the split. The wallet's log is in
+		// OwnershipTransferred (40) found the split; a split's log does not
+		// list ownership transfers. The wallet's log is in
 		// the order of the chain's logs all the same.
 		assert.Equal(t, []string{
-			"39 SPLIT_SET", "39 DISTRIBUTOR_FEE_UPDATED",
-			"40 CONTROL_TRANSFER", "40 OWNERSHIP_TRANSFERRED", "41 SPLIT_SET",
+			"39 SPLIT_SET", "39 DISTRIBUTOR_FEE_UPDATED", //nolint:dupword // kinds, not prose
+			"40 CONTROL_TRANSFER", "41 SPLIT_SET",
 		}, env.lineKinds(creation[0].Address))
 
 		_, lines := env.lines(creation[0].Address)
 		assert.Zero(t, lines[0].GetCount())
 		assert.False(t, lines[0].GetDetail())
-		assert.Equal(t, uint32(2), lines[4].GetCount())
-		assert.True(t, lines[4].GetDetail())
+		assert.Equal(t, uint32(2), lines[3].GetCount())
+		assert.True(t, lines[3].GetDetail())
 	})
 
 	t.Run("kept logs do not outlive their block or leak to other contracts", func(t *testing.T) {

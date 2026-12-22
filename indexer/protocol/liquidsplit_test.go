@@ -1057,8 +1057,8 @@ func TestLiquidSplitCarriesTheSplitBehindIt(t *testing.T) {
 		assert.Empty(t, env.holders(liquidSplit))
 		assert.Empty(t, env.holderSince(liquidSplit))
 
-		// The distribution stands in the log of the liquid split.
-		assert.Equal(t, []string{"0 LIQUID_SPLIT_CREATED", "3 DISTRIBUTION"}, env.lineKinds(liquidSplit))
+		// A liquid split's log does not list distributions.
+		assert.Equal(t, []string{"0 LIQUID_SPLIT_CREATED"}, env.lineKinds(liquidSplit))
 		assert.Equal(t, []string{"1 SPLIT_SET"}, env.lineKinds(payoutSplit))
 
 		// A holder that earns from the split has what it earned on its
@@ -1115,8 +1115,8 @@ func TestLiquidSplitCarriesTheSplitBehindIt(t *testing.T) {
 			assert.Equal(t, "600", env.earnedFrom(list, first, zeroAddress))
 		}
 
-		// The later distribution stands in the log of the liquid split.
-		assert.Equal(t, []string{"5 LIQUID_SPLIT_CREATED", "3 DISTRIBUTION"}, env.lineKinds(liquidSplit))
+		// A liquid split's log does not list distributions.
+		assert.Equal(t, []string{"5 LIQUID_SPLIT_CREATED"}, env.lineKinds(liquidSplit))
 		assert.Equal(t, []string{"0 SPLIT_SET", "3 DISTRIBUTION"}, env.lineKinds(payoutSplit))
 	})
 

@@ -348,9 +348,11 @@ func TestDistributeLiquidSplit(t *testing.T) {
 
 	de := "de-" + txHex(3) + "-3"
 	assert.Equal(t, []string{"sse-" + txHex(1) + "-5"}, env.eventIDs(v1Split))
-	assert.Equal(t, []string{de}, env.eventIDs(v1Controller))
+	// The distribution is recorded for the liquid split, whose log does not
+	// list distributions.
+	assert.Empty(t, env.eventIDs(v1Controller))
 	assert.Equal(t, v1Split, env.event(v1Controller, de).UpstreamAccount)
-	assert.Equal(t, v1Split, env.storedLine(env.event(v1Controller, de).Event).GetContract())
+	assert.Nil(t, env.storedLine(env.event(v1Controller, de).Event))
 	assert.Equal(t, v1Controller, env.event(v1Alice, "rec-"+de+"-"+hexAddress(v1Alice)).Upstream.Account)
 
 	// The liquid split carries what the split distributed and what each

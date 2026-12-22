@@ -149,6 +149,80 @@ func KindOf(eventType Type) (kind splitspb.EventKind, ok bool) {
 	return kind, ok
 }
 
+// shown lists, for each account type, the events that have a line in the
+// log of an address of that type. An event that changes what an address
+// earned or holds still does so; it is only not listed where the page of
+// that kind of account does not show it. A split, for example, lists what
+// it distributed and not what it received as the recipient of another
+// split.
+var shown = map[splitspb.AccountType][]Type{
+	splitspb.AccountType_ACCOUNT_TYPE_USER: {
+		Withdrawal, WarehouseWithdraw, ReceiveDistribution, DistributeDistribution,
+		FromUserControlTransfer, ToUserControlTransfer, RecipientAdded, RecipientRemoved,
+		WaterfallRecipientAdded, ReceiveWaterfallFunds, ReceiveNonWaterfallFunds,
+		SwapperBeneficiaryAdded, SwapperBeneficiaryRemoved, ReceiveSwappedFunds,
+		ReceivePassThroughFunds, ReceiveOwnerSwappedDiversifierFunds, NFTAdded, NFTRemoved,
+		ReceiveVestedFunds,
+	},
+	splitspb.AccountType_ACCOUNT_TYPE_SPLIT: {SetSplit, Distribution, ControlTransfer},
+	splitspb.AccountType_ACCOUNT_TYPE_SPLIT_V2: {
+		SetSplit, ControlTransfer, Distribution, DistributionPaused, DistributionFeeUpdated,
+	},
+	splitspb.AccountType_ACCOUNT_TYPE_SPLIT_V2O1: {
+		SetSplit, ControlTransfer, Distribution, DistributionPaused, DistributionFeeUpdated,
+	},
+	splitspb.AccountType_ACCOUNT_TYPE_SPLIT_V2O2: {
+		SetSplit, ControlTransfer, Distribution, DistributionPaused, DistributionFeeUpdated,
+	},
+	splitspb.AccountType_ACCOUNT_TYPE_VESTING: {CreateVestingModule, CreateVestingStream, ReleaseVestingFunds},
+	splitspb.AccountType_ACCOUNT_TYPE_WATERFALL: {
+		CreateWaterfallModule, WaterfallFunds, RecoverNonWaterfallFunds,
+	},
+	splitspb.AccountType_ACCOUNT_TYPE_LIQUID_SPLIT: {CreateLiquidSplit, NFTTransfer},
+	splitspb.AccountType_ACCOUNT_TYPE_SWAPPER: {
+		CreateSwapper, UpdateSwapperBeneficiary, UpdateSwapperToken, UpdateSwapperOracle,
+		UpdateDefaultScaledOfferFactor, UpdateScaledOfferFactorOverrides, SwapFunds,
+	},
+	splitspb.AccountType_ACCOUNT_TYPE_PASS_THROUGH_WALLET: {
+		CreatePassThroughWallet, UpdatePassThroughAccount, PassThroughFunds, OwnerSwapDiversifierFunds,
+	},
+}
+
+var shownSet = func() map[splitspb.AccountType]map[Type]bool {
+	sets := make(map[splitspb.AccountType]map[Type]bool, len(shown))
+
+	for accountType, types := range shown {
+		sets[accountType] = make(map[Type]bool, len(types))
+		for _, eventType := range types {
+			sets[accountType][eventType] = true
+		}
+	}
+
+	return sets
+}()
+
+// Shown reports whether an event of a type has a line in the log of an
+// address of an account type. An address that is no account of the
+// protocol is a user.
+func Shown(accountType splitspb.AccountType, eventType Type) bool {
+	if accountType == splitspb.AccountType_ACCOUNT_TYPE_UNSPECIFIED {
+		accountType = splitspb.AccountType_ACCOUNT_TYPE_USER
+	}
+
+	return shownSet[accountType][eventType]
+}
+
+// TypeOf returns the event type whose line has a kind.
+func TypeOf(kind splitspb.EventKind) (Type, bool) {
+	for eventType, candidate := range kinds {
+		if candidate == kind {
+			return eventType, true
+		}
+	}
+
+	return "", false
+}
+
 // InlineAmounts is the number of token amounts a line holds; an event with
 // more has them in its detail.
 const InlineAmounts = 4

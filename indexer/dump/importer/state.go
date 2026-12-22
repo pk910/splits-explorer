@@ -370,6 +370,15 @@ func current(fn func(f *fields, lower uint64) error) func(*fields, span) error {
 	}
 }
 
+// removedToo takes the rows of a table whether they still stand or were
+// removed: what a swapper or wallet swapped stays what it swapped when the
+// accounting drops the row. The dump holds one version of every row.
+func removedToo(fn func(f *fields, lower uint64) error) func(*fields, span) error {
+	return func(f *fields, at span) error {
+		return fn(f, at.lower)
+	}
+}
+
 // contractRow reads the columns all contract tables share: the address,
 // which must be the row's id, and the parent kind.
 func (c *chainImport) contractRow(f *fields) ([]byte, error) {
@@ -753,7 +762,7 @@ func (c *chainImport) loadSwappers(ctx context.Context) error {
 		return err
 	}
 
-	return c.eachRow(ctx, "swap_balances", current(func(f *fields, _ uint64) error {
+	return c.eachRow(ctx, "swap_balances", removedToo(func(f *fields, _ uint64) error {
 		address := f.address("swapper")
 		row := swap{
 			input: f.address("input_token"), inputAmount: new(big.Int).SetBytes(f.amount("input_amount")),
@@ -808,7 +817,7 @@ func (c *chainImport) loadWallets(ctx context.Context) error {
 		return err
 	}
 
-	err = c.eachRow(ctx, "pass_through_wallet_swap_balances", current(func(f *fields, _ uint64) error {
+	err = c.eachRow(ctx, "pass_through_wallet_swap_balances", removedToo(func(f *fields, _ uint64) error {
 		address := f.address("pass_through_wallet")
 		row := &walletSwap{input: f.address("input_token"), amount: f.amount("input_amount")}
 
@@ -834,7 +843,7 @@ func (c *chainImport) loadWallets(ctx context.Context) error {
 		return err
 	}
 
-	return c.eachRow(ctx, "pass_through_wallet_swap_balance_outputs", current(func(f *fields, _ uint64) error {
+	return c.eachRow(ctx, "pass_through_wallet_swap_balance_outputs", removedToo(func(f *fields, _ uint64) error {
 		parentID := f.text("pass_through_wallet_swap_balance")
 		output := swap{output: f.address("token"), outputAmount: f.amount("amount")}
 

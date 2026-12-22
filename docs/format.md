@@ -182,7 +182,24 @@ If `detail` is set, file `d/{seq}` holds what a click on the line reveals:
 A line holds up to four token amounts itself. A detail file is written once, together
 with its line, and only if there is something to list.
 
-Transfers between accounts inside the warehouse have no line.
+An event has a line in the log of an address only if the page of that kind of account
+lists it. What an event changes in the totals and members of an address it changes
+whether or not it is listed.
+
+| Account type | Events listed |
+|---|---|
+| user, and an address that is no account | withdrawals; what it received from a split, as a distributor, from a vesting module, a waterfall, a swapper, a pass-through wallet or a diversifier's swap; being added to or removed from a split, a waterfall, a swapper or a liquid split; control transfers from and to it |
+| split | created or updated, distributions, control transfers; from v2 on also pausing and changes of the distributor fee |
+| liquid split | created, token transfers |
+| vesting | module created, stream created, funds released |
+| waterfall | created, payouts, recovery of other tokens |
+| swapper | created, changes of beneficiary, token, oracle and offer factors, swaps |
+| pass-through wallet | created, change of the pass-through account, funds passed on, diversifier swaps |
+
+A split that receives from another split, for example, has that in its totals and not
+in its log. Ownership transfers of v2 contracts, calls a wallet executed and settings of
+the warehouse are listed nowhere. Transfers between accounts inside the warehouse have
+no line. The feeds hold the lines of contracts, so the same holds for them.
 
 **Chunks.** The head holds the newest lines. When it holds more than 64 lines, or more
 than 8 KiB of encoded lines, the oldest are moved to the open chunk until 25 remain. A
@@ -208,6 +225,9 @@ show event number `s`, or the events of a date, a reader finds the chunk there.
 | swapper | owner, beneficiary, output token, oracle, default offer factor, pair overrides, paused, swap totals |
 | pass-through wallet | owner, pass-through account and its type, paused, swap totals |
 | oracle | kind, owner, paused, default period or sequencer feed, pairs with their settings |
+
+Swap totals are, per input token, the amount that went in and the amounts that came out
+per output token, over everything the swapper or wallet ever swapped.
 
 The members of a split or liquid split and their number are in the `members` part. The
 recipients of a split are unknown where they could not be recovered from the chain; such

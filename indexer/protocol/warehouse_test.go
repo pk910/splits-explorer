@@ -202,11 +202,9 @@ func TestWarehouseSettings(t *testing.T) {
 		"wwce-" + txHex(1) + "-4",
 	}
 
-	assert.Equal(t, ids, env.eventIDs(v1Alice))
-	assert.Equal(t, []string{
-		"1 WAREHOUSE_APPROVAL", "2 WAREHOUSE_OPERATOR_SET", "3 WAREHOUSE_NONCE_INVALIDATED",
-		"4 WAREHOUSE_WITHDRAW_CONFIG_UPDATED",
-	}, env.lineKinds(v1Alice))
+	// A user's log lists none of the four.
+	assert.Empty(t, env.eventIDs(v1Alice))
+	assert.Empty(t, env.lineKinds(v1Alice))
 
 	events := make([]*savedEvent, 0, len(ids))
 	for _, id := range ids {
@@ -228,15 +226,8 @@ func TestWarehouseSettings(t *testing.T) {
 		assert.NotEmpty(t, event.TxHash)
 	}
 
-	approved := env.storedLine(events[0].Event)
-	assert.Equal(t, "12", amountOf(approved.GetNewValue()).String())
-	assert.Equal(t, v1Bob, approved.GetParty())
-	assert.Equal(t, "42", amountOf(env.storedLine(events[2].Event).GetNewValue()).String())
-
-	// The configuration is kept in its line only.
-	configured := env.storedLine(events[3].Event)
-	assert.Equal(t, "250", amountOf(configured.GetNewValue()).String())
-	assert.True(t, configured.GetFlag())
+	// The configuration is not kept.
+	assert.Nil(t, env.storedLine(events[3].Event))
 	assert.Nil(t, env.account(v1Alice).Contract())
 
 	// Spender and operator get accounts, nothing else.
@@ -255,7 +246,5 @@ func TestWarehouseSettings(t *testing.T) {
 
 	second := env.event(v1Alice, "wwce-"+txHex(2)+"-1")
 	assert.Equal(t, "incentive=0 paused=false", dataOf(second))
-	assert.Empty(t, env.storedLine(second.Event).GetNewValue())
-	assert.False(t, env.storedLine(second.Event).GetFlag())
-	assert.Len(t, env.lineKinds(v1Alice), 5)
+	assert.Empty(t, env.lineKinds(v1Alice))
 }

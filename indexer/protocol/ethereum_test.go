@@ -1002,7 +1002,9 @@ func TestEthereumLiquidSplitParent(t *testing.T) {
 
 	assert.Empty(t, m.eventIDs(ethCarol)[:0])
 	assert.Empty(t, m.childIDs("sse-"+txHex(2)+"-3"))
-	assert.Equal(t, []string{"de-" + txHex(2) + "-4"}, m.eventIDs(ethLiquid))
+	// The distribution is recorded for the liquid split too, but a liquid
+	// split's log does not list distributions.
+	assert.Empty(t, m.eventIDs(ethLiquid))
 	assert.Equal(t, ethSplit, m.event(ethLiquid, "de-"+txHex(2)+"-4").UpstreamAccount)
 
 	// The liquid split carries what the split distributed and what its
@@ -1159,7 +1161,7 @@ func TestEthereumDistribute(t *testing.T) {
 		// In a later transaction it does.
 		m.transaction(2, a(0x44), nil)
 		m.run(ethDistributeStep(100, 2, 9, ethSplit, zeroAddress, 1000, ethBob))
-		assert.Equal(t, []string{"de-" + txHex(2) + "-9"}, m.eventIDs(ethLiquid))
+		assert.Equal(t, ethSplit, m.event(ethLiquid, "de-"+txHex(2)+"-9").UpstreamAccount)
 	})
 
 	t.Run("a split that does not exist", func(t *testing.T) {

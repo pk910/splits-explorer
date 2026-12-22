@@ -750,6 +750,9 @@ func (e *testEnv) storedLine(event *activity.Event) *splitspb.Line {
 	}
 
 	account, lines := e.lines(event.Account)
+	if !activity.Shown(account.Type(), event.Type) {
+		return nil
+	}
 
 	want, detail, err := activity.Line(event, storedResolver{env: e, account: account})
 	require.NoError(e.t, err)
@@ -804,7 +807,8 @@ func (e *testEnv) eventIDs(address []byte) []string {
 	for _, saved := range e.savedOrder {
 		saved = e.saved[saved.id]
 
-		if _, listed := activity.KindOf(saved.Type); listed && bytes.Equal(saved.Account, address) {
+		if _, listed := activity.KindOf(saved.Type); listed && bytes.Equal(saved.Account, address) &&
+			activity.Shown(e.accountType(address), saved.Type) {
 			events = append(events, saved)
 		}
 	}
@@ -876,4 +880,18 @@ func dataOf(event *savedEvent) string {
 	}
 
 	return strings.Join(pairs, " ")
+}
+
+// accountType returns the stored account type of an address; unspecified
+// for one without files.
+func (e *testEnv) accountType(address []byte) splitspb.AccountType {
+	e.t.Helper()
+
+	if !e.exists(address) {
+		return splitspb.AccountType_ACCOUNT_TYPE_UNSPECIFIED
+	}
+
+	account, _ := e.lines(address)
+
+	return account.Type()
 }

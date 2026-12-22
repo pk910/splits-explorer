@@ -374,3 +374,26 @@ func TestLess(t *testing.T) {
 	assert.True(t, Less(x, y))
 	assert.Equal(t, uint32(9), x.GetAmounts()[0].GetToken(), "the line is not changed")
 }
+
+func TestShown(t *testing.T) {
+	user, split := splitspb.AccountType_ACCOUNT_TYPE_USER, splitspb.AccountType_ACCOUNT_TYPE_SPLIT_V2
+
+	assert.True(t, Shown(user, ReceiveDistribution))
+	assert.True(t, Shown(splitspb.AccountType_ACCOUNT_TYPE_UNSPECIFIED, ReceiveDistribution), "no account: a user")
+	assert.False(t, Shown(split, ReceiveDistribution), "a split does not list what it received")
+	assert.True(t, Shown(split, Distribution))
+	assert.True(t, Shown(split, DistributionPaused))
+	assert.False(t, Shown(splitspb.AccountType_ACCOUNT_TYPE_SPLIT, DistributionPaused))
+	assert.False(t, Shown(splitspb.AccountType_ACCOUNT_TYPE_PASS_THROUGH_WALLET, ReceiveVestedFunds))
+	assert.True(t, Shown(splitspb.AccountType_ACCOUNT_TYPE_PASS_THROUGH_WALLET, PassThroughFunds))
+	assert.False(t, Shown(user, OwnershipTransferred))
+	assert.False(t, Shown(splitspb.AccountType_ACCOUNT_TYPE_ORACLE, SwapFunds))
+
+	// Every listed type has a line.
+	for accountType, types := range shown {
+		for _, eventType := range types {
+			_, ok := KindOf(eventType)
+			assert.True(t, ok, "%s for %s", eventType, accountType)
+		}
+	}
+}

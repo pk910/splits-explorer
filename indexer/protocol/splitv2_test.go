@@ -344,7 +344,7 @@ func TestOwnershipTransferred(t *testing.T) {
 	assert.Equal(t, v2Wallet, event.UpstreamAccount)
 	assert.Equal(t, "newOwner="+hexAddress(v2Owner)+" oldOwner="+hexAddress(zeroAddress), dataOf(event))
 	assert.Equal(t, "type=transfer", dataOf(env.event(v2Wallet, ct)))
-	assert.Equal(t, v2Owner, env.storedLine(event.Event).GetNewValue())
+	assert.Nil(t, env.storedLine(event.Event), "a split's log does not list ownership transfers")
 
 	// The zero address gets the "from" event, though it has no account.
 	assert.Equal(t, []string{"fu-" + ct + "-" + hexAddress(zeroAddress)}, env.eventIDs(zeroAddress))
@@ -415,15 +415,8 @@ func TestExecCalls(t *testing.T) {
 	assert.Empty(t, event.Calls[0].Value)
 	assert.Equal(t, "1000000000000000000", amountOf(event.Calls[1].Value).String())
 
-	// The line counts the calls; the detail holds them in their order.
-	line := env.storedLine(event.Event)
-	assert.Equal(t, uint32(2), line.GetCount())
-
-	detail, err := env.account(v2Wallet).Detail(t.Context(), line.GetSeq())
-	require.NoError(t, err)
-	require.Len(t, detail.GetCalls().GetCalls(), 2)
-	assert.Equal(t, v1Token, detail.GetCalls().GetCalls()[0].GetTo())
-	assert.Equal(t, v1Dave, detail.GetCalls().GetCalls()[1].GetTo())
+	// A split's log does not list the calls it executed.
+	assert.Nil(t, env.storedLine(event.Event))
 }
 
 func TestWalletEventsNeedTheSplit(t *testing.T) {
