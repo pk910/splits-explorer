@@ -11,7 +11,7 @@ import {
   splitV2ABI,
   warehouseAbi,
 } from '@0xsplits/splits-sdk/constants/abi'
-import { Dictionary } from 'lodash'
+import { Dictionary, omit } from 'lodash'
 import { useStore } from 'react-redux'
 import { Log, decodeEventLog, encodeEventTopics, erc20Abi } from 'viem'
 
@@ -376,9 +376,18 @@ export function useEventHandlers(): {
             chainId: chainId ?? chain!.id,
           }),
         )
+        // A token withdrawn to the connected wallet is in the wallet now.
+        if (
+          owner === connectedAddress &&
+          (chainId ?? chain?.id) === chain?.id &&
+          unwrapToken(token) !== ADDRESS_ZERO
+        )
+          appDispatch(
+            splitsActions.walletReceive({ [unwrapToken(token)]: amount }),
+          )
       })
     },
-    [chain, appDispatch, isEventProcessed],
+    [chain, connectedAddress, appDispatch, isEventProcessed],
   )
 
   const handleWithdrawal = useCallback(
@@ -424,9 +433,19 @@ export function useEventHandlers(): {
             chainId: chainId ?? chain?.id,
           }),
         )
+        // Tokens withdrawn to the connected wallet are in the wallet now.
+        if (
+          log.args.account === connectedAddress &&
+          (chainId ?? chain?.id) === chain?.id
+        )
+          appDispatch(
+            splitsActions.walletReceive(
+              omit(withdrawAmountsPerToken, ADDRESS_ZERO),
+            ),
+          )
       })
     },
-    [chain, appDispatch, isEventProcessed],
+    [chain, connectedAddress, appDispatch, isEventProcessed],
   )
 
   const handleSplitReceiveEth = useCallback(

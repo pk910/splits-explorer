@@ -295,7 +295,16 @@ export const useWithdrawBalances = (
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [distributionsString, withdrawsString, warehouseWithdrawsString])
 
-  const { gasPrice } = useGasPrice(chainId ?? (mainnet.id as SupportedChainId))
+  // The gas price is only for the fee of what is selected: nothing is
+  // asked for while nothing is.
+  const hasSelection =
+    Object.keys(withdraws).length > 0 ||
+    Object.keys(warehouseWithdraws).length > 0 ||
+    distributions.length > 0
+  const { gasPrice } = useGasPrice(
+    chainId ?? (mainnet.id as SupportedChainId),
+    hasSelection,
+  )
 
   const updateGasEstimate = useCallback(async () => {
     if (!walletClient || !chainId || isChainMismatch || !gasPrice) {

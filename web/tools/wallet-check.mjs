@@ -4,6 +4,7 @@
 // box says something. Exits with 1 if one of those is wrong.
 //
 //   node tools/wallet-check.mjs [--url http://127.0.0.1:4173/] [--seconds 15]
+//                               [--idle-after 15]
 //                               [--address 0x...] [--block-prices] [--json]
 //
 // The wallet is a fake EIP-6963 provider injected into the page. It answers
@@ -18,6 +19,9 @@ const { values: options } = parseArgs({
   options: {
     url: { type: 'string', default: 'http://127.0.0.1:4173/' },
     seconds: { type: 'string', default: '15' },
+    // RPC requests begun later than this after the wallet connected count
+    // as made while idle: the page has loaded and nobody touches it.
+    'idle-after': { type: 'string', default: '15' },
     address: {
       type: 'string',
       default: '0xd054d510F707db6A75659d136E670bC11212f334',
@@ -91,6 +95,10 @@ page.on((message) => {
 
     if (request.method === 'POST' && request.postData?.includes('"jsonrpc"')) {
       rpcHosts.add(host)
+      const isIdle =
+        connectedAt > 0 &&
+        Date.now() > connectedAt + Number(options['idle-after']) * 1000
+      if (isIdle) idleRpcRequests++
       try {
         const body = JSON.parse(request.postData)
         ;(Array.isArray(body) ? body : [body]).forEach((call) => {
@@ -100,6 +108,7 @@ page.on((message) => {
               ? ` ${String(call.params?.[0]?.data ?? '').slice(0, 10)}`
               : ''
           count(methods, `${call.method}${selector}`)
+          if (isIdle) count(idleMethods, `${call.method}${selector}`)
         })
         if (Array.isArray(body)) count(methods, '(batched HTTP requests)')
       } catch {
@@ -130,6 +139,10 @@ page.on((message) => {
   }
 })
 
+let connectedAt = 0
+let idleRpcRequests = 0
+const idleMethods = new Map()
+
 const click = (text, selector = 'button') =>
   page.waitFor(
     `(() => {
@@ -158,6 +171,7 @@ try {
     await page.waitFor(isShown, 15000)
   }
   connected = true
+  connectedAt = Date.now()
   await page.sleep(Number(options.seconds) * 1000)
   text = await page.eval(`document.body.innerText.replace(/\\s+/g, ' ')`)
   // What the Protocol Balance box says under its title.
@@ -196,6 +210,8 @@ const report = {
   priceRequests,
   seconds: Number(options.seconds),
   rpcRequests: rpcTotal,
+  idleRpcRequests,
+  idleRpcMethods: Object.fromEntries(sorted(idleMethods)),
   requestsPerHost: Object.fromEntries(sorted(hosts)),
   answered429: Object.fromEntries(sorted(statuses)),
   rpcMethods: Object.fromEntries(sorted(methods)),
@@ -213,6 +229,12 @@ if (options.json) {
   )
   console.log(`price requests: ${priceRequests}`)
   console.log(`RPC requests: ${rpcTotal}`)
+  console.log(
+    `RPC requests later than ${options['idle-after']} s after connecting: ${idleRpcRequests}`,
+  )
+  sorted(idleMethods).forEach(([method, n]) =>
+    console.log(`  ${String(n).padStart(6)}  ${method}`),
+  )
   console.log('requests per host:')
   sorted(hosts).forEach(([host, n]) => {
     const limited = statuses.get(host)
