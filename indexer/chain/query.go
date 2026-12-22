@@ -15,7 +15,10 @@ const (
 	// QueryByAddress asks for the logs of a list of addresses, in groups.
 	QueryByAddress QueryMode = iota + 1
 	// QueryBySignature asks for logs by their first topic from any address
-	// and keeps those of the followed contracts.
+	// and keeps those of the followed contracts. Where a node takes no log
+	// query without an address, or the answer stays too large down to a
+	// narrow block range, the followed contracts are asked for by address
+	// with the same topics.
 	QueryBySignature
 )
 
@@ -94,16 +97,43 @@ func (q *Query) topics() [][]byte {
 	return topics
 }
 
-// SplitWalletV2Events are the events the subgraph handles on a Splits v2
-// wallet (template SplitWalletV2 of subgraph.template.yaml). SplitUpdated
-// and SplitDistributed exist only on split wallets; the other three are
-// emitted by many contracts.
-var SplitWalletV2Events = []string{
+// FollowedContractEvents are the events the handlers know of the created
+// contracts that are asked for by signature: v2 split wallets, vesting and
+// waterfall modules, swappers, pass-through wallets and oracles. Several of
+// them (OwnershipTransferred, SetPaused, ExecCalls) are emitted by many
+// other contracts too; what does not come from a followed contract is
+// dropped.
+//
+// Liquid splits are not in this list: their events are the transfers of
+// ERC-721 and ERC-1155 tokens, which every token contract emits.
+var FollowedContractEvents = []string{
+	// v2 split wallets
+	"SplitDistributed(address,address,uint256)",
+	"SplitUpdated((address[],uint256[],uint256,uint16))",
+	// wallets, swappers, pass-through wallets, oracles
 	"ExecCalls((address,uint256,bytes)[])",
 	"OwnershipTransferred(address,address)",
 	"SetPaused(bool)",
-	"SplitDistributed(address,address,uint256)",
-	"SplitUpdated((address[],uint256[],uint256,uint16))",
+	// vesting modules
+	"CreateVestingStream(uint256,address,uint256)",
+	"ReleaseFromVestingStream(uint256,uint256)",
+	// waterfall modules
+	"WaterfallFunds(address[],uint256[],uint256)",
+	"RecoverNonWaterfallFunds(address,address,uint256)",
+	// swappers
+	"SetBeneficiary(address)",
+	"SetTokenToBeneficiary(address)",
+	"SetOracle(address)",
+	"SetDefaultScaledOfferFactor(uint32)",
+	"SetPairScaledOfferFactors(((address,address),uint32)[])",
+	"Flash(address,address,((address,address),uint128,bytes)[],address,uint256[],uint256)",
+	// pass-through wallets
+	"SetPassThrough(address)",
+	"PassThrough(address,address[],uint256[])",
+	// oracles
+	"SetDefaultPeriod(uint32)",
+	"SetPairDetails(((address,address),(address,uint32))[])",
+	"SetPairDetails(((address,address),(bytes,bool))[])",
 }
 
 // DefaultQueries is the default query plan. It covers every data source and
@@ -112,10 +142,10 @@ var SplitWalletV2Events = []string{
 //   - pass 1: every fixed contract of the chain, by address, and
 //     CreateLiquidSplit from any contract (the manifest's data source
 //     LiquidSplit has no address and starts with the liquid split factory);
-//   - pass 2: every kind with a small population by address (liquid splits,
-//     swappers, pass-through wallets, oracles, and the vesting and waterfall
-//     modules),
-//     and the events of v2 split wallets by signature.
+//   - pass 2: liquid splits by address, and the events of every other kind
+//     of created contract by signature. That is one query per block range
+//     however many contracts are followed; by address it is one for every
+//     500 of them.
 func DefaultQueries(contracts interface{ Sources() []Source }) []Query {
 	return []Query{
 		{
@@ -132,37 +162,20 @@ func DefaultQueries(contracts interface{ Sources() []Source }) []Query {
 			Since:  SourceLiquidSplitFactory,
 		},
 		{
-			Name: "created contracts",
-			Pass: 2,
-			Mode: QueryByAddress,
-			Kinds: []Kind{
-				KindVestingModule, KindWaterfallModule, KindLiquidSplit, KindSwapper,
-				KindPassThroughWallet, KindUniV3Oracle, KindChainlinkOracle,
-			},
+			Name:  "liquid splits",
+			Pass:  2,
+			Mode:  QueryByAddress,
+			Kinds: []Kind{KindLiquidSplit},
 		},
 		{
-			Name:   "v2 split wallets",
-			Pass:   2,
-			Mode:   QueryBySignature,
-			Kinds:  []Kind{KindSplitWalletV2},
-			Events: SplitWalletV2Events,
+			Name: "created contracts",
+			Pass: 2,
+			Mode: QueryBySignature,
+			Kinds: []Kind{
+				KindSplitWalletV2, KindVestingModule, KindWaterfallModule, KindSwapper,
+				KindPassThroughWallet, KindUniV3Oracle, KindChainlinkOracle,
+			},
+			Events: FollowedContractEvents,
 		},
 	}
-}
-
-// WalletQueriesByAddress returns the query plan with the v2 split wallets
-// asked for by address instead of by signature: the fallback for providers that refuse eth_getLogs without an address. It is slow on
-// chains with many wallets.
-func WalletQueriesByAddress(queries []Query) []Query {
-	out := make([]Query, 0, len(queries))
-
-	for _, query := range queries {
-		if query.Mode == QueryBySignature && len(query.Kinds) > 0 {
-			query.Mode = QueryByAddress
-		}
-
-		out = append(out, query)
-	}
-
-	return out
 }

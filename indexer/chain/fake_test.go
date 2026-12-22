@@ -82,6 +82,9 @@ type fakeChain struct {
 	needAddress bool
 	// removed marks every log as removed.
 	removed bool
+	// failFrom, if not zero, fails every log query that starts at or after
+	// this block.
+	failFrom uint64
 
 	queries    []seenQuery
 	blockCalls []uint64
@@ -218,8 +221,12 @@ func (c *fakeChain) getLogs(filter *wireFilter) (any, *rpctest.Error) {
 		return nil, &rpctest.Error{Code: code, Message: message}
 	}
 
+	if c.failFrom != 0 && from >= c.failFrom {
+		return refuse(-32000, "the node is broken")
+	}
+
 	if c.needAddress && len(filter.Address) == 0 {
-		return refuse(-32602, "invalid params: an address is required")
+		return refuse(-32701, "Please specify an address in your request")
 	}
 
 	if c.maxRange != 0 && to-from+1 > c.maxRange {

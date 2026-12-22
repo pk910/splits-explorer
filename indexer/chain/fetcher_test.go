@@ -130,6 +130,7 @@ func TestFetchTwoPasses(t *testing.T) {
 			// A swapper created and paused in the same block.
 			fix.chain.created(512, 1, swapperFactory, swapper, KindSwapper)
 			fix.chain.emit(512, 2, swapper, []byte{3}, setPaused)
+			// An event the handlers do not know is not asked for.
 			fix.chain.emit(516, 0, swapper, []byte{4}, otherTopic)
 			// The same events from contracts nobody follows.
 			fix.chain.emit(510, 7, stranger, nil, splitUpdated)
@@ -144,7 +145,7 @@ func TestFetchTwoPasses(t *testing.T) {
 			require.NoError(t, err)
 
 			assert.Equal(t,
-				[]uint64{510_005, 510_006, 511_000, 512_001, 512_002, 515_000, 516_000}, positions(logs))
+				[]uint64{510_005, 510_006, 511_000, 512_001, 512_002, 515_000}, positions(logs))
 
 			// The discoverer saw the logs of pass 1 only, in order.
 			assert.Equal(t, []uint64{510_005, 512_001}, fix.discoverer.seen)
@@ -286,16 +287,14 @@ func TestFetchAddressGroups(t *testing.T) {
 	fix.chain.withTimestamps = true
 
 	tracked := make(fakeTracked, 1300)
-	for i := 1; i <= 1201; i++ {
-		tracked[string(addr(i))] = KindSwapper
+	for i := 1; i <= 1202; i++ {
+		tracked[string(addr(i))] = KindLiquidSplit
 	}
 
-	tracked[string(addr(5000))] = KindLiquidSplit
-
-	fix.chain.emit(510, 0, addr(1), nil, setPaused)
-	fix.chain.emit(511, 0, addr(700), nil, setPaused)
-	fix.chain.emit(512, 0, addr(1201), nil, setPaused)
-	fix.chain.emit(513, 0, addr(5000), nil, otherTopic)
+	fix.chain.emit(510, 0, addr(1), nil, otherTopic)
+	fix.chain.emit(511, 0, addr(700), nil, otherTopic)
+	fix.chain.emit(512, 0, addr(1201), nil, otherTopic)
+	fix.chain.emit(513, 0, addr(1202), nil, otherTopic)
 
 	logs, err := fix.fetcher(t, FetcherConfig{}).Fetch(context.Background(), 500, 600, tracked)
 	require.NoError(t, err)
@@ -306,9 +305,9 @@ func TestFetchAddressGroups(t *testing.T) {
 		sizes = append(sizes, query.addresses)
 	}
 
-	// Pass 1: the three fixed contracts. Pass 2: 1202 addresses in groups
-	// of at most 500. No wallet is followed, so nothing is asked by
-	// signature.
+	// Pass 1: the three fixed contracts. Pass 2: 1202 liquid splits in
+	// groups of at most 500. No other contract is followed, so nothing is
+	// asked by signature.
 	assert.Equal(t, []int{3, 500, 500, 202}, sizes)
 
 	fix.chain.reset()
@@ -391,8 +390,8 @@ func TestFetchModulesAndLiquidSplits(t *testing.T) {
 	vesting, waterfall, liquid, stranger := addr(1), addr(2), addr(3), addr(4)
 	createLiquidSplit := topicOf("CreateLiquidSplit(address)")
 
-	fix.chain.emit(510, 0, vesting, nil, otherTopic)
-	fix.chain.emit(511, 0, waterfall, nil, otherTopic)
+	fix.chain.emit(510, 0, vesting, nil, topicOf("ReleaseFromVestingStream(uint256,uint256)"))
+	fix.chain.emit(511, 0, waterfall, nil, topicOf("WaterfallFunds(address[],uint256[],uint256)"))
 	// CreateLiquidSplit comes from the new liquid split itself; the
 	// discoverer follows the emitter.
 	fix.chain.emit(512, 0, liquid, nil, createLiquidSplit)
@@ -412,7 +411,7 @@ func TestFetchModulesAndLiquidSplits(t *testing.T) {
 	// Before the liquid split factory exists nothing is asked by signature.
 	fix.chain.reset()
 
-	_, err = fetcher.Fetch(context.Background(), 400, 504, tracked)
+	_, err = fetcher.Fetch(context.Background(), 400, 504, fakeTracked{})
 	require.NoError(t, err)
 
 	for _, query := range fix.chain.seen() {
@@ -447,8 +446,10 @@ func (d emitterDiscoverer) Discover(log *Log) ([]NewContract, error) {
 	return []NewContract{{Address: log.Address, Kind: d.kind}}, nil
 }
 
-// The fallback for providers that refuse eth_getLogs without an address.
-func TestFetchWalletsByAddress(t *testing.T) {
+// A node that takes no log query without an address is asked for the
+// followed contracts by address, with the same topics, and not asked by
+// signature again for a while.
+func TestFetchByAddressWhereTheNodeWantsOne(t *testing.T) {
 	fix := newFixture(t)
 	fix.chain.withTimestamps = true
 	fix.chain.needAddress = true
@@ -457,20 +458,119 @@ func TestFetchWalletsByAddress(t *testing.T) {
 	tracked := fakeTracked{string(old): KindSplitWalletV2}
 
 	fix.chain.emit(510, 0, old, nil, splitUpdated)
-	fix.chain.emit(510, 1, old, nil, otherTopic) // not an event of the wallet template
+	fix.chain.emit(510, 1, old, nil, otherTopic) // not an event the handlers know
 	fix.chain.created(511, 0, addr(1002), fresh, KindSplitWalletV2)
 	fix.chain.emit(511, 1, fresh, nil, setPaused)
 
-	// The default plan fails on this node, and says why.
-	_, err := fix.fetcher(t, FetcherConfig{}).Fetch(context.Background(), 500, 600, tracked)
-	require.ErrorContains(t, err, "v2 split wallets")
-	require.ErrorContains(t, err, "an address is required")
+	fetcher := fix.fetcher(t, FetcherConfig{})
 
-	plan := WalletQueriesByAddress(DefaultQueries(fix.contracts))
-
-	logs, err := fix.fetcher(t, FetcherConfig{Queries: plan}).Fetch(context.Background(), 500, 600, tracked)
+	logs, err := fetcher.Fetch(context.Background(), 500, 600, tracked)
 	require.NoError(t, err)
 	assert.Equal(t, []uint64{510_000, 511_000, 511_001}, positions(logs))
+
+	refused := 0
+
+	for _, query := range fix.chain.seen() {
+		if query.refused {
+			refused++
+		}
+	}
+
+	assert.Positive(t, refused)
+
+	fix.chain.reset()
+
+	_, err = fetcher.Fetch(context.Background(), 601, 700, tracked)
+	require.NoError(t, err)
+
+	for _, query := range fix.chain.seen() {
+		assert.False(t, query.refused, "no query by signature while the refusal is remembered")
+		assert.NotZero(t, query.addresses)
+	}
+}
+
+// One query by signature covers the created contracts however many there
+// are; only liquid splits are asked for by address.
+func TestFetchManyContractsWithOneQuery(t *testing.T) {
+	fix := newFixture(t)
+	fix.chain.withTimestamps = true
+
+	tracked := make(fakeTracked, 3100)
+	for i := 1; i <= 3000; i++ {
+		tracked[string(addr(i))] = KindSwapper
+	}
+
+	tracked[string(addr(5000))] = KindLiquidSplit
+
+	fix.chain.emit(510, 0, addr(1), nil, setPaused)
+	fix.chain.emit(511, 0, addr(2999), nil, topicOf("SetOracle(address)"))
+	fix.chain.emit(511, 1, addr(9000), nil, setPaused) // not followed
+	fix.chain.emit(512, 0, addr(5000), nil, otherTopic)
+
+	logs, err := fix.fetcher(t, FetcherConfig{}).Fetch(context.Background(), 500, 600, tracked)
+	require.NoError(t, err)
+	assert.Equal(t, []uint64{510_000, 511_000, 512_000}, positions(logs))
+
+	sizes := make([]int, 0, 3)
+	for _, query := range fix.chain.seen() {
+		sizes = append(sizes, query.addresses)
+	}
+
+	// The fixed contracts, the liquid split, and everything else at once.
+	assert.Equal(t, []int{3, 1, 0}, sizes)
+}
+
+// An answer by signature that is too large although the range is narrow is
+// asked for by address.
+func TestFetchByAddressWhereTheAnswerIsTooLarge(t *testing.T) {
+	fix := newFixture(t)
+	fix.chain.withTimestamps = true
+	fix.chain.maxResults = 3
+
+	wallet := addr(1)
+	tracked := fakeTracked{string(wallet): KindSplitWalletV2}
+
+	for i := uint64(0); i < 5; i++ {
+		fix.chain.emit(510, i, addr(9000), nil, setPaused)
+	}
+
+	fix.chain.emit(510, 5, wallet, nil, setPaused)
+
+	logs, err := fix.fetcher(t, FetcherConfig{}).Fetch(context.Background(), 510, 510, tracked)
+	require.NoError(t, err)
+	assert.Equal(t, []uint64{510_005}, positions(logs))
+}
+
+// A Fetch that fails part of the way keeps what it has: the next one from
+// the same block asks only for the rest.
+func TestFetchTakesUpAFailedFetch(t *testing.T) {
+	fix := newFixture(t)
+	fix.chain.withTimestamps = true
+	fix.chain.maxRange = 100
+
+	wallet := addr(1)
+	tracked := fakeTracked{string(wallet): KindSplitWalletV2}
+
+	fix.chain.emit(510, 0, wallet, nil, splitUpdated)
+	fix.chain.emit(790, 0, wallet, nil, setPaused)
+
+	fetcher := fix.fetcher(t, FetcherConfig{MaxLogRange: 100})
+
+	fix.chain.failFrom = 700
+
+	_, err := fetcher.Fetch(context.Background(), 500, 799, tracked)
+	require.Error(t, err)
+
+	fix.chain.failFrom = 0
+	fix.chain.reset()
+
+	logs, err := fetcher.Fetch(context.Background(), 500, 799, tracked)
+	require.NoError(t, err)
+	assert.Equal(t, []uint64{510_000, 790_000}, positions(logs))
+
+	for _, query := range fix.chain.seen() {
+		assert.GreaterOrEqual(t, query.from, uint64(700), "blocks that were fetched are not asked for again")
+	}
 }
 
 func TestFetchDropsRepeatedLogs(t *testing.T) {

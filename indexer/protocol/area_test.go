@@ -249,3 +249,21 @@ func selector(t *testing.T, abiName, signature string, inputs ...any) []byte {
 
 	return calldata
 }
+
+// The log fetcher asks for the events of created contracts by signature, so
+// every event the handlers know of such a contract must be in its list.
+// Liquid splits are asked for by address and need none.
+func TestFetcherAsksForEveryFollowedEvent(t *testing.T) {
+	asked := make(map[string]bool, len(chain.FollowedContractEvents))
+	for _, signature := range chain.FollowedContractEvents {
+		asked[signature] = true
+	}
+
+	for _, row := range routes() {
+		if row.kind == chain.KindUnknown || row.kind == chain.KindLiquidSplit {
+			continue
+		}
+
+		require.True(t, asked[row.signature], "%s of %s is not asked for", row.signature, row.kind)
+	}
+}

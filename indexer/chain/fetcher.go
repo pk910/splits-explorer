@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/sirupsen/logrus"
 
@@ -80,7 +81,31 @@ type fetcher struct {
 	// closes in on it instead of running into it again and again.
 	good    uint64
 	tooWide uint64
+	// kept is what a Fetch that failed had already fetched, for the next
+	// Fetch from the same block.
+	kept *progress
+	// byAddressUntil is until when queries by signature are asked by
+	// address, after a node said that it takes none without an address.
+	byAddressUntil time.Time
+	now            func() time.Time
 }
+
+// progress is the part of a Fetch that is done: the logs of the blocks
+// from..next-1 and the contracts found in them.
+type progress struct {
+	from, next uint64
+	collected  []rpc.Log
+	followed   *overlay
+}
+
+const (
+	// narrowRange is the block range at which a query by signature whose
+	// answer is still too large is asked by address instead.
+	narrowRange = 32
+	// byAddressFor is how long queries by signature are asked by address
+	// after a node refused one for want of an address.
+	byAddressFor = 10 * time.Minute
+)
 
 var _ LogFetcher = (*fetcher)(nil)
 
@@ -112,6 +137,7 @@ func NewLogFetcher(
 		queries:    cfg.Queries,
 		maxRange:   cfg.MaxLogRange,
 		groupSize:  cfg.MaxAddressesPerQuery,
+		now:        time.Now,
 	}
 
 	if created.maxRange == 0 {
@@ -159,11 +185,24 @@ func (f *fetcher) Fetch(ctx context.Context, from, to uint64, tracked Tracked) (
 
 	followed := newOverlay(tracked)
 	collected := make([]rpc.Log, 0, 256)
+	start := from
+
+	// A Fetch that failed part of the way is taken up where it stopped: the
+	// queries it had answered are not asked again.
+	if kept := f.kept; kept != nil && kept.from == from && kept.next-1 <= to {
+		followed, collected, start = kept.followed.over(tracked), kept.collected, kept.next
+	}
+
+	f.kept = nil
+
+	if start > to {
+		return f.finish(ctx, collected)
+	}
 
 	// once narrows a single query to what the source said it accepts.
 	var once uint64
 
-	for next := from; ; {
+	for next := start; ; {
 		width := f.width
 		if once != 0 {
 			width, once = min(width, once), 0
@@ -189,6 +228,10 @@ func (f *fetcher) Fetch(ctx context.Context, from, to uint64, tracked Tracked) (
 
 			continue
 		default:
+			if next > from {
+				f.kept = &progress{from: from, next: next, collected: collected, followed: followed}
+			}
+
 			return nil, fmt.Errorf("chain: fetch logs of blocks %d..%d: %w", next, end, err)
 		}
 
@@ -383,25 +426,11 @@ func (f *fetcher) run(ctx context.Context, query *Query, from, to uint64, follow
 			return nil, nil
 		}
 
-		logs, err := f.source.Logs(ctx, &rpc.LogFilter{FromBlock: from, ToBlock: to, Topics: filterTopics})
-		if err != nil {
-			return nil, err
-		}
-
 		if len(query.Kinds) == 0 {
-			return logs, nil
+			return f.source.Logs(ctx, &rpc.LogFilter{FromBlock: from, ToBlock: to, Topics: filterTopics})
 		}
 
-		kept := logs[:0]
-
-		for i := range logs {
-			kind, ok := followed.Kind(logs[i].Address)
-			if ok && containsKind(query.Kinds, kind) {
-				kept = append(kept, logs[i])
-			}
-		}
-
-		return kept, nil
+		return f.bySignature(ctx, query, from, to, filterTopics, followed)
 	}
 
 	addresses := make([][]byte, 0, len(query.Sources))
@@ -417,13 +446,81 @@ func (f *fetcher) run(ctx context.Context, query *Query, from, to uint64, follow
 		addresses = append(addresses, followed.Addresses(kind)...)
 	}
 
+	return f.byAddress(ctx, from, to, addresses, filterTopics)
+}
+
+// bySignature asks for the events of the followed contracts of a query's
+// kinds without naming them, and drops the logs of every other contract.
+// That is one request whatever the number of contracts. The contracts are
+// asked for by address instead, with the same topics, where that cannot
+// work: a node that takes no log query without an address, or an answer
+// that is too large although the block range is narrow already.
+func (f *fetcher) bySignature(
+	ctx context.Context,
+	query *Query,
+	from, to uint64,
+	topics [][][]byte,
+	followed *overlay,
+) ([]rpc.Log, error) {
+	named := func() ([]rpc.Log, error) {
+		addresses := make([][]byte, 0, 64)
+		for _, kind := range query.Kinds {
+			addresses = append(addresses, followed.Addresses(kind)...)
+		}
+
+		return f.byAddress(ctx, from, to, addresses, topics)
+	}
+
+	if f.now().Before(f.byAddressUntil) {
+		return named()
+	}
+
+	logs, err := f.source.Logs(ctx, &rpc.LogFilter{FromBlock: from, ToBlock: to, Topics: topics})
+
+	switch {
+	case err == nil:
+	case errors.Is(err, rpc.ErrAddressRequired):
+		f.byAddressUntil = f.now().Add(byAddressFor)
+
+		f.log.WithField("query", query.Name).WithError(err).
+			Warn("node takes no log query without an address, asking by address for a while")
+
+		return named()
+	case errors.Is(err, rpc.ErrTooManyResults) && to-from < narrowRange:
+		f.log.WithFields(logrus.Fields{"query": query.Name, "from": from, "to": to}).WithError(err).
+			Debug("answer by signature is too large, asking by address")
+
+		return named()
+	default:
+		return nil, err
+	}
+
+	kept := logs[:0]
+
+	for i := range logs {
+		kind, ok := followed.Kind(logs[i].Address)
+		if ok && containsKind(query.Kinds, kind) {
+			kept = append(kept, logs[i])
+		}
+	}
+
+	return kept, nil
+}
+
+// byAddress asks for the logs of addresses, in groups.
+func (f *fetcher) byAddress(
+	ctx context.Context,
+	from, to uint64,
+	addresses [][]byte,
+	topics [][][]byte,
+) ([]rpc.Log, error) {
 	collected := make([]rpc.Log, 0, 64)
 
 	for start := 0; start < len(addresses); start += f.groupSize {
 		group := addresses[start:min(start+f.groupSize, len(addresses))]
 
 		logs, err := f.source.Logs(ctx, &rpc.LogFilter{
-			FromBlock: from, ToBlock: to, Addresses: group, Topics: filterTopics,
+			FromBlock: from, ToBlock: to, Addresses: group, Topics: topics,
 		})
 		if err != nil {
 			return nil, err
@@ -584,6 +681,20 @@ func (o *overlay) fork() *overlay {
 	}
 
 	return copied
+}
+
+// over returns the overlay with the same added contracts over another view
+// of the followed contracts. Those the view holds by now are left out.
+func (o *overlay) over(base Tracked) *overlay {
+	moved := newOverlay(base)
+
+	for kind, addresses := range o.byKind {
+		for _, address := range addresses {
+			moved.add(address, kind)
+		}
+	}
+
+	return moved
 }
 
 // adopt takes over what a fork has found.
