@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -300,4 +301,30 @@ func TestStatedLimit(t *testing.T) {
 		require.ErrorIs(t, failure, ErrRangeTooLarge, wording)
 		assert.Equal(t, want, failure.RangeLimit, wording)
 	}
+}
+
+func TestLogAnswerThatIsTooLargeIsARefusal(t *testing.T) {
+	server := rpctest.NewServer(t, func(method string, params []json.RawMessage) (any, *rpctest.Error) {
+		if method != "eth_getLogs" {
+			return echo(method, params)
+		}
+
+		return []any{strings.Repeat("00", 4096)}, nil
+	})
+
+	target, output := newTestClient(t, Config{}, server)
+	target.(*client).maxLogBytes = 1024 //nolint:errcheck // tests know the type
+
+	// The caller is told to ask for less, and the endpoint has not failed.
+	err := askLogs(t, target, 100)
+	require.ErrorIs(t, err, ErrTooManyResults)
+	assert.True(t, IsLimit(err))
+	assert.NotContains(t, output.String(), "rpc endpoint failed")
+
+	// Other calls are not held to the limit of log queries.
+	var answer string
+
+	call := &Call{Method: "eth_chainId", Params: []any{strings.Repeat("11", 4096)}, Result: &answer}
+	require.NoError(t, target.Do(context.Background(), call))
+	require.NoError(t, call.Err)
 }

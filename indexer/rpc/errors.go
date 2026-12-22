@@ -354,6 +354,8 @@ type transportError struct {
 	// needsAddress is set when the endpoint refused a log query because it
 	// names no address.
 	needsAddress bool
+	// tooLarge is set when the answer was longer than what is read.
+	tooLarge bool
 }
 
 // Is lets a caller find out that a log query failed for want of an address.

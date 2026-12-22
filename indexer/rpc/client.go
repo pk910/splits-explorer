@@ -70,7 +70,12 @@ type Call struct {
 }
 
 const (
-	maxResponseBytes = 1 << 30
+	// maxResponseBytes is the largest answer that is read. maxLogBytes is
+	// the largest answer to a log query: a larger one is refused as one
+	// with too many results, so that its caller asks for fewer blocks. The
+	// logs of one block fit it many times over.
+	maxResponseBytes = 256 << 20
+	maxLogBytes      = 32 << 20
 	// An endpoint that failed is left alone for coolDownBase, twice as long
 	// after every further failure in a row, at most coolDownMax. Measured
 	// on 2026-12-21: Infura answers over its rate with status 429 and no
@@ -292,6 +297,9 @@ type client struct {
 	// coolDown is coolDownBase and patience logPatience; tests shorten them.
 	coolDown time.Duration
 	patience time.Duration
+	// maxLogBytes is the largest answer to a log query that is read; tests
+	// lower it.
+	maxLogBytes int
 
 	// requests counts the HTTP requests sent, calls the JSON-RPC calls in
 	// them, failures the requests no endpoint answered usably.
@@ -326,9 +334,10 @@ func NewClient(log logrus.FieldLogger, cfg *Config) (Client, error) {
 				ResponseHeaderTimeout: resolved.Timeout,
 			},
 		},
-		endpoints: make([]*endpoint, 0, len(resolved.Endpoints)),
-		coolDown:  coolDownBase,
-		patience:  logPatience,
+		endpoints:   make([]*endpoint, 0, len(resolved.Endpoints)),
+		coolDown:    coolDownBase,
+		patience:    logPatience,
+		maxLogBytes: maxLogBytes,
 	}
 
 	for i, configured := range resolved.Endpoints {
@@ -832,7 +841,23 @@ func (c *client) converse(ctx context.Context, target *endpoint, calls []*Call) 
 	c.calls.Add(int64(len(calls)))
 	target.counted.sent(calls)
 
-	raw, err := c.post(ctx, target, body)
+	limit := maxResponseBytes
+	if len(calls) == 1 && calls[0].Method == "eth_getLogs" {
+		limit = c.maxLogBytes
+	}
+
+	raw, err := c.post(ctx, target, body, limit)
+	var oversized *transportError
+	if errors.As(err, &oversized) && oversized.tooLarge && limit == c.maxLogBytes {
+		calls[0].Err, calls[0].null, calls[0].by = &Error{
+			Method:  "eth_getLogs",
+			Message: fmt.Sprintf("the answer is larger than %d bytes", limit),
+			kind:    kindResults,
+		}, false, target
+
+		return nil
+	}
+
 	if err != nil {
 		c.failures.Add(1)
 
@@ -968,7 +993,7 @@ func encodeCalls(calls []*Call) ([]byte, error) {
 // post sends a body and returns the answer's body. Its errors name the
 // endpoint by index and never carry the URL: the error of net/http is
 // unwrapped to its cause, which has none.
-func (c *client) post(ctx context.Context, target *endpoint, body []byte) ([]byte, error) {
+func (c *client) post(ctx context.Context, target *endpoint, body []byte, limit int) ([]byte, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, target.url, bytes.NewReader(body))
 	if err != nil {
 		return nil, &transportError{endpoint: target.index, reason: "cannot build the request"}
@@ -984,13 +1009,13 @@ func (c *client) post(ctx context.Context, target *endpoint, body []byte) ([]byt
 
 	defer func() { _ = response.Body.Close() }()
 
-	raw, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
+	raw, err := io.ReadAll(io.LimitReader(response.Body, int64(limit)+1))
 	if err != nil {
 		return nil, &transportError{endpoint: target.index, reason: "read answer: " + causeOf(err)}
 	}
 
-	if len(raw) > maxResponseBytes {
-		return nil, &transportError{endpoint: target.index, reason: "answer is too large"}
+	if len(raw) > limit {
+		return nil, &transportError{endpoint: target.index, reason: "answer is too large", tooLarge: true}
 	}
 
 	// Nodes answer JSON-RPC errors with status 200, some with 4xx or 5xx

@@ -196,7 +196,7 @@ func fetchLogDay(
 	for from := first; from <= last; from += width {
 		to := min(from+width-1, last)
 
-		logs, err := fetcher.Fetch(ctx, from, to, emptyTracked{})
+		logs, _, err := fetcher.Fetch(ctx, from, to, 0, emptyTracked{})
 		if err != nil {
 			if saysQuota(err.Error()) && watch.seen.CompareAndSwap(false, true) {
 				watch.words.Store(fmt.Sprintf("chain %s: %v", name, err))

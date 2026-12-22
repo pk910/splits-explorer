@@ -573,6 +573,27 @@ func TestServiceHandlerErrorWritesNothing(t *testing.T) {
 	requireSameStore(t, before, dump(t, st))
 }
 
+func TestServiceTakesWhatTheFetcherReached(t *testing.T) {
+	st := newStore(t)
+	seed(t, st)
+
+	cfg := Config{UntilBlock: map[string]uint64{"base": 160}}
+	h := newHarness(t, st, cfg, nil, 500)
+	h.fetcher.blocks = 20
+
+	require.NoError(t, h.run(t))
+
+	// Every pass goes on behind the block the one before reached.
+	calls := h.fetcher.recorded()
+	require.NotEmpty(t, calls)
+
+	for i := 1; i < len(calls); i++ {
+		assert.Equal(t, calls[i-1].from+20, calls[i].from)
+	}
+
+	assert.Equal(t, uint64(160), readCursor(t, st).Block)
+}
+
 func TestServiceEmptyRanges(t *testing.T) {
 	// The clock moves 30 seconds with every fetch.
 	t.Run("cursor at most once a minute, no journal", func(t *testing.T) {
@@ -940,12 +961,12 @@ type hangingFetcher struct {
 	calls   atomic.Int64
 }
 
-func (f *hangingFetcher) Fetch(ctx context.Context, _, _ uint64, _ chain.Tracked) ([]chain.Log, error) {
+func (f *hangingFetcher) Fetch(ctx context.Context, _, _ uint64, _ int, _ chain.Tracked) ([]chain.Log, uint64, error) {
 	f.calls.Add(1)
 	f.once.Do(func() { close(f.entered) })
 	<-ctx.Done()
 
-	return nil, ctx.Err()
+	return nil, 0, ctx.Err()
 }
 
 func TestServiceKeepsTrying(t *testing.T) {

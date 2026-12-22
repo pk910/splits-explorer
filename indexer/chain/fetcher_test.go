@@ -47,7 +47,7 @@ func TestFetchOrderAndTimestamps(t *testing.T) {
 			fix.chain.emit(601, 0, splitMain, nil, otherTopic) // after the range
 			fix.chain.emit(600, 250, wallet, nil, splitUpdated, pad32([]byte{9}))
 
-			logs, err := fix.fetcher(t, FetcherConfig{}).Fetch(context.Background(), 500, 600, tracked)
+			logs, _, err := fix.fetcher(t, FetcherConfig{}).Fetch(context.Background(), 500, 600, 0, tracked)
 			require.NoError(t, err)
 
 			assert.Equal(t, []uint64{510_000, 510_004, 520_001, 520_002, 520_003, 530_009, 600_250}, positions(logs))
@@ -140,8 +140,8 @@ func TestFetchTwoPasses(t *testing.T) {
 
 			tracked := fakeTracked{string(old): KindSplitWalletV2}
 
-			logs, err := fix.fetcher(t, FetcherConfig{MaxLogRange: test.maxRange}).
-				Fetch(context.Background(), 505, 520, tracked)
+			logs, _, err := fix.fetcher(t, FetcherConfig{MaxLogRange: test.maxRange}).
+				Fetch(context.Background(), 505, 520, 0, tracked)
 			require.NoError(t, err)
 
 			assert.Equal(t,
@@ -170,7 +170,7 @@ func TestFetchSinglePassMissesNewContracts(t *testing.T) {
 		plan[i].Pass = 1
 	}
 
-	logs, err := fix.fetcher(t, FetcherConfig{Queries: plan}).Fetch(context.Background(), 505, 520, fakeTracked{})
+	logs, _, err := fix.fetcher(t, FetcherConfig{Queries: plan}).Fetch(context.Background(), 505, 520, 0, fakeTracked{})
 	require.NoError(t, err)
 	assert.Equal(t, []uint64{510_005}, positions(logs))
 }
@@ -190,7 +190,7 @@ func TestFetchNarrowsOnRangeLimit(t *testing.T) {
 
 	fetcher := fix.fetcher(t, FetcherConfig{MaxLogRange: 16_000})
 
-	logs, err := fetcher.Fetch(context.Background(), 2000, 21_999, fakeTracked{})
+	logs, _, err := fetcher.Fetch(context.Background(), 2000, 21_999, 0, fakeTracked{})
 	require.NoError(t, err)
 	assert.Equal(t, want, positions(logs))
 
@@ -216,7 +216,7 @@ func TestFetchNarrowsOnRangeLimit(t *testing.T) {
 	// The width is remembered: the next call is not refused at all.
 	fix.chain.reset()
 
-	logs, err = fetcher.Fetch(context.Background(), 2000, 21_999, fakeTracked{})
+	logs, _, err = fetcher.Fetch(context.Background(), 2000, 21_999, 0, fakeTracked{})
 	require.NoError(t, err)
 	assert.Equal(t, want, positions(logs))
 
@@ -256,7 +256,7 @@ func TestFetchNarrowsOnResultLimit(t *testing.T) {
 
 			fetcher := fix.fetcher(t, FetcherConfig{MaxLogRange: 4096})
 
-			logs, err := fetcher.Fetch(context.Background(), 1000, 9000, fakeTracked{})
+			logs, _, err := fetcher.Fetch(context.Background(), 1000, 9000, 0, fakeTracked{})
 			require.NoError(t, err)
 			assert.Equal(t, want, positions(logs))
 
@@ -277,7 +277,7 @@ func TestFetchGivesUpOnOneBlock(t *testing.T) {
 		fix.chain.emit(700, index, addr(1001), nil, otherTopic)
 	}
 
-	_, err := fix.fetcher(t, FetcherConfig{}).Fetch(context.Background(), 600, 800, fakeTracked{})
+	_, _, err := fix.fetcher(t, FetcherConfig{}).Fetch(context.Background(), 600, 800, 0, fakeTracked{})
 	require.ErrorIs(t, err, rpc.ErrTooManyResults)
 	require.ErrorContains(t, err, "blocks 700..700")
 }
@@ -296,7 +296,7 @@ func TestFetchAddressGroups(t *testing.T) {
 	fix.chain.emit(512, 0, addr(1201), nil, otherTopic)
 	fix.chain.emit(513, 0, addr(1202), nil, otherTopic)
 
-	logs, err := fix.fetcher(t, FetcherConfig{}).Fetch(context.Background(), 500, 600, tracked)
+	logs, _, err := fix.fetcher(t, FetcherConfig{}).Fetch(context.Background(), 500, 600, 0, tracked)
 	require.NoError(t, err)
 	assert.Equal(t, []uint64{510_000, 511_000, 512_000, 513_000}, positions(logs))
 
@@ -312,7 +312,7 @@ func TestFetchAddressGroups(t *testing.T) {
 
 	fix.chain.reset()
 
-	_, err = fix.fetcher(t, FetcherConfig{MaxAddressesPerQuery: 100}).Fetch(context.Background(), 500, 600, tracked)
+	_, _, err = fix.fetcher(t, FetcherConfig{MaxAddressesPerQuery: 100}).Fetch(context.Background(), 500, 600, 0, tracked)
 	require.NoError(t, err)
 	assert.Len(t, fix.chain.seen(), 1+13)
 }
@@ -324,7 +324,7 @@ func TestFetchRespectsStartBlocks(t *testing.T) {
 	fetcher := fix.fetcher(t, FetcherConfig{})
 
 	// Before the first contract exists nothing is asked.
-	logs, err := fetcher.Fetch(context.Background(), 0, 99, fakeTracked{})
+	logs, _, err := fetcher.Fetch(context.Background(), 0, 99, 0, fakeTracked{})
 	require.NoError(t, err)
 	assert.Empty(t, logs)
 	assert.Empty(t, fix.chain.seen())
@@ -336,7 +336,7 @@ func TestFetchRespectsStartBlocks(t *testing.T) {
 	}{{50, 150, 1}, {150, 250, 2}, {250, 300, 3}, {301, 400, 3}} {
 		fix.chain.reset()
 
-		_, err = fetcher.Fetch(context.Background(), test.from, test.to, fakeTracked{})
+		_, _, err = fetcher.Fetch(context.Background(), test.from, test.to, 0, fakeTracked{})
 		require.NoError(t, err)
 		require.Len(t, fix.chain.seen(), 1)
 		assert.Equal(t, test.addresses, fix.chain.seen()[0].addresses)
@@ -365,7 +365,7 @@ func TestFetchFailover(t *testing.T) {
 	fetcher, err := NewLogFetcher(logger, client, fix.contracts, fix.discoverer, &FetcherConfig{})
 	require.NoError(t, err)
 
-	logs, err := fetcher.Fetch(context.Background(), 500, 600, fakeTracked{})
+	logs, _, err := fetcher.Fetch(context.Background(), 500, 600, 0, fakeTracked{})
 	require.NoError(t, err)
 	assert.Equal(t, []uint64{510_000}, positions(logs))
 	assert.Equal(t, timestampOf(510), logs[0].Timestamp)
@@ -406,14 +406,14 @@ func TestFetchModulesAndLiquidSplits(t *testing.T) {
 		emitterDiscoverer{topic: createLiquidSplit, kind: KindLiquidSplit}, &FetcherConfig{})
 	require.NoError(t, err)
 
-	logs, err := fetcher.Fetch(context.Background(), 506, 600, tracked)
+	logs, _, err := fetcher.Fetch(context.Background(), 506, 600, 0, tracked)
 	require.NoError(t, err)
 	assert.Equal(t, []uint64{510_000, 511_000, 512_000, 512_001}, positions(logs))
 
 	// Before the liquid split factory exists nothing is asked by signature.
 	fix.chain.reset()
 
-	_, err = fetcher.Fetch(context.Background(), 400, 504, fakeTracked{})
+	_, _, err = fetcher.Fetch(context.Background(), 400, 504, 0, fakeTracked{})
 	require.NoError(t, err)
 
 	for _, query := range fix.chain.seen() {
@@ -429,7 +429,7 @@ func TestFetchModulesAndLiquidSplits(t *testing.T) {
 		emitterDiscoverer{topic: createLiquidSplit, kind: KindLiquidSplit}, &FetcherConfig{Queries: plan})
 	require.NoError(t, err)
 
-	logs, err = extended.Fetch(context.Background(), 506, 600, tracked)
+	logs, _, err = extended.Fetch(context.Background(), 506, 600, 0, tracked)
 	require.NoError(t, err)
 	assert.Equal(t, []uint64{510_000, 511_000, 512_000, 512_001, 513_000}, positions(logs))
 }
@@ -466,7 +466,7 @@ func TestFetchByAddressWhereTheNodeWantsOne(t *testing.T) {
 
 	fetcher := fix.fetcher(t, FetcherConfig{})
 
-	logs, err := fetcher.Fetch(context.Background(), 500, 600, tracked)
+	logs, _, err := fetcher.Fetch(context.Background(), 500, 600, 0, tracked)
 	require.NoError(t, err)
 	assert.Equal(t, []uint64{510_000, 511_000, 511_001}, positions(logs))
 
@@ -482,7 +482,7 @@ func TestFetchByAddressWhereTheNodeWantsOne(t *testing.T) {
 
 	fix.chain.reset()
 
-	_, err = fetcher.Fetch(context.Background(), 601, 700, tracked)
+	_, _, err = fetcher.Fetch(context.Background(), 601, 700, 0, tracked)
 	require.NoError(t, err)
 
 	for _, query := range fix.chain.seen() {
@@ -509,7 +509,7 @@ func TestFetchManyContractsWithOneQuery(t *testing.T) {
 	fix.chain.emit(511, 1, addr(9000), nil, setPaused) // not followed
 	fix.chain.emit(512, 0, addr(5000), nil, otherTopic)
 
-	logs, err := fix.fetcher(t, FetcherConfig{}).Fetch(context.Background(), 500, 600, tracked)
+	logs, _, err := fix.fetcher(t, FetcherConfig{}).Fetch(context.Background(), 500, 600, 0, tracked)
 	require.NoError(t, err)
 	assert.Equal(t, []uint64{510_000, 511_000, 512_000}, positions(logs))
 
@@ -538,7 +538,7 @@ func TestFetchByAddressWhereTheAnswerIsTooLarge(t *testing.T) {
 
 	fix.chain.emit(510, 5, wallet, nil, setPaused)
 
-	logs, err := fix.fetcher(t, FetcherConfig{}).Fetch(context.Background(), 510, 510, tracked)
+	logs, _, err := fix.fetcher(t, FetcherConfig{}).Fetch(context.Background(), 510, 510, 0, tracked)
 	require.NoError(t, err)
 	assert.Equal(t, []uint64{510_005}, positions(logs))
 }
@@ -560,13 +560,13 @@ func TestFetchTakesUpAFailedFetch(t *testing.T) {
 
 	fix.chain.failFrom = 700
 
-	_, err := fetcher.Fetch(context.Background(), 500, 799, tracked)
+	_, _, err := fetcher.Fetch(context.Background(), 500, 799, 0, tracked)
 	require.Error(t, err)
 
 	fix.chain.failFrom = 0
 	fix.chain.reset()
 
-	logs, err := fetcher.Fetch(context.Background(), 500, 799, tracked)
+	logs, _, err := fetcher.Fetch(context.Background(), 500, 799, 0, tracked)
 	require.NoError(t, err)
 	assert.Equal(t, []uint64{510_000, 790_000}, positions(logs))
 
@@ -588,7 +588,7 @@ func TestFetchDropsRepeatedLogs(t *testing.T) {
 		{Name: "b", Pass: 2, Mode: QueryByAddress, Sources: []Source{SourceSplitMain, SourcePullSplitFactory}},
 	}
 
-	logs, err := fix.fetcher(t, FetcherConfig{Queries: plan}).Fetch(context.Background(), 500, 600, fakeTracked{})
+	logs, _, err := fix.fetcher(t, FetcherConfig{Queries: plan}).Fetch(context.Background(), 500, 600, 0, fakeTracked{})
 	require.NoError(t, err)
 	assert.Equal(t, []uint64{510_000, 510_001}, positions(logs))
 }
@@ -597,10 +597,10 @@ func TestFetchErrors(t *testing.T) {
 	t.Run("reversed range", func(t *testing.T) {
 		fix := newFixture(t)
 
-		_, err := fix.fetcher(t, FetcherConfig{}).Fetch(context.Background(), 10, 9, fakeTracked{})
+		_, _, err := fix.fetcher(t, FetcherConfig{}).Fetch(context.Background(), 10, 9, 0, fakeTracked{})
 		require.Error(t, err)
 
-		_, err = fix.fetcher(t, FetcherConfig{}).Fetch(context.Background(), 1, 2, nil)
+		_, _, err = fix.fetcher(t, FetcherConfig{}).Fetch(context.Background(), 1, 2, 0, nil)
 		require.Error(t, err)
 	})
 
@@ -609,7 +609,7 @@ func TestFetchErrors(t *testing.T) {
 		fix.chain.removed = true
 		fix.chain.emit(510, 0, addr(1001), nil, otherTopic)
 
-		_, err := fix.fetcher(t, FetcherConfig{}).Fetch(context.Background(), 500, 600, fakeTracked{})
+		_, _, err := fix.fetcher(t, FetcherConfig{}).Fetch(context.Background(), 500, 600, 0, fakeTracked{})
 		require.ErrorContains(t, err, "removed log")
 	})
 
@@ -618,7 +618,7 @@ func TestFetchErrors(t *testing.T) {
 		fix.discoverer.fail = true
 		fix.chain.emit(510, 0, addr(1001), nil, otherTopic)
 
-		_, err := fix.fetcher(t, FetcherConfig{}).Fetch(context.Background(), 500, 600, fakeTracked{})
+		_, _, err := fix.fetcher(t, FetcherConfig{}).Fetch(context.Background(), 500, 600, 0, fakeTracked{})
 		require.ErrorContains(t, err, "cannot decode log")
 	})
 
@@ -626,7 +626,7 @@ func TestFetchErrors(t *testing.T) {
 		fix := newFixture(t)
 		fix.server.FailNext(-1, http.StatusBadGateway, nil, "")
 
-		_, err := fix.fetcher(t, FetcherConfig{}).Fetch(context.Background(), 500, 600, fakeTracked{})
+		_, _, err := fix.fetcher(t, FetcherConfig{}).Fetch(context.Background(), 500, 600, 0, fakeTracked{})
 		require.ErrorIs(t, err, rpc.ErrUnavailable)
 	})
 
@@ -636,7 +636,7 @@ func TestFetchErrors(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 
-		_, err := fix.fetcher(t, FetcherConfig{}).Fetch(ctx, 500, 600, fakeTracked{})
+		_, _, err := fix.fetcher(t, FetcherConfig{}).Fetch(ctx, 500, 600, 0, fakeTracked{})
 		require.ErrorIs(t, err, context.Canceled)
 	})
 
@@ -863,4 +863,64 @@ func TestBlockTimeOfTheFinalizedBlockIsKnown(t *testing.T) {
 	at, err = reader.BlockTime(context.Background(), 499)
 	require.NoError(t, err)
 	assert.Equal(t, uint64(1499), at)
+}
+
+func TestFetchStopsWhereTheLimitIsReached(t *testing.T) {
+	fix := newFixture(t)
+	fix.chain.withTimestamps = true
+
+	wallet := addr(1)
+	tracked := fakeTracked{string(wallet): KindSplitWalletV2}
+
+	// One log in every block.
+	for block := uint64(500); block < 800; block++ {
+		fix.chain.emit(block, 0, wallet, nil, splitUpdated)
+	}
+
+	fetcher := fix.fetcher(t, FetcherConfig{MaxLogRange: 100})
+
+	// The first range holds twice the limit: the rest is not asked for.
+	logs, reached, err := fetcher.Fetch(context.Background(), 500, 799, 50, tracked)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(599), reached)
+	assert.Len(t, logs, 100)
+
+	for _, query := range fix.chain.seen() {
+		assert.LessOrEqual(t, query.to, uint64(599))
+	}
+
+	// The caller took the logs up to block 549. What was fetched behind
+	// them fills the limit again: no query at all.
+	fix.chain.reset()
+
+	logs, reached, err = fetcher.Fetch(context.Background(), 550, 799, 50, tracked)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(599), reached)
+	assert.Len(t, logs, 50)
+	assert.Equal(t, uint64(550), logs[0].Block)
+	assert.Empty(t, fix.chain.seen())
+
+	// The next range is as wide as the blocks that hold the limit.
+	logs, reached, err = fetcher.Fetch(context.Background(), 600, 799, 50, tracked)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(649), reached)
+	assert.Len(t, logs, 50)
+
+	for _, query := range fix.chain.seen() {
+		assert.Equal(t, uint64(600), query.from)
+		assert.Equal(t, uint64(649), query.to)
+	}
+
+	// Without a limit the whole range is fetched, from where the last
+	// call stopped.
+	fix.chain.reset()
+
+	logs, reached, err = fetcher.Fetch(context.Background(), 600, 799, 0, tracked)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(799), reached)
+	assert.Len(t, logs, 200)
+
+	for _, query := range fix.chain.seen() {
+		assert.GreaterOrEqual(t, query.from, uint64(650))
+	}
 }

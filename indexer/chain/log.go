@@ -151,12 +151,18 @@ type Discoverer interface {
 
 // LogFetcher returns the logs the handlers need.
 type LogFetcher interface {
-	// Fetch returns all relevant logs of the blocks from..to (inclusive),
-	// ordered by (block, log index), with block timestamps set. tracked
-	// holds the followed contracts as of block from-1; contracts created
-	// inside the range are found through the Discoverer the fetcher was
-	// built with.
-	Fetch(ctx context.Context, from, to uint64, tracked Tracked) ([]Log, error)
+	// Fetch returns all relevant logs of the blocks from..reached
+	// (inclusive), ordered by (block, log index), with block timestamps
+	// set. reached is to, or an earlier block if the logs up to it are
+	// limit or more already: a range that holds far more logs than its
+	// caller can take at once is not fetched whole. A limit of zero is
+	// none. tracked holds the followed contracts as of block from-1;
+	// contracts created inside the range are found through the Discoverer
+	// the fetcher was built with.
+	//
+	// What was fetched stays with the fetcher: a call that starts inside
+	// the blocks of the last one does not ask for them again.
+	Fetch(ctx context.Context, from, to uint64, limit int, tracked Tracked) (logs []Log, reached uint64, err error)
 }
 
 // HeadReader tells how far a chain can be indexed.

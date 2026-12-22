@@ -275,14 +275,21 @@ type fakeFetcher struct {
 	calls []fetchCall
 	// onCall runs on every call, before the answer.
 	onCall func()
+	// blocks, if not zero, is how many blocks one call reaches at most.
+	blocks uint64
 }
 
-func (f *fakeFetcher) Fetch(ctx context.Context, from, to uint64, tracked chain.Tracked) ([]chain.Log, error) {
+func (f *fakeFetcher) Fetch(
+	ctx context.Context,
+	from, to uint64,
+	_ int,
+	tracked chain.Tracked,
+) ([]chain.Log, uint64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 
 	f.calls = append(f.calls, fetchCall{
@@ -295,7 +302,11 @@ func (f *fakeFetcher) Fetch(ctx context.Context, from, to uint64, tracked chain.
 	}
 
 	if f.err != nil {
-		return nil, f.err
+		return nil, 0, f.err
+	}
+
+	if f.blocks > 0 && to-from >= f.blocks {
+		to = from + f.blocks - 1
 	}
 
 	out := make([]chain.Log, 0, 16)
@@ -306,7 +317,7 @@ func (f *fakeFetcher) Fetch(ctx context.Context, from, to uint64, tracked chain.
 		}
 	}
 
-	return out, nil
+	return out, to, nil
 }
 
 func (f *fakeFetcher) recorded() []fetchCall {

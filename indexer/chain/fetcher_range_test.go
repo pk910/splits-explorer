@@ -46,7 +46,7 @@ func TestFetchFollowsWhatTheSourceAccepts(t *testing.T) {
 		&FetcherConfig{MaxLogRange: 1000})
 	require.NoError(t, err)
 
-	_, err = fetcher.Fetch(context.Background(), 5000, 5049, fakeTracked{})
+	_, _, err = fetcher.Fetch(context.Background(), 5000, 5049, 0, fakeTracked{})
 	require.NoError(t, err)
 	require.NotEmpty(t, source.widths)
 
@@ -56,7 +56,7 @@ func TestFetchFollowsWhatTheSourceAccepts(t *testing.T) {
 
 	source.limit, source.widths = 0, nil
 
-	_, err = fetcher.Fetch(context.Background(), 5050, 7049, fakeTracked{})
+	_, _, err = fetcher.Fetch(context.Background(), 5050, 7049, 0, fakeTracked{})
 	require.NoError(t, err)
 	require.NotEmpty(t, source.widths)
 

@@ -116,7 +116,7 @@ func TestLiveFetchTwoPasses(t *testing.T) {
 	fetcher, err := NewLogFetcher(logger, client, cfg, splitCreatedDiscoverer{contracts: cfg}, &FetcherConfig{})
 	require.NoError(t, err)
 
-	logs, err := fetcher.Fetch(ctx, 26_637_050, 26_637_150, emptyTracked{})
+	logs, _, err := fetcher.Fetch(ctx, 26_637_050, 26_637_150, 0, emptyTracked{})
 	require.NoError(t, err)
 	require.NotEmpty(t, logs)
 

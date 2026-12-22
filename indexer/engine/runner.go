@@ -559,23 +559,31 @@ func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 		to = r.until
 	}
 
+	limit := r.svc.cfg.MaxBatchLogs
+	if r.logLimit > 0 {
+		limit = r.logLimit
+	}
+
 	r.enter("fetching logs", from, to, 0)
 
-	logs, err := r.chain.Fetcher.Fetch(ctx, from, to, r.tracked)
+	// The fetcher stops at the block where the batch is full, and keeps
+	// what it fetched beyond the cut below for the next pass.
+	logs, reached, err := r.chain.Fetcher.Fetch(ctx, from, to, limit, r.tracked)
 	if err != nil {
 		return 0, fmt.Errorf("engine: fetch logs of %d..%d: %w", from, to, err)
 	}
+
+	if reached < from || reached > to {
+		return 0, fmt.Errorf("engine: fetcher reached block %d of the range %d..%d", reached, from, to)
+	}
+
+	to = reached
 
 	if err := checkLogs(logs, from, to); err != nil {
 		return 0, err
 	}
 
 	fetched := len(logs)
-
-	limit := r.svc.cfg.MaxBatchLogs
-	if r.logLimit > 0 {
-		limit = r.logLimit
-	}
 
 	logs, to = cutAtBlock(logs, to, limit)
 

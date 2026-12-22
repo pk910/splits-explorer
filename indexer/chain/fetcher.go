@@ -54,7 +54,7 @@ type LogSource interface {
 }
 
 // fetcher implements LogFetcher: two passes per range, a range width that
-// adapts to what the provider accepts.
+// adapts to what the provider accepts and to how many logs the blocks hold.
 type fetcher struct {
 	log        logrus.FieldLogger
 	source     LogSource
@@ -66,8 +66,9 @@ type fetcher struct {
 
 	mu sync.Mutex
 	// width is the number of blocks asked for at once. It is narrowed when
-	// a provider refuses a range and grows back slowly; it is kept between
-	// calls of Fetch.
+	// a provider refuses a range or a range holds more logs than the caller
+	// takes at once, and grows back slowly; it is kept between calls of
+	// Fetch.
 	//
 	// A source that knows what each of its endpoints accepts says so with
 	// its refusal (rpc.Error.Accepted). Such a refusal narrows the next
@@ -81,8 +82,9 @@ type fetcher struct {
 	// closes in on it instead of running into it again and again.
 	good    uint64
 	tooWide uint64
-	// kept is what a Fetch that failed had already fetched, for the next
-	// Fetch from the same block.
+	// kept is what the last Fetch has fetched, for a Fetch that starts
+	// inside its blocks: the one after a batch that took a part of the
+	// logs, or after a failure part of the way.
 	kept *progress
 	// byAddressUntil is until when queries by signature are asked by
 	// address, after a node said that it takes none without an address.
@@ -96,6 +98,23 @@ type progress struct {
 	from, next uint64
 	collected  []rpc.Log
 	followed   *overlay
+}
+
+// since returns the logs of the blocks from block on.
+func (p *progress) since(block uint64) []rpc.Log {
+	if block <= p.from {
+		return p.collected
+	}
+
+	rest := make([]rpc.Log, 0, len(p.collected)/2)
+
+	for i := range p.collected {
+		if p.collected[i].BlockNumber >= block {
+			rest = append(rest, p.collected[i])
+		}
+	}
+
+	return rest
 }
 
 const (
@@ -168,14 +187,19 @@ func NewLogFetcher(
 	return created, nil
 }
 
-// Fetch returns the logs of blocks from..to in order, with timestamps.
-func (f *fetcher) Fetch(ctx context.Context, from, to uint64, tracked Tracked) ([]Log, error) {
+// Fetch returns the logs of blocks from..reached in order, with timestamps.
+func (f *fetcher) Fetch(
+	ctx context.Context,
+	from, to uint64,
+	limit int,
+	tracked Tracked,
+) (fetched []Log, reached uint64, err error) {
 	if from > to {
-		return nil, fmt.Errorf("chain: fetch from block %d to block %d", from, to)
+		return nil, 0, fmt.Errorf("chain: fetch from block %d to block %d", from, to)
 	}
 
 	if tracked == nil {
-		return nil, errors.New("chain: fetch without the followed contracts")
+		return nil, 0, errors.New("chain: fetch without the followed contracts")
 	}
 
 	// One Fetch at a time: the width is learned state, and the engine
@@ -187,22 +211,20 @@ func (f *fetcher) Fetch(ctx context.Context, from, to uint64, tracked Tracked) (
 	collected := make([]rpc.Log, 0, 256)
 	start := from
 
-	// A Fetch that failed part of the way is taken up where it stopped: the
-	// queries it had answered are not asked again.
-	if kept := f.kept; kept != nil && kept.from == from && kept.next-1 <= to {
-		followed, collected, start = kept.followed.over(tracked), kept.collected, kept.next
+	// The last Fetch is taken up where it stopped: what it fetched from
+	// this block on is not asked for again.
+	if kept := f.kept; kept != nil && kept.from <= from && from <= kept.next && kept.next-1 <= to {
+		followed, collected, start = kept.followed.over(tracked), kept.since(from), kept.next
 	}
 
 	f.kept = nil
 
-	if start > to {
-		return f.finish(ctx, collected)
-	}
-
 	// once narrows a single query to what the source said it accepts.
 	var once uint64
 
-	for next := start; ; {
+	next := start
+
+	for next <= to && (limit <= 0 || len(collected) < limit) {
 		width := f.width
 		if once != 0 {
 			width, once = min(width, once), 0
@@ -218,7 +240,7 @@ func (f *fetcher) Fetch(ctx context.Context, from, to uint64, tracked Tracked) (
 		switch {
 		case err == nil:
 			collected = append(collected, logs...)
-			f.grow(end - next + 1)
+			f.adapt(end-next+1, len(logs), limit)
 		case rpc.IsLimit(err) && end > next:
 			if accepted := acceptedRange(err); accepted != 0 && accepted < end-next+1 {
 				once = accepted
@@ -232,17 +254,34 @@ func (f *fetcher) Fetch(ctx context.Context, from, to uint64, tracked Tracked) (
 				f.kept = &progress{from: from, next: next, collected: collected, followed: followed}
 			}
 
-			return nil, fmt.Errorf("chain: fetch logs of blocks %d..%d: %w", next, end, err)
-		}
-
-		if end == to {
-			break
+			return nil, 0, fmt.Errorf("chain: fetch logs of blocks %d..%d: %w", next, end, err)
 		}
 
 		next = end + 1
 	}
 
-	return f.finish(ctx, collected)
+	f.kept = &progress{from: from, next: next, collected: collected, followed: followed}
+
+	if fetched, err = f.finish(ctx, collected); err != nil {
+		return nil, 0, err
+	}
+
+	return fetched, next - 1, nil
+}
+
+// adapt sets the width after a query of asked blocks returned count logs.
+// More logs than the caller takes at once: the next range is the part of
+// this one that holds as many. Fewer than half: the range may grow.
+func (f *fetcher) adapt(asked uint64, count, limit int) {
+	switch {
+	case limit > 0 && count > limit:
+		f.good = 0
+		f.width = max(asked*uint64(limit)/uint64(count), 1)
+	case limit > 0 && count > limit/2:
+		f.good = max(f.good, asked)
+	default:
+		f.grow(asked)
+	}
 }
 
 // acceptedRange returns the block range a source said it accepts when it
