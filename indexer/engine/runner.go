@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/sirupsen/logrus"
@@ -71,6 +72,63 @@ type runner struct {
 	feed     *ledger.Feed
 
 	counted chainCounters
+	// stage is what the pass in progress is doing; the goroutine that
+	// reports slow passes reads it.
+	stage atomic.Pointer[stage]
+}
+
+// stage is one step of a pass, as a slow pass is reported.
+type stage struct {
+	name string
+	// from and to are the blocks the pass works on, zero before it has
+	// chosen them; logs is their number of logs once they are fetched.
+	from, to uint64
+	logs     int
+}
+
+// slowPassInterval is how long a pass may run without a line in the log.
+const slowPassInterval = time.Minute
+
+// enter notes the step the pass has reached.
+func (r *runner) enter(name string, from, to uint64, logs int) {
+	r.stage.Store(&stage{name: name, from: from, to: to, logs: logs})
+}
+
+// watch reports a pass that takes long, once per slowPass, with the step it
+// is at: a pass that waits for an endpoint or for the store says so. It
+// returns when ctx ends.
+func (r *runner) watch(ctx context.Context) {
+	started := time.Now()
+
+	ticker := time.NewTicker(r.svc.slowPass)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+
+		at := r.stage.Load()
+		if at == nil {
+			continue
+		}
+
+		fields := logrus.Fields{
+			"stage": at.name, "running_for": time.Since(started).Round(time.Second).String(),
+		}
+
+		if at.to > 0 {
+			fields["from"], fields["to"] = at.from, at.to
+		}
+
+		if at.logs > 0 {
+			fields["logs"] = at.logs
+		}
+
+		r.log.WithFields(fields).Info("pass is still running")
+	}
 }
 
 func newRunner(svc *service, c Chain) *runner {
@@ -159,9 +217,19 @@ func (r *runner) run(ctx context.Context) {
 		// One pass may take as long as the chain may stay without progress,
 		// not longer: a call that hangs fails like any other.
 		passCtx, cancel := context.WithTimeout(ctx, stall)
+		watched := make(chan struct{})
+
+		go func() {
+			defer close(watched)
+
+			r.watch(passCtx)
+		}()
+
 		result, err := r.pass(passCtx, ctx)
 
 		cancel()
+		<-watched
+		r.stage.Store(nil)
 		r.counted.passes.Add(1)
 
 		if r.ready && r.next > 0 {
@@ -421,6 +489,8 @@ func checkLogs(logs []chain.Log, from, to uint64) error {
 // which the commit context is derived.
 func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 	if !r.ready {
+		r.enter("reading the chain's state from the store", 0, 0, 0)
+
 		frozen, err := r.load(ctx)
 		if err != nil {
 			r.ready = false
@@ -439,6 +509,8 @@ func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 	// chain whose endpoints do not answer yet is checked again by the next
 	// pass.
 	if !r.checked && r.chain.Check != nil {
+		r.enter("checking the endpoints", 0, 0, 0)
+
 		if err := r.chain.Check(ctx); err != nil {
 			return 0, fmt.Errorf("engine: check the chain's endpoints: %w", err)
 		}
@@ -457,6 +529,8 @@ func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 
 		return finished, nil
 	}
+
+	r.enter("asking for the finalized block", 0, 0, 0)
 
 	head, err := r.chain.Head.FinalizedBlock(ctx)
 	if err != nil {
@@ -485,6 +559,8 @@ func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 		to = r.until
 	}
 
+	r.enter("fetching logs", from, to, 0)
+
 	logs, err := r.chain.Fetcher.Fetch(ctx, from, to, r.tracked)
 	if err != nil {
 		return 0, fmt.Errorf("engine: fetch logs of %d..%d: %w", from, to, err)
@@ -503,8 +579,15 @@ func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 
 	logs, to = cutAtBlock(logs, to, limit)
 
+	r.enter("reading accounts from the store", from, to, len(logs))
+
+	heads, err := readHeadsAhead(ctx, r.svc.reader, r.chain.Info.ID, logs)
+	if err != nil {
+		return 0, fmt.Errorf("engine: read the accounts of blocks %d..%d: %w", from, to, err)
+	}
+
 	txn := NewTxn(r.log, TxnParams{
-		Reader:    r.svc.reader,
+		Reader:    heads,
 		Contracts: r.chain.Contracts,
 		Caller:    r.chain.Caller,
 		Receipts:  r.chain.Receipts,
@@ -520,6 +603,8 @@ func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 
 	handlers := r.svc.handlers(txn)
 	handled := 0
+
+	r.enter("handling logs", from, to, len(logs))
 
 	for i := range logs {
 		if err := ctx.Err(); err != nil {
@@ -591,6 +676,8 @@ func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
+
+	r.enter("writing files", from, to, len(logs))
 
 	if err := r.commit(stopCtx, batch); err != nil {
 		if errors.Is(err, journal.ErrTooLarge) && len(logs) > 1 {

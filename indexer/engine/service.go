@@ -110,6 +110,9 @@ type service struct {
 	// of the status and of the feed over all chains.
 	statusEvery time.Duration
 	feedEvery   time.Duration
+	// slowPass is how long a pass runs before it is reported, and how long
+	// between two reports of the same pass.
+	slowPass time.Duration
 
 	mu        sync.Mutex
 	started   bool
@@ -146,6 +149,7 @@ func NewService(
 		commit:      journal.Commit,
 		statusEvery: StatusInterval,
 		feedEvery:   FeedInterval,
+		slowPass:    slowPassInterval,
 		done:        make(chan struct{}),
 	}
 }

@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sirupsen/logrus"
+	logtest "github.com/sirupsen/logrus/hooks/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -981,6 +983,35 @@ func TestServiceKeepsTrying(t *testing.T) {
 		h.svc.chains[0].Fetcher = hanging
 
 		h.runUntil(t, func() bool { return hanging.calls.Load() > 1 })
+	})
+
+	t.Run("a pass that takes long says what it waits for", func(t *testing.T) {
+		st := newStore(t)
+		seed(t, st)
+
+		hanging := &hangingFetcher{entered: make(chan struct{})}
+		log, hook := logtest.NewNullLogger()
+
+		h := newHarness(t, st, Config{StallTimeout: time.Hour}, nil, 200)
+		h.svc.chains[0].Fetcher = hanging
+		h.svc.log, h.svc.slowPass = log, 5*time.Millisecond
+
+		reported := func() *logrus.Entry {
+			for _, entry := range hook.AllEntries() {
+				if entry.Message == "pass is still running" {
+					return entry
+				}
+			}
+
+			return nil
+		}
+
+		h.runUntil(t, func() bool { return reported() != nil })
+
+		entry := reported()
+		assert.Equal(t, "fetching logs", entry.Data["stage"])
+		assert.Equal(t, uint64(200), entry.Data["to"])
+		assert.NotEmpty(t, entry.Data["running_for"])
 	})
 
 	t.Run("an idle chain goes on asking for the head", func(t *testing.T) {
