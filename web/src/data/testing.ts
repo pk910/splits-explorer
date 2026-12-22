@@ -35,16 +35,21 @@ export const amount = (value: bigint): Uint8Array => {
   return Uint8Array.from((even.match(/../g) ?? []).map((b) => parseInt(b, 16)))
 }
 
-// Serves `files` (by key) as the store and records the keys asked for.
+// Serves `files` (by key) as the store and records the keys asked for, a
+// part of a file as key@offset+length.
 export const serveFiles = (files: {
   [key: string]: Uint8Array | string
 }): string[] => {
   const requested: string[] = []
-  setFetcher(async (key) => {
-    requested.push(key)
+  setFetcher(async (key, range) => {
+    requested.push(range ? `${key}@${range.offset}+${range.length}` : key)
     const file = files[key]
     if (file === undefined) return null
-    return typeof file === 'string' ? new TextEncoder().encode(file) : file
+    const bytes =
+      typeof file === 'string' ? new TextEncoder().encode(file) : file
+    return range
+      ? bytes.subarray(range.offset, range.offset + range.length)
+      : bytes
   })
   return requested
 }

@@ -2,9 +2,10 @@
 //
 // Every file except the status file is one message, compressed with raw
 // deflate, behind four bytes: "SX", the kind of the file, the version of
-// the format. A file is read whole. Files that can change are kept for a
-// short time, files that never change for as long as the page lives;
-// concurrent readers of one file share one request.
+// the format. A file is read whole, or a part of it by its place in the
+// file. Files that can change are kept for a short time, files that never
+// change for as long as the page lives; concurrent readers of one file, or
+// of one part of it, share one request.
 
 import { DescMessage, MessageShape, fromBinary } from '@bufbuild/protobuf'
 
@@ -131,8 +132,14 @@ export const subscribeStoreUnreachable = (
   }
 }
 
+// A part of a file: `length` bytes from `offset`.
+export type ByteRange = { offset: number; length: number }
+
 // The store is told apart from the page it serves: tests replace it.
-export type Fetcher = (key: string) => Promise<Uint8Array | null>
+export type Fetcher = (
+  key: string,
+  range?: ByteRange,
+) => Promise<Uint8Array | null>
 
 const MAX_CONCURRENT_REQUESTS = 12
 let active = 0
@@ -152,13 +159,21 @@ const withSlot = async <T>(task: () => Promise<T>): Promise<T> => {
   }
 }
 
-// The bytes of a file, or null if there is none. The store answers a
-// request for a file that does not exist with 403, others with 404.
-const httpFetcher: Fetcher = (key) =>
+// The bytes of a file or of a part of it, or null if there is no such
+// file. The store answers a request for a file that does not exist with
+// 403, others with 404.
+const httpFetcher: Fetcher = (key, range) =>
   withSlot(async () => {
     let response: Response
     try {
-      response = await fetch(`${DATA_URL}/${key}`)
+      response = await fetch(
+        `${DATA_URL}/${key}`,
+        range && {
+          headers: {
+            Range: `bytes=${range.offset}-${range.offset + range.length - 1}`,
+          },
+        },
+      )
     } catch (error) {
       setUnreachable(true)
       throw new StoreError(`cannot reach the data store: ${error}`, true)
@@ -170,7 +185,19 @@ const httpFetcher: Fetcher = (key) =>
         `data store answered ${response.status} for ${key}`,
         false,
       )
-    return new Uint8Array(await response.arrayBuffer())
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    if (!range) return bytes
+    // 206 carries the part asked for; a server that does not know ranges
+    // answers 200 with the whole file.
+    const part =
+      response.status === 206
+        ? bytes
+        : bytes.subarray(range.offset, range.offset + range.length)
+    if (part.length !== range.length)
+      throw new FileError(
+        `${key} has ${part.length} bytes at ${range.offset}, expected ${range.length}`,
+      )
+    return part
   })
 
 let fetcher: Fetcher = httpFetcher
@@ -234,6 +261,22 @@ export const readFile = <S extends DescMessage>(
     const bytes = await fetcher(key)
     return bytes === null ? undefined : decodeFile(bytes, kind)
   })
+
+// Reads a part of the file at `key`, a file that never changes. Resolves
+// to undefined if there is no such file.
+export const readRange = (
+  key: string,
+  range: ByteRange,
+): Promise<Uint8Array | undefined> =>
+  cached(
+    `${key}@${range.offset}+${range.length}`,
+    Infinity,
+    false,
+    async () => {
+      const bytes = await fetcher(key, range)
+      return bytes ?? undefined
+    },
+  )
 
 // Reads a file that the file naming it says exists.
 export const requireFile = async <S extends DescMessage>(

@@ -75,6 +75,19 @@ const serveData = async (req, res, path) => {
     const file = inside(dataRoot, `${path}.obj`)
     try {
       if (!file || !(await stat(file)).isFile()) throw new Error('no object')
+      const range = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range ?? '')
+      if (range) {
+        // A part of the object, as the store serves it.
+        const body = await readFile(file)
+        const [first, last] = [Number(range[1]), Number(range[2])]
+        res.writeHead(206, {
+          'content-type': 'application/octet-stream',
+          'content-range': `bytes ${first}-${last}/${body.length}`,
+          'cache-control': 'no-cache',
+        })
+        res.end(body.subarray(first, last + 1))
+        return
+      }
       await sendFile(res, file, 200, { 'cache-control': 'no-cache' })
     } catch {
       res.writeHead(404).end()
@@ -82,11 +95,15 @@ const serveData = async (req, res, path) => {
     return
   }
 
-  const upstream = await fetch(dataUrl + path.slice('/v1'.length))
+  const upstream = await fetch(dataUrl + path.slice('/v1'.length), {
+    headers: req.headers.range ? { range: req.headers.range } : {},
+  })
+  const contentRange = upstream.headers.get('content-range')
   res.writeHead(upstream.status, {
     'content-type':
       upstream.headers.get('content-type') ?? 'application/octet-stream',
     'cache-control': upstream.headers.get('cache-control') ?? 'no-cache',
+    ...(contentRange && { 'content-range': contentRange }),
   })
   res.end(Buffer.from(await upstream.arrayBuffer()))
 }

@@ -23,6 +23,7 @@ import { StoredLine, activityLines, eventOfLine } from '~/data/events'
 import { KIND, keys, readFile, readJson, requireFile } from '~/data/file'
 import { PagedSource, Pager, unpaged } from '~/data/paging'
 import {
+  Detail,
   Feed,
   FeedLine as FeedRecord,
   Head,
@@ -57,6 +58,15 @@ type Loaded = {
   view?: AccountView
 }
 
+// The detail of a line, from where the store keeps it. Everything that
+// opens a line reads its detail here.
+const readDetail = (stored: StoredLine, seq: number): Promise<Detail> =>
+  requireFile(
+    keys.detail(stored.owner.chainId, stored.owner.address, seq),
+    KIND.detail,
+    { immutable: true },
+  )
+
 // The line with what its detail file lists filled in. The file is the one
 // of the address in whose activity the line stands; for a line of a feed
 // that is the contract.
@@ -65,12 +75,8 @@ export const loadLineDetail = async (
 ): Promise<ActivityLine> => {
   const stored = line as StoredLine
   if (!line.hasDetail || !stored.line) return line
-  const { chainId, address } = stored.owner
-  const detail = await requireFile(
-    keys.detail(chainId, address, line.seq),
-    KIND.detail,
-    { immutable: true },
-  )
+  const { chainId } = stored.owner
+  const detail = await readDetail(stored, line.seq)
   const event = eventOfLine(
     stored.owner,
     stored.line,
