@@ -204,12 +204,9 @@ const Layout = ({
           )}
         >
           {children}
-          {/* The home page shows the notice itself, below the search. */}
-          {pathname !== '/' && (
-            <footer className="mt-12">
-              <SiteNotice />
-            </footer>
-          )}
+          <footer className="mt-12">
+            <SiteNotice />
+          </footer>
         </div>
         <div className="fixed bottom-0 z-30 flex w-full md:hidden">
           <div className="flex w-full items-center justify-evenly border-y border-gray-300 bg-white p-3 shadow-xl dark:border-gray-700 dark:bg-black">
