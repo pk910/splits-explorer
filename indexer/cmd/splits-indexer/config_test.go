@@ -37,6 +37,7 @@ chains:
     maxLogRange: 10000
   base: { pollInterval: 5m }
 pollInterval: 60s
+statsInterval: 30m
 maxBatchBlocks: 50000
 maxBatchLogs: 5000
 writeConcurrency: 32
@@ -68,6 +69,8 @@ func TestLoadConfig(t *testing.T) {
 	assert.InDelta(t, 2, cfg.Chains["mainnet"].RPC.RequestsPerSecond, 0)
 	assert.Equal(t, uint64(10000), cfg.Chains["mainnet"].Fetcher.MaxLogRange)
 
+	require.NotNil(t, cfg.StatsInterval)
+	assert.Equal(t, 30*time.Minute, *cfg.StatsInterval)
 	assert.Equal(t, 5*time.Minute, cfg.Chains["base"].PollInterval)
 	assert.Zero(t, cfg.Chains["mainnet"].PollInterval)
 

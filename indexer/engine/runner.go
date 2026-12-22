@@ -69,6 +69,8 @@ type runner struct {
 	catalog  *catalog.Catalog
 	tracked  *Tracked
 	feed     *ledger.Feed
+
+	counted chainCounters
 }
 
 func newRunner(svc *service, c Chain) *runner {
@@ -160,6 +162,11 @@ func (r *runner) run(ctx context.Context) {
 		result, err := r.pass(passCtx, ctx)
 
 		cancel()
+		r.counted.passes.Add(1)
+
+		if r.ready && r.next > 0 {
+			r.counted.block.Store(r.next - 1)
+		}
 
 		if err == nil {
 			pause, failingSince, reported = r.svc.cfg.RetryInterval, time.Time{}, false
@@ -186,6 +193,8 @@ func (r *runner) run(ctx context.Context) {
 
 			return
 		}
+
+		r.counted.passesFailed.Add(1)
 
 		if failingSince.IsZero() {
 			failingSince = time.Now()
@@ -454,6 +463,8 @@ func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 		return 0, fmt.Errorf("engine: finalized block: %w", err)
 	}
 
+	r.counted.finalized.Store(head)
+
 	if head < r.next {
 		if err := r.writeCursorIfDue(ctx); err != nil {
 			return 0, err
@@ -549,6 +560,8 @@ func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 
 	if len(written) == 0 {
 		// An empty range: no journal, and the cursor at most once a minute.
+		r.counted.blocks.Add(int64(to - from + 1))
+
 		r.next = to + 1
 		r.cursorBehind = true
 		r.ready = true
@@ -589,6 +602,11 @@ func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 
 		return 0, err
 	}
+
+	r.counted.batches.Add(1)
+	r.counted.logs.Add(int64(handled))
+	r.counted.files.Add(int64(len(written)))
+	r.counted.blocks.Add(int64(to - from + 1))
 
 	r.cursor = *batch.Cursor
 	r.next = to + 1

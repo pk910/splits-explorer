@@ -41,6 +41,11 @@ type Config struct {
 	// fix); a running indexer does not need it.
 	LogCacheDir string `yaml:"logCacheDir"`
 
+	// StatsInterval is how often the statistics of the endpoints, the
+	// chains and the process are logged. Not set means an hour; 0 switches
+	// them off.
+	StatsInterval *time.Duration `yaml:"statsInterval"`
+
 	// Indexer holds the loop settings: pollInterval, maxBatchBlocks,
 	// maxBatchLogs, writeConcurrency, stallTimeout, retryInterval.
 	Indexer engine.Config `yaml:",inline"`

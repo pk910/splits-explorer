@@ -68,15 +68,29 @@ func newRunCommand(log *logrus.Logger) *cobra.Command {
 
 			// A batch reads the files it changes. With the cache it reads
 			// the bucket only for those this process has not seen.
+			var cache cacheStats
+
 			if cfg.CacheDir != "" {
 				maxBytes := cfg.CacheMaxBytes
 				if maxBytes <= 0 {
 					maxBytes = defaultCacheBytes
 				}
 
-				if st, err = store.NewCached(ctx, st, cfg.CacheDir, maxBytes, engine.Cacheable); err != nil {
+				cached, err := store.NewCached(ctx, st, cfg.CacheDir, maxBytes, engine.Cacheable)
+				if err != nil {
 					return err
 				}
+
+				st, cache = cached, cached
+			}
+
+			statsInterval := defaultStatsInterval
+			if cfg.StatsInterval != nil {
+				statsInterval = *cfg.StatsInterval
+			}
+
+			if statsInterval < 0 {
+				return fmt.Errorf("statsInterval must not be negative, is %s", statsInterval)
 			}
 
 			names, err := selectRunChains(cfg, chains)
@@ -93,6 +107,7 @@ func newRunCommand(log *logrus.Logger) *cobra.Command {
 			}()
 
 			targets := make([]engine.Chain, 0, len(names))
+			endpoints := make(map[string]rpc.StatsReader, len(names))
 
 			for _, name := range names {
 				target, client, err := buildChain(ctx, log, cfg, name)
@@ -102,12 +117,23 @@ func newRunCommand(log *logrus.Logger) *cobra.Command {
 
 				clients = append(clients, client)
 				targets = append(targets, *target)
+
+				if reader, ok := client.(rpc.StatsReader); ok {
+					endpoints[name] = reader
+				}
 			}
 
 			service := engine.NewService(log, loop, st, targets, newHandlers)
 
 			if err := service.Start(ctx); err != nil {
 				return err
+			}
+
+			if chains, ok := service.(engine.StatsReader); ok && statsInterval > 0 {
+				statsCtx, stopStats := context.WithCancel(ctx)
+				defer stopStats()
+
+				go newStatsReporter(log, statsInterval, endpoints, chains, cache).run(statsCtx)
 			}
 
 			// Start's context ends on SIGTERM, which stops the service like

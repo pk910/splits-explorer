@@ -115,10 +115,14 @@ type service struct {
 	started   bool
 	cancel    context.CancelFunc
 	done      chan struct{}
+	runners   []*runner
 	publisher *publisher
 }
 
-var _ Service = (*service)(nil)
+var (
+	_ Service     = (*service)(nil)
+	_ StatsReader = (*service)(nil)
+)
 
 // NewService returns the indexing service for the given chains. st is the
 // store the files are written to and read from; with a cache in front of it
@@ -223,6 +227,7 @@ func (s *service) Start(ctx context.Context) error {
 
 	for _, c := range s.chains {
 		run := newRunner(s, c)
+		s.runners = append(s.runners, run)
 
 		wg.Add(1)
 

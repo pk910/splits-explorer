@@ -38,6 +38,10 @@ chains:
 # for new blocks; a chain that is behind does not wait. A chain may have its own, for
 # example base: { requestsPerSecond: 2, pollInterval: 5m }.
 pollInterval: 60s
+# How often the statistics are logged: a line per endpoint that was used, a
+# line per chain and a line about the process (memory, goroutines, cache).
+# 0 switches them off.
+statsInterval: 1h
 maxBatchBlocks: 50000
 maxBatchLogs: 5000
 writeConcurrency: 32

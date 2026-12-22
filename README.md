@@ -166,6 +166,9 @@ bin/splits-indexer run --config indexer.yaml
 - The block range each endpoint accepts for log queries is learned per
   endpoint, and a log query goes only to endpoints that take its range and have
   its last block.
+- Every `statsInterval` (an hour unless set, `0` switches it off) the log gets a
+  line per endpoint that was used, a line per chain and a line about the
+  process: memory, goroutines and the size of the cache.
 - `--chain <name>` restricts a run to some chains; `--until-block <chain>=<n>`
   stops a chain at a block.
 

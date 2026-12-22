@@ -363,21 +363,7 @@ func (c *client) Stop() error {
 	c.http.CloseIdleConnections()
 
 	for _, stats := range c.EndpointStats() {
-		c.log.WithFields(logrus.Fields{
-			"endpoint":      stats.Index,
-			"priority":      stats.Priority,
-			"weight":        stats.Weight,
-			"behind":        stats.Behind,
-			"requests":      stats.Requests,
-			"calls":         stats.Calls,
-			"logQueries":    stats.LogQueries,
-			"failed":        stats.Failures,
-			"rateLimited":   stats.RateLimited,
-			"rangeRefusals": stats.RangeRefusals,
-			"logRange":      stats.LogRange,
-			"logRangeKnown": stats.LogRangeKnown,
-			"parked":        stats.Parked,
-		}).Info("rpc endpoint statistics")
+		c.log.WithFields(stats.Fields()).Info("rpc endpoint statistics")
 	}
 
 	c.log.WithFields(logrus.Fields{

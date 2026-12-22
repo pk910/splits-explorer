@@ -5,6 +5,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/sirupsen/logrus"
 )
 
 // EndpointStats is what the client counted for one endpoint since it was
@@ -33,8 +35,46 @@ type EndpointStats struct {
 	LogRange      uint64
 	LogRangeKnown bool
 	// Parked is set while the endpoint is left alone because it said that
-	// it does not serve the chain or the request at all.
-	Parked bool
+	// it does not serve the chain or the request at all, or that its quota
+	// is used up. PutAside is set while it is left alone after another
+	// failure.
+	Parked   bool
+	PutAside bool
+}
+
+// Since returns the statistics with the counts of the time since earlier
+// was taken; what the client knows about the endpoint now stays as it is.
+func (s EndpointStats) Since(earlier EndpointStats) EndpointStats {
+	s.Requests -= earlier.Requests
+	s.Calls -= earlier.Calls
+	s.LogQueries -= earlier.LogQueries
+	s.Failures -= earlier.Failures
+	s.RateLimited -= earlier.RateLimited
+	s.RangeRefusals -= earlier.RangeRefusals
+	s.Behind -= earlier.Behind
+
+	return s
+}
+
+// Fields returns the statistics as fields of a log line. The endpoint is
+// named by its position; there is no URL among them.
+func (s EndpointStats) Fields() logrus.Fields {
+	return logrus.Fields{
+		"endpoint":      s.Index,
+		"priority":      s.Priority,
+		"weight":        s.Weight,
+		"requests":      s.Requests,
+		"calls":         s.Calls,
+		"logQueries":    s.LogQueries,
+		"failed":        s.Failures,
+		"rateLimited":   s.RateLimited,
+		"rangeRefusals": s.RangeRefusals,
+		"behind":        s.Behind,
+		"logRange":      s.LogRange,
+		"logRangeKnown": s.LogRangeKnown,
+		"parked":        s.Parked,
+		"putAside":      s.PutAside,
+	}
 }
 
 // StatsReader is implemented by the Client NewClient returns.
@@ -91,6 +131,7 @@ func (c *client) EndpointStats() []EndpointStats {
 			LogRange:      width,
 			LogRangeKnown: known,
 			Parked:        target.isParked(now),
+			PutAside:      !target.isParked(now) && target.wait(now) > 0,
 		})
 	}
 
