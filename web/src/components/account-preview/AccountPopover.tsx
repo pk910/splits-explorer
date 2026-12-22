@@ -64,29 +64,35 @@ const AccountPopoverContent = ({ account }: { account: IAccount }) => {
   const fullAccount = useAppSelector((state) =>
     selectAccount(state, address, chainId),
   )
-  const [isLoading, setIsLoading] = useState(false)
+  // Whether the request for the account's file has ended, with or without
+  // an account: nothing shows as loading after that.
+  const [isSettled, setIsSettled] = useState(false)
   const isKnown = !!fullAccount
 
   useEffect(() => {
     if (isKnown || !address) return
     let isCanceled = false
-    setIsLoading(true)
     loadAccountPreview(address, chainId)
       .then((loaded) => {
-        if (loaded && !isCanceled) {
-          dispatch(splitsActions.loadAccounts([loaded]))
-        }
+        if (isCanceled) return
+        setIsSettled(true)
+        if (loaded) dispatch(splitsActions.loadAccounts([loaded]))
       })
-      .catch(captureException)
-      .finally(() => {
-        if (!isCanceled) setIsLoading(false)
+      .catch((error) => {
+        if (!isCanceled) setIsSettled(true)
+        captureException(error)
       })
     return () => {
       isCanceled = true
     }
   }, [address, chainId, dispatch, isKnown])
 
-  return <AccountPopoverContentBody account={account} isLoading={isLoading} />
+  return (
+    <AccountPopoverContentBody
+      account={account}
+      isLoading={!!address && !isKnown && !isSettled}
+    />
+  )
 }
 
 const AccountPopoverContentBody = ({
@@ -164,23 +170,24 @@ const AccountPopoverContentBody = ({
             </Link>
           )}
           <div className="flex items-center space-x-1.5">
-            {fullAccount ? (
-              fullAccount.type !== 'user' && (
-                <div>
-                  {isSplit(fullAccount)
-                    ? `${fullAccount.memberCount ?? fullAccount.recipients.length} recipients`
-                    : subtitle}
-                </div>
-              )
-            ) : (
-              <div className="h-3.5 w-20 animate-pulse rounded bg-black/5 dark:bg-white/5" />
-            )}
+            {fullAccount
+              ? fullAccount.type !== 'user' && (
+                  <div>
+                    {isSplit(fullAccount)
+                      ? `${fullAccount.memberCount ?? fullAccount.recipients.length} recipients`
+                      : subtitle}
+                  </div>
+                )
+              : isLoading && (
+                  <div className="h-3.5 w-20 animate-pulse rounded bg-black/5 dark:bg-white/5" />
+                )}
           </div>
           {numUpstreamContracts > 0 && (
             <div>{numUpstreamContracts} upstream contracts</div>
           )}
         </div>
-        {!SHOW_USD_VALUES ? null : !isLoading && fullAccount ? (
+        {!SHOW_USD_VALUES ||
+        (!fullAccount && !isLoading) ? null : fullAccount ? (
           <AccountPopoverEarnings
             account={fullAccount}
             render={(distributedText: string) => {
