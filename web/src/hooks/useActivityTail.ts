@@ -25,6 +25,7 @@ import { eventsActions, selectProcessedEvents } from '~/store/eventsSlice'
 import {
   selectAccount,
   selectAccountLoadCount,
+  splitsActions,
   selectWeb3ConnectedAddress,
   selectWeb3ConnectedChain,
 } from '~/store/splitsSlice'
@@ -324,6 +325,22 @@ export const useActivityTail = (
     } else if (type === 'waterfall') {
       logs.forEach((log) => handlers.handleWaterfallFunds(log))
     } else if (type === 'vesting') {
+      // A new stream first, oldest first: a release needs its stream.
+      pending
+        .slice()
+        .reverse()
+        .forEach(({ event, log }) => {
+          if (event.type !== 'CreateVestingStreamEvent') return
+          dispatch(
+            splitsActions.createVestingStream({
+              address: tailAccount.address,
+              streamId: Number(BigInt(log.topics[1])),
+              startTime: event.timestamp,
+              token: event.token,
+              amount: event.amount,
+            }),
+          )
+        })
       handlers.handleVestingReleaseFunds(logs)
     } else if (type !== 'passThroughWallet' && type !== 'swapper') {
       handlers.handleDistributeTokenV2(logs, chainId)

@@ -155,18 +155,23 @@ on rollups. Account pages say through which block the chain is indexed.
 The store follows the chain at a distance. With a wallet connected, a page
 that lists activity (an account page, the home feed) asks a node for what
 happened to its account after the store's newest block and shows it above
-the stored lines: one request for the newest block and at most three log
-queries, when the page opens, after a transaction sent from the app, and
-once a minute while the page is visible. The requests go through the wallet
-if it is on the account's chain and through the chain's public endpoint
-otherwise. A gap of more than 5,000 blocks is not read.
+the stored lines: one request for the newest block and a few log queries,
+when the page opens, after a transaction sent from the app, and once a
+minute while the page is visible. The requests go through the wallet if it
+is on the account's chain and through the chain's public endpoint
+otherwise. One query covers at most 5,000 blocks, so a chain with fast
+blocks needs two per kind of query when the page opens; a gap of more than
+20,000 blocks is not read.
 
 Only events a node can find by their contract or by the account in an
-indexed field are read this way: withdrawals and control transfers of a
-user; distributions, updates and control transfers of a split; what a
-pass-through wallet passed on, what a waterfall paid, and new vesting
-streams. What an address received from a contract, swaps, liquid splits and
-new contracts appear when the store has them. Without a wallet nothing is
+indexed field are read this way: withdrawals, control transfers and
+distributor fees of a user; distributions, updates and control transfers of
+a split; what a pass-through wallet passed on and its new pass-through
+account; what a waterfall paid and what was recovered from it; new vesting
+streams and releases, also for whom a vesting module pays; a swapper's
+trades and its new beneficiary or token. Whatever else an address received
+from a contract, liquid splits, a diversifier's swaps and new contracts
+appear when the store has them. Without a wallet nothing is
 asked and the pages show the stored data with its age.
 
 ## What it does

@@ -43,9 +43,15 @@ import {
   SplitType,
 } from '~/types'
 
+// One log query covers at most this many blocks; the public endpoints
+// refuse much more.
+export const TAIL_QUERY_BLOCKS = 5000
+
 // A longer gap than this is not a tail: the data of the chain is far
-// behind, and reading that much is not what a page view should do.
-export const TAIL_MAX_BLOCKS = 5000
+// behind, and reading that much is not what a page view should do. A chain
+// with five blocks a second is this far ahead of its final blocks after
+// about an hour, and normally a third of that.
+export const TAIL_MAX_BLOCKS = 4 * TAIL_QUERY_BLOCKS
 
 // What of the account on the page the events need.
 export type TailAccount = {
@@ -676,6 +682,15 @@ export const readHead = async (client: TailClient): Promise<ChainHead> => {
   return { block: Number(block.number), time: Number(block.timestamp) }
 }
 
+// The blocks from..to, both included, in ranges a query may cover.
+export const queryRanges = (from: number, to: number): [number, number][] =>
+  from > to
+    ? []
+    : [
+        [from, Math.min(to, from + TAIL_QUERY_BLOCKS - 1)],
+        ...queryRanges(from + TAIL_QUERY_BLOCKS, to),
+      ]
+
 // The logs of the account's queries in the blocks from..to, both included.
 export const readTailLogs = async (
   client: TailClient,
@@ -684,18 +699,20 @@ export const readTailLogs = async (
   to: number,
 ): Promise<TailLog[]> => {
   const results = await Promise.all(
-    tailFilters(account).map(
-      (filter) =>
-        client.request({
-          method: 'eth_getLogs',
-          params: [
-            {
-              ...filter,
-              fromBlock: `0x${from.toString(16)}`,
-              toBlock: `0x${to.toString(16)}`,
-            },
-          ],
-        }) as Promise<TailLog[]>,
+    tailFilters(account).flatMap((filter) =>
+      queryRanges(from, to).map(
+        ([first, last]) =>
+          client.request({
+            method: 'eth_getLogs',
+            params: [
+              {
+                ...filter,
+                fromBlock: `0x${first.toString(16)}`,
+                toBlock: `0x${last.toString(16)}`,
+              },
+            ],
+          }) as Promise<TailLog[]>,
+      ),
     ),
   )
   return results.flat()

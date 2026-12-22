@@ -28,6 +28,7 @@ import {
   blockTimes,
   distributedSplits,
   eventKey,
+  queryRanges,
   tailEntries,
   tailFilters,
 } from '~/data/tail'
@@ -445,4 +446,13 @@ test('the fee a user earned by distributing a split', () => {
     ],
     [SPLIT, 'split', TOKEN, 10_000n],
   )
+})
+
+test('a long gap is read in several queries', () => {
+  assert.deepEqual(queryRanges(11, 10), [])
+  assert.deepEqual(queryRanges(10, 10), [[10, 10]])
+  assert.deepEqual(queryRanges(1, 6700), [
+    [1, 5000],
+    [5001, 6700],
+  ])
 })
