@@ -9,8 +9,10 @@ import (
 
 // Info identifies one chain.
 type Info struct {
-	// Name is the chain's name in the Splits subgraph and in the dump's
-	// _gs_chain column ("mainnet", "matic", "xdai", "arbitrum-one", ...).
+	// Name is the chain's name in keys of the configuration and in the
+	// status file: the one of the Splits subgraph and of the dump's
+	// _gs_chain column where they have the chain ("mainnet", "matic",
+	// "xdai", "arbitrum-one", ...).
 	Name string
 	// ID is the EIP-155 chain id.
 	ID uint64
@@ -20,7 +22,8 @@ type Info struct {
 	Frozen bool
 }
 
-// known lists every chain of the Splits dump.
+// known lists every chain of the Splits dump, and Hoodi, which the dump
+// does not have: it is indexed from its first block.
 var known = []Info{
 	{Name: "mainnet", ID: 1},
 	{Name: "optimism", ID: 10},
@@ -32,6 +35,7 @@ var known = []Info{
 	{Name: "arbitrum-one", ID: 42161},
 	{Name: "blast", ID: 81457, Frozen: true},
 	{Name: "base-sepolia", ID: 84532},
+	{Name: "hoodi", ID: 560048},
 	{Name: "zora", ID: 7777777},
 	{Name: "sepolia", ID: 11155111},
 	{Name: "optimism-sepolia", ID: 11155420, Frozen: true},

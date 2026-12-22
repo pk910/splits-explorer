@@ -16,7 +16,7 @@ func TestEmbeddedConfigs(t *testing.T) {
 	names, err := ConfigNames()
 	require.NoError(t, err)
 	assert.Equal(t, []string{
-		"arbitrum-one", "base", "base-sepolia", "bsc", "mainnet", "matic", "optimism", "sepolia", "xdai", "zora",
+		"arbitrum-one", "base", "base-sepolia", "bsc", "hoodi", "mainnet", "matic", "optimism", "sepolia", "xdai", "zora",
 	}, names)
 
 	// Every chain that is followed has a configuration, and only those.
@@ -36,15 +36,22 @@ func TestEmbeddedConfigs(t *testing.T) {
 		assert.Equal(t, uint8(18), cfg.NativeToken.Decimals)
 		assert.NotEmpty(t, cfg.NativeToken.Symbol)
 
-		// SplitMain is on every chain, at the same address but on BSC and
-		// Sepolia (deployments/README.md of 0xSplits/protocol).
-		address, start, ok := cfg.Address(SourceSplitMain)
-		require.True(t, ok)
-		assert.NotZero(t, start)
-		assert.LessOrEqual(t, cfg.FirstBlock(), start)
 		assert.NotZero(t, cfg.FirstBlock())
 
-		if info.Name != "bsc" && info.Name != "sepolia" {
+		// Hoodi has the contracts of Splits v2 only.
+		v1 := info.Name != "hoodi"
+
+		// SplitMain is on every other chain, at the same address but on
+		// BSC and Sepolia (deployments/README.md of 0xSplits/protocol).
+		address, start, ok := cfg.Address(SourceSplitMain)
+		require.Equal(t, v1, ok, info.Name)
+
+		if v1 {
+			assert.NotZero(t, start)
+			assert.LessOrEqual(t, cfg.FirstBlock(), start)
+		}
+
+		if v1 && info.Name != "bsc" && info.Name != "sepolia" {
 			assert.Equal(t, "2ed6c4b5da6378c7897ac67ba9e43102feb694ee", hex.EncodeToString(address))
 		}
 
@@ -81,7 +88,7 @@ func TestEmbeddedConfigs(t *testing.T) {
 			SourceVestingModuleFactory, SourceWaterfallModuleFactory, SourceLiquidSplitFactory, SourceRecoup,
 		} {
 			_, _, ok := cfg.Address(always)
-			assert.True(t, ok, "%s: %s", info.Name, always)
+			assert.Equal(t, v1, ok, "%s: %s", info.Name, always)
 		}
 	}
 
@@ -133,6 +140,14 @@ func TestConfigValues(t *testing.T) {
 
 	_, _, ok = xdai.Address(SourceSwapperFactory)
 	assert.False(t, ok)
+
+	// Values of deployments/560048.json of 0xSplits/protocol.
+	hoodi, err := LoadConfig("hoodi")
+	require.NoError(t, err)
+	assert.Equal(t, uint64(560048), hoodi.ChainID())
+	assert.Equal(t, []Feature{FeatureSplitsV2, FeatureSplitsV2o1, FeatureSplitsV2o2}, hoodi.Features)
+	assert.Len(t, hoodi.Contracts, 7)
+	assert.Equal(t, uint64(106772), hoodi.FirstBlock())
 
 	matic, err := LoadConfig("matic")
 	require.NoError(t, err)

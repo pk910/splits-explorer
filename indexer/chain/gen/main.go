@@ -1,7 +1,8 @@
 // Command gen writes the per-chain configuration files of package chain
 // from the Splits subgraph's config/<network>.json and checks them against
-// the deployment files of 0xSplits/protocol. Run it with "go generate
-// ./chain".
+// the deployment files of 0xSplits/protocol. A chain the subgraph has no
+// configuration for is written from its deployments file alone. Run it
+// with "go generate ./chain".
 //
 // It fails if the two sources disagree about an address. Differences in
 // start blocks and contracts that only one side knows are written to
@@ -99,7 +100,13 @@ var nativeTokens = map[string]chain.NativeToken{
 	"zora":         {Symbol: "ETH", Decimals: 18},
 	"base":         {Symbol: "ETH", Decimals: 18},
 	"base-sepolia": {Symbol: "ETH", Decimals: 18},
+	"hoodi":        {Symbol: "ETH", Decimals: 18},
 }
+
+// fromDeployments are the chains the subgraph has no configuration for.
+// Their contracts are those of the chain's deployments file, each from its
+// deploy block.
+var fromDeployments = []string{"hoodi"}
 
 // finality is not in either source. Measured on 2026-12-21 against the
 // owner's endpoints: every one of these chains answers
@@ -115,6 +122,7 @@ var finality = map[string]chain.Finality{
 	"zora":         {Mode: chain.FinalityFinalized},
 	"base":         {Mode: chain.FinalityFinalized},
 	"base-sepolia": {Mode: chain.FinalityFinalized},
+	"hoodi":        {Mode: chain.FinalityFinalized},
 }
 
 type deployment struct {
@@ -128,7 +136,9 @@ type deployment struct {
 
 // generated is one chain's result.
 type generated struct {
+	// file names the source in the report, origin in the file's header.
 	file   string
+	origin string
 	config *chain.Config
 	notes  []string
 }
@@ -160,6 +170,15 @@ func run(subgraph, protocol, out string) error {
 		result, err := generate(file, protocol)
 		if err != nil {
 			return fmt.Errorf("%s: %w", filepath.Base(file), err)
+		}
+
+		results = append(results, result)
+	}
+
+	for _, network := range fromDeployments {
+		result, err := generateFromDeployment(network, protocol)
+		if err != nil {
+			return fmt.Errorf("%s: %w", network, err)
 		}
 
 		results = append(results, result)
@@ -232,7 +251,7 @@ func generate(file, protocol string) (*generated, error) {
 	}
 
 	result := &generated{
-		file: filepath.Base(file),
+		file: filepath.Base(file), origin: "config/" + filepath.Base(file),
 		config: &chain.Config{
 			Name: network, ID: info.ID, NativeToken: token, Finality: final,
 			Features:  make([]chain.Feature, 0, len(features)),
@@ -326,6 +345,22 @@ func generate(file, protocol string) (*generated, error) {
 		}
 	}
 
+	if unused := unusedContracts(deployed, used); len(unused) > 0 {
+		result.notes = append(result.notes, fmt.Sprintf(
+			"In deployments/%d.json but not a data source of the subgraph: %s.",
+			info.ID, strings.Join(unused, ", ")))
+	}
+
+	if err := result.config.Validate(); err != nil {
+		return nil, err
+	}
+
+	return result, nil
+}
+
+// unusedContracts lists the contracts of a deployments file that became no
+// data source, sorted.
+func unusedContracts(deployed *deployment, used map[string]bool) []string {
 	unused := make([]string, 0, len(deployed.Contracts))
 
 	for name := range deployed.Contracts {
@@ -336,10 +371,93 @@ func generate(file, protocol string) (*generated, error) {
 
 	sort.Strings(unused)
 
-	if len(unused) > 0 {
+	return unused
+}
+
+// generateFromDeployment builds the configuration of a chain the subgraph
+// does not know. A data source is there if the deployments file has its
+// contract; a feature is on if all of its data sources are there.
+func generateFromDeployment(network, protocol string) (*generated, error) {
+	info, err := chain.ByName(network)
+	if err != nil {
+		return nil, err
+	}
+
+	token, ok := nativeTokens[network]
+	if !ok {
+		return nil, fmt.Errorf("no native token known for %s", network)
+	}
+
+	final, ok := finality[network]
+	if !ok {
+		return nil, fmt.Errorf("no finality rule known for %s", network)
+	}
+
+	deployed, err := readDeployment(protocol, info.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	file := fmt.Sprintf("deployments/%d.json", info.ID)
+
+	result := &generated{
+		file: file, origin: file,
+		config: &chain.Config{
+			Name: network, ID: info.ID, NativeToken: token, Finality: final,
+			Features:  make([]chain.Feature, 0, len(features)),
+			Contracts: make([]chain.FixedContract, 0, len(entries)),
+		},
+	}
+
+	used := make(map[string]bool, len(entries))
+	present := make(map[string]bool, len(features))
+	absent := make(map[string]bool, len(features))
+	missing := make([]string, 0, len(entries))
+
+	for _, item := range entries {
+		reference, ok := deployed.Contracts[item.deployment]
+		if !ok {
+			absent[item.section] = true
+
+			missing = append(missing, string(item.source))
+
+			continue
+		}
+
+		address := strings.ToLower(reference.Address)
+		if len(address) != 42 || !strings.HasPrefix(address, "0x") {
+			return nil, fmt.Errorf("%s of %s is not an address", item.deployment, file)
+		}
+
+		result.config.Contracts = append(result.config.Contracts, chain.FixedContract{
+			Source: item.source, Address: address, StartBlock: reference.DeployBlock,
+		})
+		used[item.deployment] = true
+		present[item.section] = true
+	}
+
+	for _, feature := range features {
+		section := string(feature)
+
+		switch {
+		case !present[section]:
+		case absent[section]:
+			return nil, fmt.Errorf("%s has only a part of the contracts of %s", file, section)
+		default:
+			result.config.Features = append(result.config.Features, feature)
+		}
+	}
+
+	result.notes = append(result.notes,
+		"The subgraph has no configuration for this chain: every contract starts at its deploy block.")
+
+	if len(missing) > 0 {
+		result.notes = append(result.notes, fmt.Sprintf("Not in %s: %s.", file, strings.Join(missing, ", ")))
+	}
+
+	if unused := unusedContracts(deployed, used); len(unused) > 0 {
 		result.notes = append(result.notes, fmt.Sprintf(
-			"In deployments/%d.json but not a data source of the subgraph: %s.",
-			info.ID, strings.Join(unused, ", ")))
+			"In %s but not a data source: %s.", file, strings.Join(unused, ", ")))
 	}
 
 	if err := result.config.Validate(); err != nil {
@@ -403,7 +521,7 @@ func render(result *generated, header string) string {
 
 	cfg := result.config
 
-	fmt.Fprintf(&text, "# Code generated by chain/gen from config/%s. DO NOT EDIT.\n", result.file)
+	fmt.Fprintf(&text, "# Code generated by chain/gen from %s. DO NOT EDIT.\n", result.origin)
 	fmt.Fprintf(&text, "# Sources: %s.\n", header)
 	fmt.Fprintf(&text, "name: %s\n", cfg.Name)
 	fmt.Fprintf(&text, "chainId: %d\n", cfg.ID)
@@ -436,11 +554,13 @@ func report(results []*generated, header string) string {
 	text.WriteString("# Chain configurations\n\n")
 	text.WriteString("Code generated by chain/gen (`go generate ./chain`). DO NOT EDIT.\n\n")
 	fmt.Fprintf(&text, "Sources: %s.\n\n", header)
-	text.WriteString("One file per chain the Splits subgraph has a configuration for. Addresses, start\n" +
-		"blocks and features come from the subgraph's `config/<network>.json`; the Chaos\n" +
-		"liquid split comes from its manifest template. Every address was compared with\n" +
+	text.WriteString("One file per chain that is indexed. Addresses, start blocks and features come\n" +
+		"from the Splits subgraph's `config/<network>.json`; the Chaos liquid split comes\n" +
+		"from its manifest template. Every address was compared with\n" +
 		"`deployments/<chainId>.json` of 0xSplits/protocol: the generator fails on a\n" +
 		"different address. What else differs is listed below.\n\n" +
+		"A chain the subgraph has no configuration for is written from its deployments\n" +
+		"file alone.\n\n" +
 		"Native tokens are those of the upstream Explorer client; the finality mode was\n" +
 		"measured (see chain/gen/main.go).\n")
 

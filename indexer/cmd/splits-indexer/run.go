@@ -217,8 +217,8 @@ func connectChain(
 	cfg *Config,
 	name string,
 ) (*chain.Config, rpc.Client, error) {
-	// Only the chains with a subgraph configuration can be indexed; the
-	// others are imported once and stay frozen.
+	// Only the chains with a configuration can be indexed; the others are
+	// imported once and stay frozen.
 	contracts, err := chain.LoadConfig(name)
 	if err != nil {
 		return nil, nil, err

@@ -131,7 +131,7 @@ rpcEnvFile: /etc/splits-indexer/rpc.env   # RPC_MAINNET=..., RPC_BASE=..., one l
 chains:
   mainnet: { requestsPerSecond: 2 }
   base:    { requestsPerSecond: 2, pollInterval: 5m }   # this chain is asked less often
-  # optimism, arbitrum-one, matic, zora, bsc, xdai, sepolia, base-sepolia
+  # optimism, arbitrum-one, matic, zora, bsc, xdai, sepolia, base-sepolia, hoodi
 pollInterval: 60s                    # pause of a chain at the head before it asks for new blocks
 ```
 
@@ -142,6 +142,8 @@ bin/splits-indexer run --config indexer.yaml
 - It indexes finalized blocks only and writes each batch as whole files, so a
   crash or restart loses nothing.
 - `SIGTERM` finishes the commit in progress and exits.
+- A chain the store has no files of is indexed from the first block of its
+  contracts. `hoodi` is not in the dump and starts this way; it needs no import.
 - A chain whose endpoints fail keeps retrying on its own, with a pause of up to
   five minutes; the other chains go on. An endpoint that answers that its quota
   is used up or that it does not serve the chain is left alone for 15 minutes.

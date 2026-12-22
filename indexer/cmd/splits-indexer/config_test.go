@@ -179,10 +179,10 @@ func TestExampleConfigLoads(t *testing.T) {
 	cfg, err := loadConfig("../../../deploy/indexer/config.example.yaml")
 	require.NoError(t, err)
 	assert.True(t, cfg.Store.PathStyle)
-	assert.Len(t, cfg.Chains, 10)
+	assert.Len(t, cfg.Chains, 11)
 	assert.InDelta(t, 200, cfg.Store.WritesPerSecond, 0)
 
 	names, err := selectRunChains(cfg, nil)
 	require.NoError(t, err)
-	assert.Len(t, names, 10)
+	assert.Len(t, names, 11)
 }

@@ -9,7 +9,7 @@ import (
 
 func TestKnownChains(t *testing.T) {
 	all := All()
-	require.Len(t, all, 14)
+	require.Len(t, all, 15)
 
 	names := make(map[string]bool, len(all))
 	frozen := make([]string, 0, 4)
