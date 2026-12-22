@@ -9,7 +9,6 @@ import { DiversifierEarnings } from '~/components/account-detail/account-earning
 import { PassThroughWalletEarnings } from '~/components/account-detail/account-earnings/PassThroughWalletEarnings'
 import { SplitEarnings } from '~/components/account-detail/account-earnings/SplitEarnings'
 import { SwapperEarnings } from '~/components/account-detail/account-earnings/SwapperEarnings'
-import { UserEarnings } from '~/components/account-detail/account-earnings/UserEarnings'
 import { VestingEarnings } from '~/components/account-detail/account-earnings/VestingEarnings'
 import WaterfallEarnings from '~/components/account-detail/account-earnings/WaterfallEarnings'
 import {
@@ -23,7 +22,7 @@ import { useAppDispatch, useAppSelector } from '~/hooks/redux'
 import { useDisplayName } from '~/hooks/useENS'
 import useParseTokens from '~/hooks/useParseTokens'
 import { selectAccount, splitsActions } from '~/store/splitsSlice'
-import { IAccount, IAccountType, IBalance } from '~/types'
+import { IAccount, IAccountType, IBalance, IPassThroughWallet } from '~/types'
 import { getUpstreamContracts } from '~/utils/account'
 import { getSubtitle } from '~/utils/accountSubtitle'
 import {
@@ -34,6 +33,7 @@ import { copyToClipboard } from '~/utils/copyToClipboard'
 import { captureException } from '~/utils/errors'
 import { SHOW_USD_VALUES, displayUsdTotal } from '~/utils/pricing'
 import { isSplit } from '~/utils/splits'
+import { getUserBalances } from '~/utils/users'
 
 const AccountPopover = ({
   account,
@@ -239,7 +239,10 @@ const AccountPopoverEarnings = ({
   ) => (distributed: IBalance, balances: IBalance) => JSX.Element
 }) => {
   if (account.type === 'user') {
-    return <UserEarnings user={account} render={render('withdrawn')} />
+    // A user's two figures are in the user's own file. The earnings view of
+    // the account page also reads every upstream contract, which a preview
+    // does not load.
+    return render('withdrawn')(account.withdrawn, getUserBalances(account))
   } else if (isSplit(account)) {
     return <SplitEarnings split={account} render={render('distributed')} />
   } else if (account.type === 'waterfall') {
@@ -256,7 +259,7 @@ const AccountPopoverEarnings = ({
   } else if (account.type === 'passThroughWallet') {
     if (account.parentEntityType === 'diversifier') {
       return (
-        <DiversifierEarnings
+        <DiversifierPopoverEarnings
           passThroughWallet={account}
           render={render('distributed')}
         />
@@ -275,6 +278,31 @@ const AccountPopoverEarnings = ({
     )
   }
   throw new Error(`Unknown account type`)
+}
+
+// A diversifier's figures are those of its split and that split's swappers,
+// which are other files: they show only where the page has loaded them.
+const DiversifierPopoverEarnings = ({
+  passThroughWallet,
+  render,
+}: {
+  passThroughWallet: IPassThroughWallet
+  render: (distributed: IBalance, balances: IBalance) => JSX.Element
+}) => {
+  const split = useAppSelector((state) =>
+    selectAccount(
+      state,
+      passThroughWallet.passThroughAccount,
+      passThroughWallet.chainId,
+    ),
+  )
+  if (!split || !isSplit(split)) return null
+  return (
+    <DiversifierEarnings
+      passThroughWallet={passThroughWallet}
+      render={render}
+    />
+  )
 }
 
 export default AccountPopover
