@@ -199,17 +199,26 @@ const Layout = ({
         )}
         <div
           className={cn(
-            'mx-auto w-full max-w-5xl px-3 pb-32 md:px-6 md:pb-12 lg:px-8 2xl:px-0',
+            // Room for what stays at the bottom of the window.
+            'mx-auto w-full max-w-5xl px-3 pb-48 md:px-6 md:pb-24 lg:px-8 2xl:px-0',
             testnetMode && 'pt-3',
           )}
         >
           {children}
-          <footer className="mt-12">
-            <SiteNotice />
-          </footer>
         </div>
-        <div className="fixed bottom-0 z-30 flex w-full md:hidden">
-          <div className="flex w-full items-center justify-evenly border-y border-gray-300 bg-white p-3 shadow-xl dark:border-gray-700 dark:bg-black">
+        {/* What stays at the bottom of the window: the notice of whose site
+            this is, beside the sidebar, and under it the navigation of a
+            narrow screen. Dialogs and messages lie above it. */}
+        <div
+          className={cn(
+            'fixed inset-x-0 bottom-0 z-30 flex flex-col',
+            displaySidebar && 'md:left-[240px] lg:left-[260px]',
+          )}
+        >
+          <footer className="border-t border-black/5 bg-[#fafafa] px-3 py-2 md:px-6 md:pb-[calc(0.5rem+env(safe-area-inset-bottom))] lg:px-8 dark:border-white/10 dark:bg-[#101010]">
+            <SiteNotice className="mx-auto max-w-5xl" />
+          </footer>
+          <div className="flex w-full items-center justify-evenly border-y border-gray-300 bg-white p-3 shadow-xl md:hidden dark:border-gray-700 dark:bg-black">
             <NavigationMenu
               setIsSearchModalOpen={setIsSearchModalOpen}
               isSearchModalOpen={isSearchModalOpen}
