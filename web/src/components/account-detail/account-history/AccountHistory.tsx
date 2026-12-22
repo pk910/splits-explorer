@@ -61,6 +61,7 @@ import {
 } from '~/components/account-detail/account-history/Waterfall'
 import { ActivityDetailContext } from '~/components/account-detail/account-history/detail'
 import Button from '~/components/ui/button'
+import { summaryNeedsDetail } from '~/data/events'
 import { forEachLimited } from '~/data/pool'
 import { ActivityLine } from '~/data/types'
 import { useAppSelector } from '~/hooks/redux'
@@ -92,6 +93,8 @@ import { displayBigNumber } from '~/utils/display'
 import { captureException } from '~/utils/errors'
 import { getPercentFromBigNumbers } from '~/utils/numbers'
 import { displayUsd, displayUsdSuffix, displayUsdTotal } from '~/utils/pricing'
+const FIRST_LINES = 100
+
 // How many detail files the CSV export reads at a time.
 const EXPORT_CONCURRENCY = 6
 
@@ -105,6 +108,17 @@ const AccountHistory = ({ account }: { account: IAccount }): JSX.Element => {
     view?.activity,
   )
   const loadDetail = view?.loadDetail
+
+  // The page opens with the newest FIRST_LINES events. The address's own
+  // file holds fewer for an address with a long history; the rest of them
+  // is read with it. Older events follow as the visitor scrolls.
+  const firstLoads = useRef(0)
+  useEffect(() => {
+    // A few files at most: a file that cannot be read is not asked for
+    // over and over.
+    if (rows.length >= FIRST_LINES || !hasMore || isLoading) return
+    if (firstLoads.current++ < 4) loadMore()
+  }, [hasMore, isLoading, loadMore, rows.length])
 
   const [csvData, setCsvData] = useState<IAccountEventCsv[]>()
   const [exportProgress, setExportProgress] = useState<string>()
@@ -184,12 +198,9 @@ const AccountHistory = ({ account }: { account: IAccount }): JSX.Element => {
               />
             ))}
             <LoadMore
-              shown={rows.length}
-              total={total}
               hasMore={hasMore}
               isLoading={isLoading}
               loadMore={loadMore}
-              loadAll={() => void loadAll()}
             />
           </>
         ) : (
@@ -222,6 +233,12 @@ const HistoryLine = ({
       .catch(captureException)
       .finally(() => setIsLoading(false))
   }, [detailed, isLoading, line, loadDetail])
+
+  // A line whose own text needs its detail gets it at once.
+  const needsDetail = summaryNeedsDetail(line)
+  useEffect(() => {
+    if (needsDetail) onOpen()
+  }, [needsDetail, onOpen])
 
   const context = useMemo(() => ({ onOpen, isLoading }), [onOpen, isLoading])
 

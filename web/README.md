@@ -29,15 +29,18 @@ components ── the app's own types (src/types)
 A page reads the files of the address it shows; `docs/format.md` describes
 them.
 
-- The first screen of an account is its one file. A swapper also reads the
-  file of its oracle; a diversifier reads its split and that split's
-  swappers.
-- Lists continue in further files: activity when its end scrolls into view
-  or on "Show more" / "Show all", recipients and holders on "Show all",
-  related contracts on "Show more", token totals on "Show all".
+- A page shows on first load what the original Explorer shows. It reads
+  the account's file and, where that file does not hold everything, the
+  files with all recipients or holders, with the totals in every token,
+  with the newest roles in contracts (up to 1,000) and with the newest 100
+  lines of activity. A swapper also reads the file of its oracle; a
+  diversifier reads its split and that split's swappers; a recipient or
+  tranche recipient that is a split is read for its own recipients.
+- Older activity is read as the visitor scrolls.
 - A line of activity is a summary. Opening it reads the file with its
-  recipients, members or amounts. "Download CSV" reads every line and
-  every such file when it is pressed.
+  recipients, members or amounts; a line whose text sums over more tokens
+  than the line holds reads that file at once. "Download CSV" reads every
+  line and every such file when it is pressed.
 - Explore reads the feed over all chains, which is the newest 50 lines and
   does not continue; with chains selected it reads those chains' feeds,
   which do. A contract type filter shows the matching lines among them.
@@ -61,12 +64,8 @@ Decisions worth knowing:
   type, the share and the block the role began. Its fee and pause state
   are read with the contract when it is opened. Its balance is read from
   the chain for the ten tokens the address most recently had totals in.
-- Recipients are listed by share, largest first. Editing a split, copying
-  it and distributing a v1 or liquid split read every recipient first.
-- The split that pays out for a liquid split is not listed among a
-  holder's contracts; the liquid split is.
-- An account's totals beyond the first 50 tokens show what was earned and
-  distributed; live balances are read for the tokens of the first screen.
+- The list of an address's contracts has no Total and no last-activity
+  column: both are in each listed contract's own file.
 - An account page does not look for the address on other chains.
 
 ## Run it

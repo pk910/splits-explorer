@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 
 import { Transition } from '@headlessui/react'
 import { ChevronDownIcon } from '@heroicons/react/20/solid'
@@ -158,24 +158,25 @@ const WaterfallTrancheDisplay = ({
   tranche: IWaterfallTranche
   includeProgressBar: boolean
 }): JSX.Element => {
-  // A tranche's recipient can be a split. Its recipients are shown when
-  // the visitor opens the row, and the split is loaded then.
-  const [isExpanded, setIsExpanded] = useState(false)
+  // A tranche's recipient can be a split. Its recipients are shown with
+  // the tranche, so the split is read with the page.
+  const [isExpanded, setIsExpanded] = useState(true)
   const isRecipientSplit = isSplitType(tranche.recipientType ?? undefined)
   const dispatch = useAppDispatch()
   const split = validateSplit(
     useAppSelector((state) => selectAccount(state, tranche.recipient, chainId)),
   )
-  const toggleExpanded = () => {
-    if (!isExpanded && !split) {
-      loadAccount(tranche.recipient, chainId)
-        .then((loaded) => {
-          if (loaded) dispatch(splitsActions.loadAccounts([loaded]))
-        })
-        .catch(captureException)
-    }
-    setIsExpanded(!isExpanded)
-  }
+  const isSplitLoaded = !!split
+  useEffect(() => {
+    if (!isRecipientSplit || isSplitLoaded) return
+    loadAccount(tranche.recipient, chainId)
+      .then((loaded) => {
+        if (loaded) dispatch(splitsActions.loadAccounts([loaded]))
+      })
+      .catch(captureException)
+  }, [chainId, dispatch, isRecipientSplit, isSplitLoaded, tranche.recipient])
+
+  const toggleExpanded = () => setIsExpanded(!isExpanded)
   const tokenMetadata = useTokenMetadata(token)
 
   return (

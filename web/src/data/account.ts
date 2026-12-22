@@ -233,9 +233,6 @@ export const accountOfHead = (
   const memberRows = (head.members?.rows ?? []).map((row) =>
     memberOf(row, tokens),
   )
-  // The pages exist for further rows, or only for amounts earned in
-  // tokens the head does not list.
-  const membersComplete = memberRows.length >= (head.members?.entries ?? 0)
   const newest = head.activity?.lines[0]
   const sums = balancesOf(totalRows)
 
@@ -246,20 +243,6 @@ export const accountOfHead = (
     latestActivity: Number(newest?.timestamp ?? 0),
     parentEntityType: head.account && toParentKind(head.account.parent),
     contractEarnings: {},
-    lists: {
-      totals: {
-        count: head.totals?.count ?? 0,
-        complete: (head.totals?.pages ?? 0) === 0,
-      },
-      members: {
-        count: head.members?.count ?? 0,
-        complete: membersComplete,
-      },
-      relations: {
-        count: head.relations?.count ?? 0,
-        filesLeft: head.relations?.chunks ?? 0,
-      },
-    },
   }
   const contract = {
     ...shared,

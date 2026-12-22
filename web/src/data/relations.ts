@@ -89,6 +89,7 @@ export const relatedOf = (
   relations: Relation[],
   viewer: IAddress,
   balanceTokens: string[],
+  viewerType?: string,
 ): { related: Related; addresses: RelatedAddresses } => {
   const related: Related = {
     upstreamSplits: [],
@@ -239,6 +240,14 @@ export const relatedOf = (
         return
       }
       case 'controller': {
+        // A liquid split controls the split that pays out for it. That
+        // split is part of the liquid split, not a contract of its own
+        // there.
+        if (
+          viewerType === 'liquidSplit' &&
+          relation.parentEntityType === 'liquidSplit'
+        )
+          return
         if (isSplitType)
           related.controllingSplits.push(split({ controller: viewer }))
         return

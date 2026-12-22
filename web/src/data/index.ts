@@ -21,7 +21,7 @@ import {
 import { TokenTable, toAccountType, toAddress } from '~/data/convert'
 import { StoredLine, activityLines, eventOfLine } from '~/data/events'
 import { KIND, keys, readFile, readJson, requireFile } from '~/data/file'
-import { PagedSource, Pager } from '~/data/paging'
+import { PagedSource, Pager, unpaged } from '~/data/paging'
 import {
   Feed,
   FeedLine as FeedRecord,
@@ -35,7 +35,6 @@ import {
   FeedLine,
   Member,
   Relation,
-  TokenTotal,
 } from '~/data/types'
 import {
   IAccount,
@@ -56,6 +55,30 @@ type Loaded = {
   tokens: TokenTable
   // Undefined for a file that is not an account of the protocol.
   view?: AccountView
+}
+
+// The line with what its detail file lists filled in. The file is the one
+// of the address in whose activity the line stands; for a line of a feed
+// that is the contract.
+export const loadLineDetail = async (
+  line: ActivityLine,
+): Promise<ActivityLine> => {
+  const stored = line as StoredLine
+  if (!line.hasDetail || !stored.line) return line
+  const { chainId, address } = stored.owner
+  const detail = await requireFile(
+    keys.detail(chainId, address, line.seq),
+    KIND.detail,
+    { immutable: true },
+  )
+  const event = eventOfLine(
+    stored.owner,
+    stored.line,
+    stored.tokens,
+    detail,
+    new TokenTable(chainId, detail.tokens),
+  )
+  return event ? { ...line, event } : line
 }
 
 const viewOf = (
@@ -141,23 +164,7 @@ const viewOf = (
         )
       },
     },
-    loadDetail: async (line) => {
-      const stored = line as StoredLine
-      if (!line.hasDetail || !stored.line) return line
-      const detail = await requireFile(
-        keys.detail(chainId, address, line.seq),
-        KIND.detail,
-        { immutable: true },
-      )
-      const event = eventOfLine(
-        owner,
-        stored.line,
-        stored.tokens,
-        detail,
-        new TokenTable(chainId, detail.tokens),
-      )
-      return event ? { ...line, event } : line
-    },
+    loadDetail: loadLineDetail,
   }
 }
 
@@ -202,9 +209,53 @@ export const loadAccountView = async (
   // page around it continue from one object.
   const again = views.get(key)
   if (again?.head === loaded.head) return again.view
-  const view = await withOracle(loaded.view)
+  const view = await withOracle(await withAllRows(loaded.view))
   views.set(key, { head: loaded.head, view })
   return view
+}
+
+// A page shows every recipient or holder of a contract and its sums in
+// every token. Where the address's file does not hold them all, the pages
+// that do are read with it.
+const withAllRows = async (view: AccountView): Promise<AccountView> => {
+  const needsMembers = view.members.first.length < view.members.total
+  const needsTotals = view.totals.pages > 0
+  if (!needsMembers && !needsTotals) return view
+
+  const [members, totals] = await Promise.all([
+    needsMembers ? new Pager(view.members).loadAll() : undefined,
+    needsTotals ? new Pager(view.totals).loadAll() : undefined,
+  ])
+  let account = view.account
+  if (members) {
+    if ('recipients' in account)
+      account = { ...account, ...recipientsOf(members.rows) }
+    else if (account.type === 'liquidSplit')
+      account = { ...account, ...holdersOf(members.rows) }
+  }
+  if (totals) {
+    const sums = balancesOf(totals.rows)
+    account =
+      account.type === 'user'
+        ? {
+            ...account,
+            withdrawn: sums.withdrawn,
+            splitmainBalances: sums.splitmainBalances,
+            warehouseBalances: sums.warehouseBalances,
+          }
+        : {
+            ...account,
+            splitmainBalances: sums.splitmainBalances,
+            warehouseBalances: sums.warehouseBalances,
+            distributions: sums.distributions,
+          }
+  }
+  return {
+    ...view,
+    account,
+    ...(members && { members: unpaged(members.rows) }),
+    ...(totals && { totals: unpaged(totals.rows) }),
+  }
 }
 
 // A swapper names its oracle; the oracle's kind and pairs are in the
@@ -236,12 +287,17 @@ export const loadAccount = async (
 ): Promise<IAccountType | undefined> =>
   (await loadAccountView(chainId as SupportedChainId, address, fresh))?.account
 
-// What a preview of an address shows: its file and nothing else.
-export const loadAccountPreview = async (
-  address: string,
-  chainId: number,
-): Promise<IAccountType | undefined> =>
-  (await loadHead(chainId as SupportedChainId, address))?.view?.account
+// How many related contracts a page lists at most, newest first.
+const MAX_RELATED = 1000
+
+// The newest roles of an address, up to MAX_RELATED: those of its file and
+// as many further files as that takes.
+const newestRelations = async (view: AccountView): Promise<Relation[]> => {
+  const pager = new Pager(view.relations)
+  while (pager.state.rows.length < MAX_RELATED && pager.state.hasMore)
+    await pager.loadMore()
+  return pager.state.rows.slice(0, MAX_RELATED)
+}
 
 // The tokens worth reading the balance of a related contract for: the
 // ones the address has most recently had anything in.
@@ -260,9 +316,10 @@ export const loadFullAccount = async (
 
   const { account } = view
   const { related, addresses } = relatedOf(
-    view.relations.first,
+    await newestRelations(view),
     account.address,
     balanceTokensOf(view),
+    account.type,
   )
   Object.assign(response, related)
   response.account = { ...account, ...addresses }
@@ -302,35 +359,12 @@ export const loadAccountEvents = async (
   return view ? view.activity.first.map((line) => line.event) : []
 }
 
-// The further roles of an address, one file per call: the contracts they
-// name as the app lists them. Undefined when there is no further file.
-export const loadMoreRelated = async (
-  account: IAccount,
-  filesLeft: number,
-): Promise<ReturnType<typeof relatedOf> | undefined> => {
-  const view = await loadAccountView(account.chainId, account.address)
-  if (!view || filesLeft <= 0) return undefined
-  const rows: Relation[] = await view.relations.loadPage(filesLeft - 1)
-  return relatedOf(rows, view.account.address, balanceTokensOf(view))
-}
-
 // Every recipient or holder of a contract, former ones included.
 export const loadAllMembers = async (account: IAccount): Promise<Member[]> => {
   const view = await loadAccountView(account.chainId, account.address)
   if (!view) return []
   return (await new Pager(view.members).loadAll()).rows
 }
-
-// Every token total of an address.
-export const loadAllTotals = async (
-  account: IAccount,
-): Promise<TokenTotal[]> => {
-  const view = await loadAccountView(account.chainId, account.address)
-  if (!view) return []
-  return (await new Pager(view.totals).loadAll()).rows
-}
-
-export { balancesOf, holdersOf, recipientsOf }
 
 // On which of the chains the store knows the address, and as what.
 export const accountLookup = async (
@@ -361,7 +395,7 @@ export const splitLookup = async (
   splitId: string,
   chainId: SupportedChainId,
 ): Promise<string | undefined> => {
-  const account = await loadAccountPreview(splitId, chainId)
+  const account = (await loadHead(chainId, splitId))?.view?.account
   return account && 'recipients' in account ? account.address : undefined
 }
 

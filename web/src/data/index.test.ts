@@ -157,10 +157,14 @@ test('a file of another kind or version is refused', async () => {
   )
 })
 
-test('the first screen of a split is its own file', async () => {
+test('a split is read with all its recipients and all its totals', async () => {
   const requested = serveFiles(splitFiles())
   const view = await loadAccountView(1, SPLIT)
-  assert.deepEqual(requested, [`1/a/${'aa'.repeat(20)}`])
+  assert.deepEqual(requested.sort(), [
+    `1/a/${'aa'.repeat(20)}`,
+    `1/a/${'aa'.repeat(20)}/m/0`,
+    `1/a/${'aa'.repeat(20)}/t/0`,
+  ])
   assert.ok(view)
 
   const split = view.account as ISplit
@@ -174,14 +178,16 @@ test('the first screen of a split is its own file', async () => {
     [
       [600_000, 1],
       [300_000, 0],
+      [100_000, 2],
     ],
   )
-  assert.deepEqual(split.lists?.members, { count: 3, complete: false })
-  assert.deepEqual(split.lists?.totals, { count: 2, complete: false })
-  assert.equal(Object.values(split.distributions)[0], 900n)
-  assert.equal(
-    Object.values(Object.values(split.recipientEarnings ?? {})[0])[0],
-    540n,
+  assert.deepEqual(Object.values(split.distributions).sort(), [12n, 900n])
+  // What recipients earned, in every token; a former recipient included.
+  assert.deepEqual(
+    Object.values(split.recipientEarnings ?? {}).map((earned) =>
+      Object.values(earned),
+    ),
+    [[540n, 7n], [5n]],
   )
   // The newest line's block and time.
   assert.equal(split.latestBlock, 103)
@@ -193,14 +199,12 @@ test('the first screen of a split is its own file', async () => {
   })
 })
 
-test('members and totals continue in pages that hold every row', async () => {
-  const requested = serveFiles(splitFiles())
+test('the lists of a view hold every member and total', async () => {
+  serveFiles(splitFiles())
   const view = await loadAccountView(1, SPLIT, true)
   assert.ok(view)
-  requested.length = 0
 
   const members = (await new Pager(view.members).loadAll()).rows
-  assert.deepEqual(requested, [`1/a/${'aa'.repeat(20)}/m/0`])
   assert.deepEqual(
     members.map((m) => [Number(m.allocation), m.former]),
     [
@@ -276,7 +280,7 @@ test('activity: summary lines, older lines from chunks, detail on demand', async
   )
 })
 
-test('a user: related contracts come from its own roles', async () => {
+test('a user: related contracts come from its own roles, older ones included', async () => {
   const user = addressText(0xbb)
   const requested = serveFiles({
     [`10/a/${'bb'.repeat(20)}`]: encodeFile(KIND.head, {
@@ -310,14 +314,28 @@ test('a user: related contracts come from its own roles', async () => {
         ],
       },
     }),
+    [`10/a/${'bb'.repeat(20)}/r/0`]: encodeFile(KIND.relationsChunk, {
+      rows: [
+        {
+          contract: address(0xac),
+          contractType: AccountType.SPLIT,
+          role: Role.CONTROLLER,
+          sinceBlock: 700n,
+        },
+      ],
+    }),
   })
   const full = await loadFullAccount(user, 10)
-  assert.deepEqual(requested, [`10/a/${'bb'.repeat(20)}`])
+  // The older roles are read with the address's file.
+  assert.deepEqual(requested, [
+    `10/a/${'bb'.repeat(20)}`,
+    `10/a/${'bb'.repeat(20)}/r/0`,
+  ])
+  assert.equal(full.controllingSplits?.length, 1)
   const account = full.account as IUser
   assert.equal(account.type, 'user')
   assert.equal(Object.values(account.withdrawn)[0], 5n)
   assert.equal(Object.values(account.warehouseBalances)[0], 2n)
-  assert.deepEqual(account.lists?.relations, { count: 3, filesLeft: 1 })
 
   assert.equal(full.upstreamSplits?.length, 1)
   const split = full.upstreamSplits?.[0]

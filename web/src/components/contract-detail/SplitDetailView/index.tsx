@@ -6,8 +6,6 @@ import { AnimatePresence, motion } from 'motion/react'
 import { zeroAddress } from 'viem'
 import { mainnet } from 'viem/chains'
 
-import AllMembers from '~/components/AllMembers'
-import AllTokens from '~/components/AllTokens'
 import Message from '~/components/Message'
 import Modal from '~/components/Modal'
 import RelatedAccountsTable from '~/components/RelatedAccountsTable'
@@ -160,8 +158,6 @@ const SplitDetailView = ({
       <div className={styles['controller-controls']}>
         <SplitControllerCard split={split} />
       </div>
-      <AllMembers account={split} />
-      <AllTokens account={split} />
       <div className={styles['contract-top-controls-mobile']}>
         <div className="text">
           <button

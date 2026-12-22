@@ -55,12 +55,11 @@ import {
   ZERO,
 } from '~/constants/splits'
 import { accountLookup, splitLookup } from '~/data'
-import { useAppDispatch, useAppSelector } from '~/hooks/redux'
+import { useAppSelector } from '~/hooks/redux'
 import { useEventHandlers } from '~/hooks/useEventHandler'
 import { useNavigation } from '~/hooks/useNavigation'
 import { useTransactionError, useTransactionPending } from '~/hooks/utils'
 import {
-  fetchAllMembers,
   selectAccountEvents,
   selectWeb3Chain,
   selectWeb3PublicClient,
@@ -2015,16 +2014,6 @@ export function useLookupSplitV2Clonable(
   const isLoadingAccountEvents = accountEvents === undefined
   const isV2Updated = isV2SplitUpdated(split.type, accountEvents)
 
-  // The address a copy would get follows from every recipient, so all of
-  // them are loaded first.
-  const dispatch = useAppDispatch()
-  const hasAllMembers = split.lists?.members.complete ?? true
-  useEffect(() => {
-    if (!hasAllMembers)
-      dispatch(
-        fetchAllMembers({ address: split.address, chainId: split.chainId }),
-      )
-  }, [dispatch, hasAllMembers, split.address, split.chainId])
   const isArbitraryTotalAllocation = isV2SplitArbitraryTotalAllocation(split)
 
   const isClonable = isSplitV2Type(split.type)
@@ -2036,7 +2025,7 @@ export function useLookupSplitV2Clonable(
   useEffect(() => {
     setIsLoading(true)
     const fetch = async () => {
-      if (chainIds.length === 0 || !hasAllMembers) return
+      if (chainIds.length === 0) return
 
       const accountData = await accountLookup(split.address, chainIds)
       if (accountData) {
@@ -2112,8 +2101,7 @@ export function useLookupSplitV2Clonable(
                 : undefined
         : `it is ${isMutable(split) ? 'a mutable' : 'an immutable'} V1 Split`,
     deployedChainIds,
-    isLoading:
-      isLoadingDeployedChains || isLoadingAccountEvents || !hasAllMembers,
+    isLoading: isLoadingDeployedChains || isLoadingAccountEvents,
   }
 }
 

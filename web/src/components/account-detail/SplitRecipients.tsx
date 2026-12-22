@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react'
+import React, { useState } from 'react'
 
 import {
   ArrowDownTrayIcon,
@@ -13,12 +13,8 @@ import Button from '~/components/ui/button'
 import { ADDRESS_ZERO } from '~/constants/addresses'
 import { SupportedChainId } from '~/constants/chains'
 import { DEFAULT_LIST_DISPLAY_LENGTH } from '~/constants/display'
-import { useAppDispatch, useAppSelector } from '~/hooks/redux'
-import {
-  fetchAllMembers,
-  selectAccount,
-  selectWeb3ConnectedAddress,
-} from '~/store/splitsSlice'
+import { useAppSelector } from '~/hooks/redux'
+import { selectAccount, selectWeb3ConnectedAddress } from '~/store/splitsSlice'
 import { IAddress, IHolder, IRecipient } from '~/types'
 import {
   validateLiquidSplit,
@@ -47,22 +43,6 @@ const SplitRecipients = ({
   const liquidSplit = validateLiquidSplit(account)
   const vesting = validateVesting(account)
 
-  // The contract's file holds its largest recipients. The rest is loaded
-  // when the visitor asks for all of them.
-  const dispatch = useAppDispatch()
-  const members = (split ?? liquidSplit)?.lists?.members
-  const isComplete = members?.complete ?? true
-  const memberCount = members?.count ?? recipients.length
-  const [isLoadingAll, setIsLoadingAll] = useState(false)
-  const showAll = useCallback(async () => {
-    if (!isComplete) {
-      setIsLoadingAll(true)
-      await dispatch(fetchAllMembers({ address: id, chainId }))
-      setIsLoadingAll(false)
-    }
-    setDisplayAllRecipients(true)
-  }, [chainId, dispatch, id, isComplete])
-
   const sortedRecipients = sortRecipients(recipients, connectedAddress)
   const displayRecipients = displayAllRecipients
     ? sortedRecipients
@@ -81,7 +61,7 @@ const SplitRecipients = ({
           <div className="grid grid-cols-7 text-xs text-gray-400 dark:text-gray-500">
             <div className="col-span-4">
               {liquidSplit ? 'Holders' : 'Recipients'}{' '}
-              {memberCount > 1 && `(${memberCount.toLocaleString()})`}
+              {sortedRecipients.length > 1 && `(${sortedRecipients.length})`}
             </div>
             <div className="justify-self-end">{!vesting && 'Earned'}</div>
             <div className="col-span-2 justify-self-end">Share</div>
@@ -99,19 +79,16 @@ const SplitRecipients = ({
               />
             )
           })}
-          {(!isComplete ||
-            (!displayAllRecipients &&
-              sortedRecipients.length > DEFAULT_LIST_DISPLAY_LENGTH)) && (
-            <Button
-              variant={'secondary'}
-              isLoading={isLoadingAll}
-              onClick={showAll}
-            >
-              Show all recipients
-            </Button>
-          )}
-          {/* Duplicating and exporting need every recipient. */}
-          {displayMenu && isComplete && (
+          {!displayAllRecipients &&
+            sortedRecipients.length > DEFAULT_LIST_DISPLAY_LENGTH && (
+              <Button
+                variant={'secondary'}
+                onClick={() => setDisplayAllRecipients(true)}
+              >
+                Show all recipients
+              </Button>
+            )}
+          {displayMenu && (
             <div>
               <SplitRecipientsMenu
                 id={id}

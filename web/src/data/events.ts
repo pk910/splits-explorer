@@ -90,12 +90,20 @@ export const eventOfLine = (
       const addedRecipients = (change?.added ?? []).map((entry) =>
         toAddress(entry.address),
       )
+      // How many were added is on the line; who they are is in the detail.
+      const addedCount = change ? addedRecipients.length : line.count
       if (line.variant === Variant.CREATED)
-        return { ...base, type: 'CreateSplitEvent', addedRecipients }
+        return {
+          ...base,
+          type: 'CreateSplitEvent',
+          addedRecipients,
+          addedCount,
+        }
       return {
         ...base,
         type: 'UpdateSplitEvent',
         addedRecipients,
+        addedCount,
         removedRecipients: (change?.removed ?? []).map((entry) =>
           toAddress(entry.address),
         ),
@@ -204,6 +212,7 @@ export const eventOfLine = (
         ...base,
         type: 'CreateWaterfallModuleEvent',
         addedRecipients: owner.trancheRecipients ?? [],
+        addedCount: owner.trancheRecipients?.length ?? line.count,
       }
     case EventKind.WATERFALL_RECIPIENT_ADDED:
       return {
@@ -401,7 +410,26 @@ export const eventOfLine = (
 }
 
 // A line together with what it was made from, which its detail needs.
-export type StoredLine = ActivityLine & { line: Line; tokens: TokenTable }
+export type StoredLine = ActivityLine & {
+  owner: LogOwner
+  line: Line
+  tokens: TokenTable
+}
+
+// Whether what a line shows before it is opened depends on its detail:
+// the sum of a withdrawal or of passed-on funds over all its tokens, what
+// a diversifier swapped. In a feed also how many recipients an update
+// removed.
+export const summaryNeedsDetail = (
+  { hasDetail, event }: ActivityLine,
+  inFeed = false,
+): boolean =>
+  hasDetail &&
+  (event.type === 'WithdrawalEvent' ||
+    event.type === 'PassThroughFundsEvent' ||
+    event.type === 'ReceivePassThroughFundsEvent' ||
+    event.type === 'OwnerSwapDiversifierFundsEvent' ||
+    (inFeed && event.type === 'UpdateSplitEvent'))
 
 // The lines of a file as the lists show them, in the file's order. Kinds
 // the lists do not show are left out.
@@ -419,6 +447,7 @@ export const activityLines = (
             event,
             ...(line.count > 0 && { count: line.count }),
             hasDetail: line.detail,
+            owner,
             line,
             tokens,
           },

@@ -16,21 +16,21 @@ export const WITHDRAW_GUIDE_URL =
 //
 // Account pages get the full explanation. `compact` is for narrow places
 // such as the withdraw dialog: one line, with the explanation behind an
-// info icon.
+// info icon, and nothing at all while the data is less than an hour old.
 const SnapshotNotice = ({
   chainId,
   compact = false,
 }: {
   chainId: SupportedChainId
   compact?: boolean
-}): JSX.Element => {
+}): JSX.Element | null => {
   const indexed = useIndexedThrough(chainId)
   const chain = CHAIN_INFO[chainId].label
 
-  // Data that is more than an hour old is called old in so many words.
+  // The age first, then when and where that is.
   const asOf =
     indexed?.age && indexed.date
-      ? `Balances are as of ${indexed.date}, ${indexed.age} (${chain}, ${indexed.block}).`
+      ? `Balances are ${indexed.age} old: ${indexed.date} (${chain}, ${indexed.block}).`
       : indexed
         ? `${chain} is indexed through ${indexed.text}.`
         : ''
@@ -40,12 +40,12 @@ const SnapshotNotice = ({
   const explanation = `Withdrawable balances, earnings and withdrawals come from indexed data, not directly from the chain. ${asOf} ${delay}`
 
   if (compact) {
+    // Data of the last hour needs no notice in a dialog.
+    if (!indexed?.age || !indexed.stale) return null
     return (
       <div className="flex items-center gap-1 text-xs text-gray-500 dark:text-gray-400">
         <span>
-          {indexed
-            ? `Balances as of ${indexed.block}${indexed.age ? `, ${indexed.age}` : ''}`
-            : 'Balances come from indexed data'}
+          Balances are {indexed.age} old ({indexed.block})
         </span>
         <Tooltip
           content={

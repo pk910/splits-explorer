@@ -20,16 +20,7 @@ import { getAddress } from 'viem'
 import { ADDRESS_ZERO } from '~/constants/addresses'
 import { SupportedChain, SupportedChainId } from '~/constants/chains'
 import { ONE, ZERO } from '~/constants/splits'
-import {
-  balancesOf,
-  holdersOf,
-  loadAccountEvents,
-  loadAllMembers,
-  loadAllTotals,
-  loadFullAccount,
-  loadMoreRelated,
-  recipientsOf,
-} from '~/data'
+import { loadAccountEvents, loadFullAccount } from '~/data'
 import { selectTestnetMode } from '~/store/settingsSlice'
 import { isTestnet } from '~/utils'
 import {
@@ -486,6 +477,18 @@ export const fetchAccountsById = createAsyncThunk(
       )
     }
 
+    // A wallet that is known from the role an address has in it is listed
+    // with its balances; quotes are for the wallet's own page.
+    const relatedPassThroughWallets = uniqBy(
+      allPassThroughWallets.filter((wallet) => wallet.isPartial),
+      getModuleId,
+    )
+    if (!isEmpty(relatedPassThroughWallets)) {
+      const { accountsWithTooManyBalances: tooMany } =
+        await setAccountsBalancesMultichain(relatedPassThroughWallets)
+      accountsWithTooManyBalances.push(...tooMany)
+    }
+
     const uniqUsers = uniqBy(allUsers, getModuleId)
 
     const allLoadedModules = compact([
@@ -495,6 +498,7 @@ export const fetchAccountsById = createAsyncThunk(
       ...uniqLiquidSplits,
       ...uniqSwappers,
       ...uniqPassThroughWallets,
+      ...relatedPassThroughWallets,
       ...uniqUsers,
     ])
 
@@ -514,42 +518,6 @@ export const fetchAccountsById = createAsyncThunk(
       if (allLoading && data.accounts.length > 0) return false
     },
   },
-)
-
-// Loads the next file of an account's roles in contracts and the balances
-// of the contracts it names.
-export const fetchMoreRelated = createAsyncThunk(
-  'splits/fetchMoreRelatedStatus',
-  async (account: IAccount, { getState }) => {
-    const state = getState() as RootState
-    const known =
-      state.splits.accounts.accountsByAddress[account.chainId]?.[
-        account.address
-      ]
-    const more = await loadMoreRelated(
-      account,
-      known?.lists?.relations.filesLeft ?? 0,
-    )
-    if (!more) return undefined
-    const modules = uniqBy(
-      Object.values(more.related).flat(),
-      (module) => `${module.address}-${module.chainId}`,
-    )
-    if (!isEmpty(modules)) await setAccountsBalancesMultichain(modules)
-    return { modules, addresses: more.addresses }
-  },
-)
-
-// Loads every recipient or holder of a contract.
-export const fetchAllMembers = createAsyncThunk(
-  'splits/fetchAllMembersStatus',
-  (account: IAccount) => loadAllMembers(account),
-)
-
-// Loads the totals of an account in every token.
-export const fetchAllTotals = createAsyncThunk(
-  'splits/fetchAllTotalsStatus',
-  (account: IAccount) => loadAllTotals(account),
 )
 
 type FetchSwapperBalanceData = {
@@ -1461,64 +1429,6 @@ export const splitsSlice = createSlice({
         }
       })
     })
-    builder.addCase(fetchMoreRelated.fulfilled, (state, action) => {
-      const { chainId, address } = action.meta.arg
-      const account = state.accounts.accountsByAddress[chainId]?.[address]
-      if (!account?.lists || !action.payload) return
-      const { modules, addresses } = action.payload
-
-      account.lists.relations.filesLeft = Math.max(
-        account.lists.relations.filesLeft - 1,
-        0,
-      )
-      ;(Object.keys(addresses) as (keyof typeof addresses)[]).forEach(
-        (list) => {
-          account[list] = uniq([...(account[list] ?? []), ...addresses[list]])
-        },
-      )
-      modules.forEach((module) => {
-        const known = state.accounts.accountsByAddress[chainId][module.address]
-        // The contract itself is loaded: its entry in a list adds nothing.
-        if (known && !known.isPartial) return
-        state.accounts.accountsByAddress[chainId][module.address] = {
-          ...known,
-          ...module,
-        }
-      })
-    })
-    builder.addCase(fetchMoreRelated.rejected, (_state, action) => {
-      if (action.error) captureException(action.error)
-    })
-
-    builder.addCase(fetchAllMembers.fulfilled, (state, action) => {
-      const { chainId, address } = action.meta.arg
-      const account = state.accounts.accountsByAddress[chainId]?.[address]
-      if (!account?.lists) return
-      if (isSplit(account)) Object.assign(account, recipientsOf(action.payload))
-      else if (account.type === 'liquidSplit')
-        Object.assign(account, holdersOf(action.payload))
-      else return
-      account.lists.members.complete = true
-    })
-    builder.addCase(fetchAllMembers.rejected, (_state, action) => {
-      if (action.error) captureException(action.error)
-    })
-
-    builder.addCase(fetchAllTotals.fulfilled, (state, action) => {
-      const { chainId, address } = action.meta.arg
-      const account = state.accounts.accountsByAddress[chainId]?.[address]
-      if (!account?.lists) return
-      const sums = balancesOf(action.payload)
-      account.splitmainBalances = sums.splitmainBalances
-      account.warehouseBalances = sums.warehouseBalances
-      if (account.type === 'user') account.withdrawn = sums.withdrawn
-      else account.distributions = sums.distributions
-      account.lists.totals.complete = true
-    })
-    builder.addCase(fetchAllTotals.rejected, (_state, action) => {
-      if (action.error) captureException(action.error)
-    })
-
     builder.addCase(fetchAccountsById.rejected, (state, action) => {
       action.meta.arg.accounts.map(({ chainId, address }) => {
         state.accounts.loadingByAddress[chainId] =

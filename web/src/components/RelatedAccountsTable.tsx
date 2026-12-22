@@ -1,21 +1,16 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 
 import { keyBy, range } from 'lodash'
-import { shallowEqual } from 'react-redux'
 
 import ContractsTable from '~/components/ContractsTable'
 import LoadingIndicator from '~/components/LoadingIndicator'
+import Message from '~/components/Message'
 import { BasicSegment } from '~/components/Segment'
 import SplitsAvatar from '~/components/SplitsAvatar'
-import Button from '~/components/ui/button'
-import { useAppDispatch, useAppSelector } from '~/hooks/redux'
+import { MAX_RELATED_ACCOUNTS } from '~/constants/splits'
+import { useAppSelector } from '~/hooks/redux'
 import { useDisplayNames } from '~/hooks/useENS'
-import {
-  fetchMoreRelated,
-  selectAccount,
-  selectRelatedAccounts,
-  selectWeb3Chain,
-} from '~/store/splitsSlice'
+import { selectRelatedAccounts, selectWeb3Chain } from '~/store/splitsSlice'
 import { IAccount, IAccountType, IAddress } from '~/types'
 import { customStringify } from '~/utils'
 
@@ -51,27 +46,6 @@ const RelatedAccountsTable = ({
   const relatedAccounts = useAppSelector((state) =>
     selectRelatedAccounts(state, accounts),
   )
-
-  // An address's file names its newest roles in contracts. The older ones
-  // are in further files, loaded one at a time on request.
-  const dispatch = useAppDispatch()
-  const withMore = useAppSelector(
-    (state) =>
-      accounts.filter(
-        ({ address, chainId }) =>
-          (selectAccount(state, address, chainId)?.lists?.relations.filesLeft ??
-            0) > 0,
-      ),
-    shallowEqual,
-  )
-  const [isLoadingMore, setIsLoadingMore] = useState(false)
-  const loadMore = useCallback(async () => {
-    setIsLoadingMore(true)
-    await Promise.all(
-      withMore.map((account) => dispatch(fetchMoreRelated(account))),
-    )
-    setIsLoadingMore(false)
-  }, [dispatch, withMore])
 
   const displayNames = useDisplayNames(accounts)
 
@@ -147,17 +121,8 @@ const RelatedAccountsTable = ({
                 hideSearch={hideSearch}
                 hideSort={hideSort}
               />
-              {withMore.length > 0 && (
-                <div className="pt-3">
-                  <Button
-                    size="xs"
-                    variant="secondary"
-                    isLoading={isLoadingMore}
-                    onClick={loadMore}
-                  >
-                    Show more
-                  </Button>
-                </div>
+              {relatedContracts.length === MAX_RELATED_ACCOUNTS && (
+                <Message text="Not all related contracts loaded. Pagination coming soon!" />
               )}
             </>
           )}

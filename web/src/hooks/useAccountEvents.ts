@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { SupportedChainId } from '~/constants/chains'
-import { loadAccountView, loadFeed } from '~/data'
+import { loadAccountView, loadFeed, loadLineDetail } from '~/data'
+import { summaryNeedsDetail } from '~/data/events'
 import { MergedPager } from '~/data/merge'
 import { PagedSource } from '~/data/paging'
 import { ActivityLine, FeedLine } from '~/data/types'
@@ -94,8 +95,16 @@ const useAccountEvents = (
     )
     pending.current = merged.current
       .then((pager) => pager.next(pageSize))
-      .then((page) => {
-        const added = page.rows.map((line) => line.event)
+      .then(async (page) => {
+        // Some items show sums over what only their detail lists.
+        const lines = await Promise.all(
+          page.rows.map((line) =>
+            summaryNeedsDetail(line, true)
+              ? loadLineDetail(line).catch(() => line)
+              : line,
+          ),
+        )
+        const added = lines.map((line) => line.event)
         setEvents((shown) => [...shown, ...added])
         setHasMore(page.hasMore)
         return added

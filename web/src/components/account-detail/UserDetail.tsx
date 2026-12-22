@@ -1,6 +1,5 @@
 import React from 'react'
 
-import AllTokens from '~/components/AllTokens'
 import RelatedAccountsTable from '~/components/RelatedAccountsTable'
 import Segment from '~/components/Segment'
 import AccountHeader from '~/components/account-detail/AccountHeader'
@@ -31,12 +30,7 @@ const UserDetail = ({ account }: { account: IAccount }): JSX.Element => {
           <AccountHistory account={account} />
         </>
       }
-      rightColumn={
-        <>
-          <UserEarnings user={user} />
-          <AllTokens account={user} />
-        </>
-      }
+      rightColumn={<UserEarnings user={user} />}
     />
   )
 }

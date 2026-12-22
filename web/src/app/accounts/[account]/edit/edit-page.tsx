@@ -12,7 +12,6 @@ import Header from '~/components/wallet/Header'
 import { useAppDispatch, useAppSelector } from '~/hooks/redux'
 import {
   fetchAccountsById,
-  fetchAllMembers,
   selectAccount,
   selectAccountEvents,
   selectIsLoadingAccount,
@@ -66,14 +65,7 @@ function EditPage({ params }: { params: { account: string } }) {
   const isLoadingAccount = useAppSelector((state) =>
     selectIsLoadingAccount(state, address, chainId),
   )
-  // Editing changes the whole list of recipients, so all of them are
-  // needed, not only the ones the contract's file starts with.
-  const hasAllMembers = fullAccount?.lists?.members.complete ?? true
-  const isAccountFullyLoaded = !!fullAccount && !!accountEvents && hasAllMembers
-
-  useEffect(() => {
-    if (fullAccount && !hasAllMembers) dispatch(fetchAllMembers(account))
-  }, [account, dispatch, fullAccount, hasAllMembers])
+  const isAccountFullyLoaded = !!fullAccount && !!accountEvents
 
   useEffect(() => {
     const shouldFetchAccount =
@@ -90,10 +82,7 @@ function EditPage({ params }: { params: { account: string } }) {
 
   if (!isAccountFullyLoaded) {
     const stillLoading =
-      account &&
-      (isLoadingAccount ||
-        isLoadingAccount === undefined ||
-        (!!fullAccount && !hasAllMembers))
+      account && (isLoadingAccount || isLoadingAccount === undefined)
     if (stillLoading)
       return (
         <OneColumnLayout header={<Header title="Loading..." />} narrow>

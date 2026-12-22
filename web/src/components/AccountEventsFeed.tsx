@@ -443,18 +443,22 @@ export const getEventDescription = (event: IAccountEvent) => {
       )
     }
     case 'CreateSplitEvent':
-      return `was created with ${event.addedRecipients.length} recipients`
+      return `was created with ${event.addedCount ?? event.addedRecipients.length} recipients`
     case 'UpdateSplitEvent':
       return `was updated${
-        event.addedRecipients.length > 0
-          ? `, ${event.addedRecipients.length} ${
-              event.addedRecipients.length === 1 ? 'recipient' : 'recipients'
+        (event.addedCount ?? event.addedRecipients.length) > 0
+          ? `, ${event.addedCount ?? event.addedRecipients.length} ${
+              (event.addedCount ?? event.addedRecipients.length) === 1
+                ? 'recipient'
+                : 'recipients'
             } added`
           : ''
       }${
         event.removedRecipients?.length
           ? `, ${event.removedRecipients?.length} ${
-              event.addedRecipients.length === 1 ? 'recipient' : 'recipients'
+              (event.addedCount ?? event.addedRecipients.length) === 1
+                ? 'recipient'
+                : 'recipients'
             } removed`
           : ''
       }`
@@ -483,7 +487,7 @@ export const getEventDescription = (event: IAccountEvent) => {
     }
     // Waterfall
     case 'CreateWaterfallModuleEvent':
-      return `was created with ${event.addedRecipients.length} recipients`
+      return `was created with ${event.addedCount ?? event.addedRecipients.length} recipients`
     case 'WaterfallFundsEvent': {
       return (
         <>

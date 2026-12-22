@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 
 import { SupportedChainId } from '~/constants/chains'
 import { loadStatus } from '~/data'
-import { describeAge } from '~/utils/indexedAge'
+import { describeAge, isStale } from '~/utils/indexedAge'
 
 // How far a chain is indexed, read from the status file of the data store.
 // Undefined while loading, or if the store has no data for the chain.
@@ -15,8 +15,11 @@ export type IndexedThrough = {
   // The day the block was mined, for example "Dec 15, 2026". Undefined if
   // the store does not say when.
   date?: string
-  // "6 days old" if the block is more than an hour old.
+  // How old the block is: "6 days", "12 minutes". Undefined if the store
+  // does not say when it was mined.
   age?: string
+  // The block is more than an hour old.
+  stale: boolean
   // The chain is not indexed any further.
   frozen: boolean
 }
@@ -44,9 +47,13 @@ export function useIndexedThrough(
   // The time is the block's own. Without it no date is shown: when the
   // indexer last ran says nothing about how old the data is.
   if (!snapshot.latestTimestamp) {
-    return { text: block, block, frozen: !!snapshot.frozen }
+    return { text: block, block, stale: false, frozen: !!snapshot.frozen }
   }
 
+  const ageSeconds = Math.max(
+    dataUpdatedAt / 1000 - snapshot.latestTimestamp,
+    0,
+  )
   const mined = new Date(snapshot.latestTimestamp * 1000)
   const time = mined.toLocaleString(undefined, {
     dateStyle: 'medium',
@@ -56,7 +63,8 @@ export function useIndexedThrough(
     text: `${block} (${time})`,
     block,
     date: mined.toLocaleDateString(undefined, { dateStyle: 'medium' }),
-    age: describeAge(dataUpdatedAt / 1000 - snapshot.latestTimestamp),
+    age: describeAge(ageSeconds),
+    stale: isStale(ageSeconds),
     frozen: !!snapshot.frozen,
   }
 }

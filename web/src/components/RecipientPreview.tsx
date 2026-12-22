@@ -64,8 +64,8 @@ export default function RecipientPreview({
     Number(PERCENTAGE_SCALE)
 
   // What the list shows about a recipient is in the contract's own data:
-  // its kind and what it has earned here. The recipient's account is read only if it is a split and
-  // the visitor opens it.
+  // its kind and what it has earned here. A recipient that is a split is
+  // read as well, for the number of its recipients and for opening it.
   const recipient = (split?.recipients ?? liquidSplit?.holders ?? []).find(
     ({ address }) => address === recipientAddress,
   )
@@ -82,16 +82,23 @@ export default function RecipientPreview({
 
   useEffect(() => setIsExpanded(false), [recipientAddress])
 
-  const toggleExpanded = () => {
-    if (!isExpanded && !recipientSplit) {
-      loadAccount(recipientAddress, chainId)
-        .then((loaded) => {
-          if (loaded) dispatch(splitsActions.loadAccounts([loaded]))
-        })
-        .catch(captureException)
-    }
-    setIsExpanded(!isExpanded)
-  }
+  const isRecipientSplitLoaded = !!recipientSplit
+  useEffect(() => {
+    if (!isRecipientSplit || isRecipientSplitLoaded) return
+    loadAccount(recipientAddress, chainId)
+      .then((loaded) => {
+        if (loaded) dispatch(splitsActions.loadAccounts([loaded]))
+      })
+      .catch(captureException)
+  }, [
+    chainId,
+    dispatch,
+    isRecipientSplit,
+    isRecipientSplitLoaded,
+    recipientAddress,
+  ])
+
+  const toggleExpanded = () => setIsExpanded(!isExpanded)
 
   return (
     <div className={`mt-4`}>
@@ -143,7 +150,6 @@ export default function RecipientPreview({
                     'flex flex-grow items-center space-x-0.5 truncate whitespace-nowrap text-xs opacity-50 focus:outline-none'
                   }
                 >
-                  {/* How many recipients it has is known once it is opened. */}
                   {recipientSplit
                     ? `(${recipientSplit.recipients.length})`
                     : ''}

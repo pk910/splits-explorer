@@ -33,17 +33,6 @@ type IAccountSharedFields = IAccount & {
   upstreamPassThroughWallets?: IAddress[]
   upstreamVesting?: IAddress[]
   contractEarnings: { [address: string]: IBalance }
-  // How much of the account's lists its file holds. Absent on accounts
-  // that were not read from their own file.
-  lists?: {
-    // Tokens the account has totals in, and whether all are loaded.
-    totals: { count: number; complete: boolean }
-    // Current recipients or holders.
-    members: { count: number; complete: boolean }
-    // Roles in contracts, ended ones included, and how many further files
-    // of them are not loaded yet.
-    relations: { count: number; filesLeft: number }
-  }
 }
 
 export type IUser = IAccountSharedFields & {
@@ -320,11 +309,14 @@ export type IToUserControlTransferEvent = IBaseEventData & {
 export type ICreateSplitEvent = IBaseEventData & {
   type: 'CreateSplitEvent'
   addedRecipients: IAddress[]
+  // The number of recipients added, known before they are.
+  addedCount?: number
 }
 
 export type IUpdateSplitEvent = IBaseEventData & {
   type: 'UpdateSplitEvent'
   addedRecipients: IAddress[]
+  addedCount?: number
   removedRecipients?: IAddress[]
 }
 
@@ -371,6 +363,7 @@ export type IReceiveVestedFundsEvent = IBaseEventData & {
 export type IWaterfallModuleCreatedEvent = IBaseEventData & {
   type: 'CreateWaterfallModuleEvent'
   addedRecipients: IAddress[]
+  addedCount?: number
 }
 
 export type IWaterfallRecipientAddedEvent = IBaseEventData & {
