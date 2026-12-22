@@ -90,9 +90,53 @@ export declare type TokenAmount = Message<'splits.v1.TokenAmount'> & {
 export declare const TokenAmountSchema: GenMessage<TokenAmount>
 
 /**
+ * DetailRef says where the detail of a line is: a slice of the detail pack
+ * v1/{chain}/p/{batch}/{pack}. The slice is what a detail file holds: the
+ * 4-byte header and one compressed Detail.
+ *
+ * @generated from message splits.v1.DetailRef
+ */
+export declare type DetailRef = Message<'splits.v1.DetailRef'> & {
+  /**
+   * Batch of the chain that produced the pack.
+   *
+   * @generated from field: uint64 batch = 1;
+   */
+  batch: bigint
+
+  /**
+   * Number of the pack among those of the batch, from 0.
+   *
+   * @generated from field: uint32 pack = 2;
+   */
+  pack: number
+
+  /**
+   * First byte of the detail, counted from the start of the pack object, and
+   * its number of bytes.
+   *
+   * @generated from field: uint32 offset = 3;
+   */
+  offset: number
+
+  /**
+   * @generated from field: uint32 length = 4;
+   */
+  length: number
+}
+
+/**
+ * Describes the message splits.v1.DetailRef.
+ * Use `create(DetailRefSchema)` to create a new message.
+ */
+export declare const DetailRefSchema: GenMessage<DetailRef>
+
+/**
  * Line is one event in the activity log of an address: a summary. What a
- * click on the line reveals is in the detail file of the event, if detail is
- * set.
+ * click on the line reveals is the detail of the event. A line names it in
+ * one of two ways, never both: detail says it is the file d/{seq} of the
+ * address, detail_at that it is a slice of a detail pack. A line with
+ * neither has no detail.
  *
  * @generated from message splits.v1.Line
  */
@@ -219,6 +263,8 @@ export declare type Line = Message<'splits.v1.Line'> & {
   flag: boolean
 
   /**
+   * The detail is a slice of a detail pack.
+   *
    * @generated from field: splits.v1.DetailRef detail_at = 21;
    */
   detailAt?: DetailRef | undefined
@@ -229,37 +275,6 @@ export declare type Line = Message<'splits.v1.Line'> & {
  * Use `create(LineSchema)` to create a new message.
  */
 export declare const LineSchema: GenMessage<Line>
-
-/**
- * @generated from message splits.v1.DetailRef
- */
-export declare type DetailRef = Message<'splits.v1.DetailRef'> & {
-  /**
-   * @generated from field: uint64 batch = 1;
-   */
-  batch: bigint
-
-  /**
-   * @generated from field: uint32 pack = 2;
-   */
-  pack: number
-
-  /**
-   * @generated from field: uint32 offset = 3;
-   */
-  offset: number
-
-  /**
-   * @generated from field: uint32 length = 4;
-   */
-  length: number
-}
-
-/**
- * Describes the message splits.v1.DetailRef.
- * Use `create(DetailRefSchema)` to create a new message.
- */
-export declare const DetailRefSchema: GenMessage<DetailRef>
 
 /**
  * Head is the first screen of an address. Each list part holds the first
@@ -1367,7 +1382,8 @@ export declare const TotalsPageSchema: GenMessage<TotalsPage>
 
 /**
  * Detail is what a click on a line reveals. It is written once, together
- * with its line.
+ * with its line. A detail pack holds the details of one batch back to back
+ * behind its own 4-byte header; it is not a message.
  *
  * @generated from message splits.v1.Detail
  */
