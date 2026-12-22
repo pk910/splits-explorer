@@ -185,7 +185,7 @@ func TestTypeOfAnAddressIsCarriedIntoContracts(t *testing.T) {
 	account, lines := env.lines(v1Split)
 	require.Len(t, lines, 1)
 
-	detail, err := account.Detail(t.Context(), lines[0].GetSeq())
+	detail, err := account.Detail(t.Context(), lines[0])
 	require.NoError(t, err)
 	assert.Equal(t, typeUser, detail.GetSplitChange().GetAdded()[1].GetType())
 

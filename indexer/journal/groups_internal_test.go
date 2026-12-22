@@ -49,3 +49,18 @@ func TestApplyStagesKeepTheOrderOfAKeyWrittenTwice(t *testing.T) {
 
 	assert.Equal(t, [][]int{{0, 1}, {2}, {3}}, applyStages(batch))
 }
+
+// The packs of details are written before every file that may hold a line
+// pointing into them.
+func TestApplyStagesWritePacksFirst(t *testing.T) {
+	batch := []ledger.Output{
+		{Key: "v1/1/p/9/0", Kind: files.KindDetailPack},
+		{Key: "v1/1/p/9/1", Kind: files.KindDetailPack},
+		{Key: "v1/1/a/aa/e/0", Kind: files.KindActivityChunk},
+		{Key: "v1/1/a/aa", Kind: files.KindHead},
+		{Key: "v1/1/a/ab", Kind: files.KindHead},
+		{Key: "v1/1/feed", Kind: files.KindFeed},
+	}
+
+	assert.Equal(t, [][]int{{0, 1}, {2, 4, 5}, {3}}, applyStages(batch))
+}

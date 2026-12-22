@@ -36,7 +36,61 @@ func newTestTxn(t *testing.T, st store.Store, caller chain.Caller) (*Txn, *catal
 		Contracts: fakeContracts{id: testChainID},
 		Caller:    caller,
 		Catalog:   contracts,
+		Batch:     testBatch,
 	}), contracts, feed
+}
+
+// testBatch is the number of the batch the test views compute.
+const testBatch = 12
+
+// The details of a batch go into its pack, which is the first of its files;
+// the line says where, in the log of the address and in the feed.
+func TestTxnFilesPacksDetails(t *testing.T) {
+	ctx := context.Background()
+	st := newStore(t)
+	seed(t, st)
+
+	txn, _, feed := newTestTxn(t, st, &fakeCaller{})
+
+	account, err := txn.Account(ctx, addr(1))
+	require.NoError(t, err)
+
+	line := &splitspb.Line{Kind: splitspb.EventKind_EVENT_KIND_WALLET_CALLS_EXECUTED, Block: 500, Timestamp: 1_700_000_500}
+	detail := &splitspb.Detail{Body: &splitspb.Detail_Calls{Calls: &splitspb.Calls{}}}
+
+	_, err = account.Append(ctx, line, detail)
+	require.NoError(t, err)
+
+	out, err := txn.Files(ctx, feed, []FeedLine{{Account: account, Line: line}})
+	require.NoError(t, err)
+	require.NotEmpty(t, out)
+
+	pack := out[0]
+	assert.Equal(t, files.DetailPackKey(testChainID, testBatch, 0), pack.Key)
+
+	for _, file := range out[1:] {
+		assert.NotEqual(t, files.KindDetail, file.Kind, file.Key)
+		assert.NotEqual(t, files.KindDetailPack, file.Kind, file.Key)
+	}
+
+	var stored splitspb.Feed
+
+	for _, file := range out {
+		if file.Key == files.FeedKey(testChainID) {
+			require.NoError(t, files.Decode(files.KindFeed, file.Body, &stored))
+		}
+	}
+
+	require.NotEmpty(t, stored.GetLines())
+
+	at := stored.GetLines()[0].GetLine().GetDetailAt()
+	require.NotNil(t, at, "the feed's copy of the line says where the detail is")
+	assert.Equal(t, uint64(testBatch), at.GetBatch())
+	assert.False(t, stored.GetLines()[0].GetLine().GetDetail())
+
+	slice, err := files.PackSlice(pack.Body, at.GetOffset(), at.GetLength())
+	require.NoError(t, err)
+	require.NoError(t, files.Decode(files.KindDetail, slice, &splitspb.Detail{}))
 }
 
 func TestTxnAccount(t *testing.T) {
@@ -536,6 +590,7 @@ func TestCacheable(t *testing.T) {
 		files.ContractsKey(1, 0):               true,
 		files.TokensKey(1, 4):                  true,
 		files.DetailKey(1, addr(1), 9):         false,
+		files.DetailPackKey(1, 12, 0):          false,
 		files.JournalKey(1, 12):                false,
 		files.StatusKey:                        false,
 		files.GlobalFeedKey:                    false,

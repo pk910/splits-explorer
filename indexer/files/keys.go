@@ -47,6 +47,12 @@ func DetailKey(chain uint64, address []byte, seq uint64) string {
 	return numbered(chain, address, "d", seq)
 }
 
+// DetailPackKey is the key of pack n of the details that a batch of the
+// chain produced.
+func DetailPackKey(chain, batch uint64, n uint32) string {
+	return chainPrefix(chain) + "p/" + strconv.FormatUint(batch, 10) + "/" + strconv.FormatUint(uint64(n), 10)
+}
+
 // MembersPageKey is the key of page n of a contract's members.
 func MembersPageKey(chain uint64, address []byte, n uint32) string {
 	return numbered(chain, address, "m", uint64(n))

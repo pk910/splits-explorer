@@ -214,7 +214,7 @@ func (c *chainImport) writeAccount(ctx context.Context, job *accountJob) error {
 		}
 	}
 
-	outputs, err := account.Files(ctx, c.tokens)
+	outputs, err := account.Files(ctx, c.tokens, nil)
 	if err != nil {
 		return fmt.Errorf("importer: address %x: %w", job.address, err)
 	}

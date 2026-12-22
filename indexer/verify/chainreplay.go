@@ -36,11 +36,11 @@ type replay struct {
 // withdrawn returns the amounts of a withdrawal: those on the line, or all
 // of them from its detail when the line could not hold them.
 func withdrawn(ctx context.Context, account *ledger.Account, line *splitspb.Line) ([]*splitspb.TokenAmount, error) {
-	if !line.GetDetail() {
+	if !ledger.HasDetail(line) {
 		return line.GetAmounts(), nil
 	}
 
-	detail, err := account.Detail(ctx, line.GetSeq())
+	detail, err := account.Detail(ctx, line)
 	if err != nil {
 		return nil, err
 	}

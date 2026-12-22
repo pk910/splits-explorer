@@ -107,7 +107,7 @@ func buildBatch(t *testing.T, st store.Store, number uint64) *journal.Batch {
 			require.NoError(t, err)
 		}
 
-		out, err := account.Files(ctx, noTokens{})
+		out, err := account.Files(ctx, noTokens{}, nil)
 		require.NoError(t, err)
 
 		batch.Files = append(batch.Files, out...)

@@ -43,7 +43,7 @@ func seedFeed(t *testing.T, st store.Store, chainID uint64, contract []byte, blo
 
 	named := tokenSource{string(toyToken): "OLD"}
 
-	out, err := account.Files(ctx, named)
+	out, err := account.Files(ctx, named, nil)
 	require.NoError(t, err)
 	apply(t, st, out)
 

@@ -44,7 +44,7 @@ type chunk struct {
 }
 
 type pendingDetail struct {
-	seq    uint64
+	line   *splitspb.Line
 	detail *splitspb.Detail
 }
 
@@ -58,15 +58,34 @@ func tokenFieldSize(position uint32) int {
 	return 1 + protowire.SizeVarint(uint64(position))
 }
 
-// lineSize is the encoded size of a line without its token positions.
+// detailAtField is the number of the field of a line that says where in a
+// detail pack its detail is.
+const detailAtField = 21
+
+// detailFlagSize is the encoded size of the field of a line that says its
+// detail is a file of its own.
+const detailFlagSize = 2
+
+// lineSize is the encoded size of a line without its token positions. A
+// detail counts the same wherever it is stored: where it ends up is known
+// only when the files are written, after the line was given its place.
 func lineSize(line *splitspb.Line) int {
 	size := proto.Size(line)
+
+	if at := line.GetDetailAt(); at != nil {
+		size += detailFlagSize - protowire.SizeTag(detailAtField) - protowire.SizeBytes(proto.Size(at))
+	}
 
 	for _, amount := range line.GetAmounts() {
 		size -= tokenFieldSize(amount.GetToken())
 	}
 
 	return size
+}
+
+// HasDetail reports whether a line has a detail, wherever it is stored.
+func HasDetail(line *splitspb.Line) bool {
+	return line.GetDetail() || line.GetDetailAt() != nil
 }
 
 // NextSeq returns the number the next event of the address gets.
@@ -81,7 +100,7 @@ func (a *Account) Append(ctx context.Context, line *splitspb.Line, detail *split
 	a.activity.next++
 
 	if detail != nil {
-		a.activity.details = append(a.activity.details, pendingDetail{seq: line.GetSeq(), detail: detail})
+		a.activity.details = append(a.activity.details, pendingDetail{line: line, detail: detail})
 	}
 
 	a.activity.lines = append(a.activity.lines, line)
@@ -221,10 +240,49 @@ func (a *Account) chunkFile(ctx context.Context, source TokenSource, part *chunk
 	return Output{Key: key, Kind: files.KindActivityChunk, Body: body, Sealed: sealed}, nil
 }
 
-// activityFiles returns the e/ files, the index and the details that have
-// to be written. A chunk that filled up is written one last time, sealed.
+// detailFiles stores the details of the events appended since the account
+// was loaded and notes on each line where its detail is: in packs, or, if
+// packs is nil, in a file of its own, which is returned.
+func (a *Account) detailFiles(ctx context.Context, source TokenSource, packs *DetailPacks) ([]Output, error) {
+	out := make([]Output, 0, len(a.activity.details))
+
+	for _, pending := range a.activity.details {
+		table := newFileTable(&a.table)
+		copied := clone(pending.detail)
+		detailRefs(copied, table.ref)
+
+		tokens, err := table.tokens(ctx, source)
+		if err != nil {
+			return nil, err
+		}
+
+		copied.Tokens = tokens
+		key := files.DetailKey(a.chain, a.address, pending.line.GetSeq())
+
+		body, err := files.Encode(files.KindDetail, key, copied)
+		if err != nil {
+			return nil, err
+		}
+
+		if packs == nil {
+			out = append(out, Output{Key: key, Kind: files.KindDetail, Body: body, Sealed: true})
+
+			continue
+		}
+
+		pending.line.Detail = false
+		pending.line.DetailAt = packs.Add(body)
+	}
+
+	a.activity.details = nil
+
+	return out, nil
+}
+
+// activityFiles returns the e/ files and the index that have to be
+// written. A chunk that filled up is written one last time, sealed.
 func (a *Account) activityFiles(ctx context.Context, source TokenSource) ([]Output, error) {
-	out := make([]Output, 0, len(a.activity.closed)+len(a.activity.details)+2)
+	out := make([]Output, 0, len(a.activity.closed)+2)
 
 	for _, part := range a.activity.closed {
 		file, err := a.chunkFile(ctx, source, part, true)
@@ -258,29 +316,6 @@ func (a *Account) activityFiles(ctx context.Context, source TokenSource) ([]Outp
 		out = append(out, Output{Key: key, Kind: files.KindActivityIndex, Body: body})
 		a.activity.indexDirty = false
 	}
-
-	for _, pending := range a.activity.details {
-		table := newFileTable(&a.table)
-		copied := clone(pending.detail)
-		detailRefs(copied, table.ref)
-
-		tokens, err := table.tokens(ctx, source)
-		if err != nil {
-			return nil, err
-		}
-
-		copied.Tokens = tokens
-		key := files.DetailKey(a.chain, a.address, pending.seq)
-
-		body, err := files.Encode(files.KindDetail, key, copied)
-		if err != nil {
-			return nil, err
-		}
-
-		out = append(out, Output{Key: key, Kind: files.KindDetail, Body: body, Sealed: true})
-	}
-
-	a.activity.details = nil
 
 	return out, nil
 }
@@ -334,17 +369,38 @@ func (a *Account) Lines(ctx context.Context) ([]*splitspb.Line, error) {
 	return append(all, a.activity.lines...), nil
 }
 
-// Detail returns the detail of event number seq, with token fields holding
-// positions of the account's table.
-func (a *Account) Detail(ctx context.Context, seq uint64) (*splitspb.Detail, error) {
+// Detail returns the detail of a line of the address, with token fields
+// holding positions of the account's table. The line must have one.
+func (a *Account) Detail(ctx context.Context, line *splitspb.Line) (*splitspb.Detail, error) {
 	for _, pending := range a.activity.details {
-		if pending.seq == seq {
+		if pending.line.GetSeq() == line.GetSeq() {
 			return pending.detail, nil
 		}
 	}
 
 	var detail splitspb.Detail
-	if _, err := a.read(ctx, files.KindDetail, files.DetailKey(a.chain, a.address, seq), &detail); err != nil {
+
+	if at := line.GetDetailAt(); at != nil {
+		key := files.DetailPackKey(a.chain, at.GetBatch(), at.GetPack())
+
+		pack, found, err := a.reader.Read(ctx, key)
+		if err != nil {
+			return nil, fmt.Errorf("ledger: read %s: %w", key, err)
+		}
+
+		if !found {
+			return nil, fmt.Errorf("%w: %s is missing", ErrCorrupt, key)
+		}
+
+		file, err := files.PackSlice(pack, at.GetOffset(), at.GetLength())
+		if err == nil {
+			err = files.Decode(files.KindDetail, file, &detail)
+		}
+
+		if err != nil {
+			return nil, fmt.Errorf("ledger: %s: %w", key, err)
+		}
+	} else if _, err := a.read(ctx, files.KindDetail, files.DetailKey(a.chain, a.address, line.GetSeq()), &detail); err != nil {
 		return nil, err
 	}
 

@@ -97,7 +97,7 @@ func hash(n uint64) []byte {
 func save(t *testing.T, store *memory, account *Account) []string {
 	t.Helper()
 
-	outputs, err := account.Files(context.Background(), symbols{})
+	outputs, err := account.Files(context.Background(), symbols{}, nil)
 	require.NoError(t, err)
 
 	return store.apply(t, outputs)
@@ -220,7 +220,7 @@ func TestHeadRoundTrip(t *testing.T) {
 	require.Len(t, lines, 2)
 	assert.Equal(t, addr(901), again.TokenAddress(lines[1].GetAmounts()[0].GetToken()))
 
-	read, err := again.Detail(ctx, 1)
+	read, err := again.Detail(ctx, lines[1])
 	require.NoError(t, err)
 	assert.Equal(t, addr(903), again.TokenAddress(read.GetAmounts().GetAmounts()[0].GetToken()))
 
@@ -680,7 +680,7 @@ func TestFileAboveItsLimitFails(t *testing.T) {
 
 	account.SetContract(settings)
 
-	_, err := account.Files(context.Background(), symbols{})
+	_, err := account.Files(context.Background(), symbols{}, nil)
 	require.ErrorIs(t, err, files.ErrTooLarge)
 	assert.Contains(t, err.Error(), files.HeadKey(testChain, addr(1)))
 }
@@ -733,4 +733,109 @@ func TestMembersPagesCountTheirTokens(t *testing.T) {
 		require.NoError(t, files.Decode(files.KindMembersPage, file, &page))
 		assert.LessOrEqual(t, proto.Size(&page), MembersPageBytes+8*files.KiB, "page %d", n)
 	}
+}
+
+// With packs, the details of a batch are one file and each line says where
+// in it its detail is; no detail file of the address is written.
+func TestDetailsInPacks(t *testing.T) {
+	ctx := context.Background()
+	store := newMemory()
+	account := load(t, store)
+	account.SetInfo(&splitspb.Account{Type: splitspb.AccountType_ACCOUNT_TYPE_SPLIT})
+
+	detail := func(n int64) *splitspb.Detail {
+		return &splitspb.Detail{Body: &splitspb.Detail_Amounts{Amounts: &splitspb.Amounts{
+			Amounts: []*splitspb.TokenAmount{{Token: account.Token(addr(903)), Amount: amount(n)}},
+		}}}
+	}
+
+	first, second, plain := line(account, 0), line(account, 1), line(account, 2)
+
+	for _, entry := range []struct {
+		line   *splitspb.Line
+		detail *splitspb.Detail
+	}{{first, detail(11)}, {plain, nil}, {second, detail(22)}} {
+		_, err := account.Append(ctx, entry.line, entry.detail)
+		require.NoError(t, err)
+	}
+
+	sized := lineSize(first)
+
+	packs := NewDetailPacks(testChain, 7)
+
+	outputs, err := account.Files(ctx, symbols{}, packs)
+	require.NoError(t, err)
+
+	for _, output := range outputs {
+		assert.NotEqual(t, files.KindDetail, output.Kind, output.Key)
+	}
+
+	packed := packs.Files()
+	require.Len(t, packed, 1)
+	assert.Equal(t, files.DetailPackKey(testChain, 7, 0), packed[0].Key)
+	assert.Equal(t, files.KindDetailPack, packed[0].Kind)
+	assert.True(t, packed[0].Sealed)
+
+	store.apply(t, append(packed, outputs...))
+
+	// The lines of the head, the newest first.
+	lines := readHead(t, store).GetActivity().GetLines()
+	require.Len(t, lines, 3)
+
+	for _, stored := range lines {
+		assert.False(t, stored.GetDetail(), "a line names its detail in one way")
+	}
+
+	assert.Nil(t, lines[1].GetDetailAt())
+	assert.False(t, HasDetail(lines[1]))
+
+	at := lines[2].GetDetailAt()
+	require.NotNil(t, at)
+	assert.Equal(t, uint64(7), at.GetBatch())
+	assert.Zero(t, at.GetPack())
+	assert.Equal(t, uint32(4), at.GetOffset(), "the first detail follows the header of the pack")
+	assert.Equal(t, at.GetOffset()+at.GetLength(), lines[0].GetDetailAt().GetOffset())
+	assert.Len(t, packed[0].Body, int(lines[0].GetDetailAt().GetOffset()+lines[0].GetDetailAt().GetLength()))
+
+	// The slice is a detail file.
+	slice, err := files.PackSlice(packed[0].Body, at.GetOffset(), at.GetLength())
+	require.NoError(t, err)
+
+	var stored splitspb.Detail
+	require.NoError(t, files.Decode(files.KindDetail, slice, &stored))
+	assert.Equal(t, addr(903), stored.GetTokens()[0].GetAddress())
+	assert.Equal(t, amount(11), stored.GetAmounts().GetAmounts()[0].GetAmount())
+
+	// A line weighs the same wherever its detail is.
+	assert.Equal(t, sized, lineSize(first))
+
+	// Loaded again, the account finds both details.
+	again := load(t, store)
+
+	read, err := again.Detail(ctx, lines[0])
+	require.NoError(t, err)
+	assert.Equal(t, amount(22), read.GetAmounts().GetAmounts()[0].GetAmount())
+	assert.Equal(t, addr(903), again.TokenAddress(read.GetAmounts().GetAmounts()[0].GetToken()))
+
+	_, err = files.PackSlice(packed[0].Body, at.GetOffset(), uint32(len(packed[0].Body)))
+	require.ErrorIs(t, err, files.ErrMalformed)
+}
+
+// A pack that is full is followed by the next one of the batch.
+func TestDetailPacksStartANewPackAtTheLimit(t *testing.T) {
+	packs := NewDetailPacks(testChain, 3)
+	limit := files.LimitOf(files.KindDetailPack).Hard
+	detail := make([]byte, limit/2)
+
+	assert.Zero(t, packs.Add(detail).GetPack())
+
+	second := packs.Add(detail)
+	assert.Equal(t, uint32(1), second.GetPack())
+	assert.Equal(t, uint32(4), second.GetOffset())
+
+	out := packs.Files()
+	require.Len(t, out, 2)
+	assert.Equal(t, files.DetailPackKey(testChain, 3, 1), out[1].Key)
+	assert.LessOrEqual(t, len(out[0].Body), limit)
+	assert.Empty(t, NewDetailPacks(testChain, 4).Files())
 }

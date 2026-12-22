@@ -148,7 +148,7 @@ func TestCreateVestingModuleAtKnownAddress(t *testing.T) {
 	assert.Contains(t, env.writes[len(env.writes)-1].afterFinish, hexAddress(v1Split))
 	assert.NotContains(t, env.writes[len(env.writes)-1].byHandlers, hexAddress(v1Split))
 
-	detail, err := env.account(v1Split).Detail(t.Context(), 0)
+	detail, err := env.account(v1Split).Detail(t.Context(), &splitspb.Line{})
 	require.NoError(t, err)
 	assert.Equal(t, typeUser, detail.GetSplitChange().GetAdded()[1].GetType())
 }

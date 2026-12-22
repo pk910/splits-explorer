@@ -32,6 +32,7 @@ numbers without padding.
 | `v1/{chain}/a/{addr}/e/{n}` | 2 | `ActivityChunk` | until it is full | 30 s, then never-changing |
 | `v1/{chain}/a/{addr}/ei` | 3 | `ActivityIndex` | when a chunk is started | 30 s |
 | `v1/{chain}/a/{addr}/d/{seq}` | 4 | `Detail` | never | never-changing |
+| `v1/{chain}/p/{batch}/{n}` | 10 | detail pack, section 4 | never | never-changing |
 | `v1/{chain}/a/{addr}/m/{n}` | 5 | `MembersPage` | when members or what they earned change | 30 s |
 | `v1/{chain}/a/{addr}/r/{n}` | 6 | `RelationsChunk` | when a relation in it is added, ends or changes its share | 30 s |
 | `v1/{chain}/a/{addr}/t/{n}` | 7 | `TotalsPage` | when a total in it changes | 30 s |
@@ -51,6 +52,8 @@ byte 4-    one Protocol Buffers message, compressed with raw deflate (RFC 1951)
 ```
 
 A file is read whole and written whole. The same content always gives the same bytes.
+The one exception is a detail pack (kind 10): behind its header it holds many detail
+files, each with a header of its own, and a reader fetches one of them by its bytes.
 
 Conventions of the messages: addresses are 20 bytes and hashes 32 bytes; amounts are
 big-endian bytes without leading zeros, empty for zero; where an amount can be below
@@ -169,7 +172,24 @@ written.
 Lines of one address are ordered by block and log index; the lines one log gives an
 address are ordered by kind, position and content.
 
-If `detail` is set, file `d/{seq}` holds what a click on the line reveals:
+A line that has a detail names it in one of two ways, never both:
+
+- `detail` is set: the detail is the file `d/{seq}` of the address whose log the line
+  is in. The indexer no longer writes details this way; lines that say so keep their
+  files.
+- `detail_at` is present: the detail is a slice of the detail pack
+  `v1/{chain}/p/{batch}/{pack}`, `length` bytes from byte `offset` of the object. A
+  browser reads it with `Range: bytes={offset}-{offset+length-1}`. The slice is byte for
+  byte a detail file: header with kind 4 and one compressed `Detail`.
+
+A detail pack is the header with kind 10 followed by the details of one batch of the
+chain, back to back, of all addresses; it has no index, the lines say where each detail
+is. A batch whose details exceed 4 MiB continues in pack `n+1`. A pack is written
+before any file with a line that points into it and is never read whole by a browser.
+`{batch}` is the number of the indexer's batch; an import from a dump stores each
+detail as a file.
+
+The detail holds what a click on the line reveals:
 
 | Kind | Detail |
 |---|---|
@@ -179,8 +199,8 @@ If `detail` is set, file `d/{seq}` holds what a click on the line reveals:
 | diversifier funds swapped | `Swaps`: each swap |
 | wallet calls executed | `Calls`: each call |
 
-A line holds up to four token amounts itself. A detail file is written once, together
-with its line, and only if there is something to list.
+A line holds up to four token amounts itself. A detail is written once, together with
+its line, and only if there is something to list.
 
 An event has a line in the log of an address only if the page of that kind of account
 lists it. What an event changes in the totals and members of an address it changes
@@ -240,8 +260,9 @@ head's limit cannot be stored; the importer and the indexer fail and name it.
 
 `v1/{chain}/feed` holds the newest lines of the logs of contracts on the chain. A
 `FeedLine` is the line as it stands in the contract's log, with the contract's address
-and account type; its `seq` is the event number there, so the detail of a feed line is
-`a/{contract}/d/{seq}`. Lines are ordered by block, log index, contract and event
+and account type; its `seq` is the event number there, so the detail of a feed line
+with `detail` set is `a/{contract}/d/{seq}`. One with `detail_at` points into a pack
+of the line's chain like any other line. Lines are ordered by block, log index, contract and event
 number.
 
 When the feed holds more than 100 lines, the oldest are moved to the open chunk until
@@ -262,14 +283,15 @@ key and size.
 | activity chunk, feed chunk, relations chunk | 32 KiB | 256 KiB |
 | members page, totals page | 64 KiB | 256 KiB |
 | detail, activity index, feed | | 256 KiB |
+| detail pack | | 4 MiB |
 
 ## 7. What an event writes
 
 | Event | Files written |
 |---|---|
 | event of a contract with no other party | the contract's head; when lines move, its open chunk and, for a new chunk, `ei` |
-| distribution to N recipients | the split's head, one detail file, its `m/` files if it has any, each recipient's head |
-| split update | the split's head, one detail file, its `m/` files, the head or `r/` file of each address added, removed or changed in share |
+| distribution to N recipients | the split's head, its detail in the batch's pack, its `m/` files if it has any, each recipient's head |
+| split update | the split's head, its detail in the batch's pack, its `m/` files, the head or `r/` file of each address added, removed or changed in share |
 | an address gains a role | its head; with more than 25 relations, also its newest `r/` file |
 | a user address becomes a contract | the files that show its type: those of the contracts it has a role in. Once per address. |
 

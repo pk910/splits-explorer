@@ -257,9 +257,25 @@ message TokenAmount {
   bool negative = 3;
 }
 
+// DetailRef says where the detail of a line is: a slice of the detail pack
+// v1/{chain}/p/{batch}/{pack}. The slice is what a detail file holds: the
+// 4-byte header and one compressed Detail.
+message DetailRef {
+  // Batch of the chain that produced the pack.
+  uint64 batch = 1;
+  // Number of the pack among those of the batch, from 0.
+  uint32 pack = 2;
+  // First byte of the detail, counted from the start of the pack object, and
+  // its number of bytes.
+  uint32 offset = 3;
+  uint32 length = 4;
+}
+
 // Line is one event in the activity log of an address: a summary. What a
-// click on the line reveals is in the detail file of the event, if detail is
-// set.
+// click on the line reveals is the detail of the event. A line names it in
+// one of two ways, never both: detail says it is the file d/{seq} of the
+// address, detail_at that it is a slice of a detail pack. A line with
+// neither has no detail.
 message Line {
   // Number of the event in the log of the address, from 0, in the order the
   // events happened. A number is never reused or changed.
@@ -295,6 +311,8 @@ message Line {
   bytes old_value = 18;
   bytes new_value = 19;
   bool flag = 20;
+  // The detail is a slice of a detail pack.
+  DetailRef detail_at = 21;
 }
 
 // ---------------------------------------------------------------------------
@@ -593,11 +611,12 @@ message TotalsPage {
 }
 
 // ---------------------------------------------------------------------------
-// Detail: v1/{chain}/a/{addr}/d/{seq}
+// Detail: v1/{chain}/a/{addr}/d/{seq}, or a slice of v1/{chain}/p/{batch}/{n}
 // ---------------------------------------------------------------------------
 
 // Detail is what a click on a line reveals. It is written once, together
-// with its line.
+// with its line. A detail pack holds the details of one batch back to back
+// behind its own 4-byte header; it is not a message.
 message Detail {
   repeated Token tokens = 1;
 

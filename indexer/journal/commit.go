@@ -85,6 +85,10 @@ func Apply(ctx context.Context, st store.Store, file *ledger.Output) error {
 // stage. An account that takes thousands of event details in one batch thus
 // has them written side by side, and its head after all of them. A key that
 // occurs twice is applied in the order of the batch.
+//
+// The packs of event details are referred to by lines in files of any
+// address and of the feed, so they are a stage of their own before all
+// others.
 func applyStages(batch []ledger.Output) [][]int {
 	keys := make(map[string]struct{}, len(batch))
 	for i := range batch {
@@ -110,6 +114,16 @@ func applyStages(batch []ledger.Output) [][]int {
 		stage int
 	}
 
+	first := 0
+
+	for i := range batch {
+		if batch[i].Kind == files.KindDetailPack {
+			first = 1
+
+			break
+		}
+	}
+
 	groups := make(map[string]*progress, len(batch))
 	written := make(map[string]int, len(batch))
 	stages := make([][]int, 0, 8)
@@ -120,7 +134,11 @@ func applyStages(batch []ledger.Output) [][]int {
 
 		group, ok := groups[name]
 		if !ok {
-			group = &progress{kind: file.Kind}
+			group = &progress{kind: file.Kind, stage: first}
+			if file.Kind == files.KindDetailPack {
+				group.stage = 0
+			}
+
 			groups[name] = group
 		}
 

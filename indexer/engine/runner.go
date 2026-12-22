@@ -596,6 +596,7 @@ func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 
 	txn := NewTxn(r.log, TxnParams{
 		Reader:    heads,
+		Batch:     r.cursor.Batch + 1,
 		Contracts: r.chain.Contracts,
 		Caller:    r.chain.Caller,
 		Receipts:  r.chain.Receipts,

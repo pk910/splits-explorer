@@ -171,7 +171,7 @@ func seedChain(t *testing.T, st store.Store, chainID uint64) *status.Cursor {
 		account := ledger.New(chainID, addr(n), NewReader(st))
 		account.SetInfo(&splitspb.Account{Type: splitspb.AccountType_ACCOUNT_TYPE_USER, CreatedBlock: 1})
 
-		out, err := account.Files(ctx, noTokens{})
+		out, err := account.Files(ctx, noTokens{}, nil)
 		require.NoError(t, err)
 		apply(t, st, out)
 	}
@@ -179,7 +179,7 @@ func seedChain(t *testing.T, st store.Store, chainID uint64) *status.Cursor {
 	account := ledger.New(chainID, swapper, NewReader(st))
 	account.SetInfo(&splitspb.Account{Type: splitspb.AccountType_ACCOUNT_TYPE_SWAPPER, CreatedBlock: 5})
 
-	out, err := account.Files(ctx, noTokens{})
+	out, err := account.Files(ctx, noTokens{}, nil)
 	require.NoError(t, err)
 	apply(t, st, out)
 

@@ -153,7 +153,7 @@ func TestImportWritesTheFilesOfEveryAddress(t *testing.T) {
 	assert.Equal(t, raw(t, user1), lines[2].GetOldValue())
 	assert.Equal(t, raw(t, user2), lines[2].GetNewValue())
 
-	detail, err := split.Detail(ctx, 1)
+	detail, err := split.Detail(ctx, lines[1])
 	require.NoError(t, err)
 	require.Len(t, detail.GetDistribution().GetPayments(), 2)
 

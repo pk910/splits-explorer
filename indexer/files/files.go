@@ -31,6 +31,9 @@ const (
 	KindTotalsPage     Kind = 7
 	KindFeed           Kind = 8
 	KindFeedChunk      Kind = 9
+	// KindDetailPack is the one kind that is not a message: the details of
+	// a batch back to back behind the header (see NewPack).
+	KindDetailPack Kind = 10
 
 	KindContracts Kind = 16
 	KindTokens    Kind = 17
@@ -57,6 +60,8 @@ func (k Kind) String() string {
 		return "feed"
 	case KindFeedChunk:
 		return "feed chunk"
+	case KindDetailPack:
+		return "detail pack"
 	case KindContracts:
 		return "contracts"
 	case KindTokens:
@@ -68,8 +73,8 @@ func (k Kind) String() string {
 	}
 }
 
-// Kinds lists the kinds of files browsers read, in the order of their
-// numbers.
+// Kinds lists the kinds of files browsers read that are one message, in
+// the order of their numbers.
 func Kinds() []Kind {
 	return []Kind{
 		KindHead, KindActivityChunk, KindActivityIndex, KindDetail, KindMembersPage,
@@ -107,6 +112,8 @@ func LimitOf(kind Kind) Limit {
 		return Limit{Target: 64 * KiB, Hard: 256 * KiB}
 	case KindDetail, KindActivityIndex, KindFeed:
 		return Limit{Hard: 256 * KiB}
+	case KindDetailPack:
+		return Limit{Hard: 4096 * KiB}
 	default:
 		return Limit{}
 	}
@@ -207,4 +214,31 @@ func Decode(kind Kind, file []byte, message proto.Message) error {
 	}
 
 	return nil
+}
+
+// NewPack returns an empty detail pack: the header, to which detail files
+// are appended whole. A reader is given offset and length of one of them
+// and never reads the pack as a whole.
+func NewPack() []byte {
+	return []byte{magic0, magic1, byte(KindDetailPack), Version}
+}
+
+// PackSlice returns the file that a detail pack holds at offset.
+func PackSlice(pack []byte, offset, length uint32) ([]byte, error) {
+	kind, err := KindOf(pack)
+	if err != nil {
+		return nil, err
+	}
+
+	if kind != KindDetailPack {
+		return nil, fmt.Errorf("%w: a %s where a %s is expected", ErrMalformed, kind, KindDetailPack)
+	}
+
+	end := uint64(offset) + uint64(length)
+	if offset < headerSize || end > uint64(len(pack)) {
+		return nil, fmt.Errorf("%w: bytes %d..%d of a %s of %d bytes",
+			ErrMalformed, offset, end, KindDetailPack, len(pack))
+	}
+
+	return pack[offset:end], nil
 }

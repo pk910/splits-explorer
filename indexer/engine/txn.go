@@ -41,6 +41,9 @@ type TxnParams struct {
 	// Tracked is the set of followed contracts built from Catalog. If nil
 	// it is built here.
 	Tracked chain.Tracked
+	// Batch is the number the batch gets; the packs of its details are
+	// named after it.
+	Batch uint64
 }
 
 // Txn is the batch view: what handlers see of the store while the logs of
@@ -295,11 +298,11 @@ type FeedLine struct {
 	Line    *splitspb.Line
 }
 
-// Files ends the view and returns the files of the batch: those of every
-// changed account in the order of their addresses, then those of the
-// chain's feed, to which lines are appended, then those of the catalog.
-// lines must be in the order of ledger.FeedLess. The result is empty if
-// nothing changed.
+// Files ends the view and returns the files of the batch: the packs of the
+// details of its events, then the files of every changed account in the
+// order of their addresses, then those of the chain's feed, to which lines
+// are appended, then those of the catalog. lines must be in the order of
+// ledger.FeedLess. The result is empty if nothing changed.
 //
 // The view cannot be used afterwards. The feed and the catalog then stand
 // as if they had been loaded from the files returned; if those are not
@@ -312,6 +315,32 @@ func (t *Txn) Files(ctx context.Context, feed *ledger.Feed, lines []FeedLine) ([
 	t.finished = true
 	tokens := catalogTokens{catalog: t.params.Catalog}
 
+	// Map order is random; the journal must not be.
+	addresses := make([]string, 0, len(t.accounts))
+
+	for address, account := range t.accounts {
+		if account.Dirty() {
+			addresses = append(addresses, address)
+		}
+	}
+
+	slices.Sort(addresses)
+	t.written = len(addresses)
+
+	packs := ledger.NewDetailPacks(t.params.Contracts.ChainID(), t.params.Batch)
+	out := make([]ledger.Output, 0, 2*len(addresses)+4)
+
+	for _, address := range addresses {
+		written, err := t.accounts[address].Files(ctx, tokens, packs)
+		if err != nil {
+			return nil, fmt.Errorf("engine: account 0x%x: %w", address, err)
+		}
+
+		out = append(out, written...)
+	}
+
+	// The feed copies the lines, so it takes them once the accounts have
+	// noted on them where their details are.
 	var previous *splitspb.FeedLine
 
 	for _, entry := range lines {
@@ -328,29 +357,6 @@ func (t *Txn) Files(ctx context.Context, feed *ledger.Feed, lines []FeedLine) ([
 		}
 	}
 
-	// Map order is random; the journal must not be.
-	addresses := make([]string, 0, len(t.accounts))
-
-	for address, account := range t.accounts {
-		if account.Dirty() {
-			addresses = append(addresses, address)
-		}
-	}
-
-	slices.Sort(addresses)
-	t.written = len(addresses)
-
-	out := make([]ledger.Output, 0, 2*len(addresses)+4)
-
-	for _, address := range addresses {
-		written, err := t.accounts[address].Files(ctx, tokens)
-		if err != nil {
-			return nil, fmt.Errorf("engine: account 0x%x: %w", address, err)
-		}
-
-		out = append(out, written...)
-	}
-
 	written, err := feed.Files(ctx, tokens)
 	if err != nil {
 		return nil, fmt.Errorf("engine: feed: %w", err)
@@ -362,7 +368,7 @@ func (t *Txn) Files(ctx context.Context, feed *ledger.Feed, lines []FeedLine) ([
 		return nil, fmt.Errorf("engine: catalog: %w", err)
 	}
 
-	return append(out, written...), nil
+	return append(packs.Files(), append(out, written...)...), nil
 }
 
 // countKinds counts the files of a batch by kind, for the log: one field

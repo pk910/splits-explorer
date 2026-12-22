@@ -126,7 +126,7 @@ func (w *world) account(address []byte, typ splitspb.AccountType, fill func(file
 		fill(file)
 	}
 
-	outputs, err := file.Files(context.Background(), noTokens{})
+	outputs, err := file.Files(context.Background(), noTokens{}, nil)
 	require.NoError(w.t, err)
 	w.put(outputs)
 

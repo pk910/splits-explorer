@@ -12,11 +12,22 @@ import (
 // nothing changed. A file above the hard limit of its kind is an error that
 // names its key and size.
 //
+// The details of new events go into packs, and the lines are told where;
+// the packs are the caller's to write. With no packs each detail is a file
+// of its own among those returned, which is how an import from the dump
+// stores them.
+//
 // After Files the account stands as if it had been loaded from what it
 // returned, and can be changed further.
-func (a *Account) Files(ctx context.Context, source TokenSource) ([]Output, error) {
+func (a *Account) Files(ctx context.Context, source TokenSource, packs *DetailPacks) ([]Output, error) {
 	if !a.dirty {
 		return nil, nil
+	}
+
+	// First of all: the lines are copied into the files below.
+	details, err := a.detailFiles(ctx, source, packs)
+	if err != nil {
+		return nil, err
 	}
 
 	if err := a.settleRelations(ctx); err != nil {
@@ -120,7 +131,7 @@ func (a *Account) Files(ctx context.Context, source TokenSource) ([]Output, erro
 		return nil, err
 	}
 
-	out = append(out, log...)
+	out = append(append(out, log...), details...)
 
 	tokens, err := table.tokens(ctx, source)
 	if err != nil {

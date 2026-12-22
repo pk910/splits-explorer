@@ -224,7 +224,7 @@ func TestSplitUpdated(t *testing.T) {
 	line := env.storedLine(env.event(v2Wallet, sse).Event)
 	assert.Equal(t, uint32(2), line.GetCount())
 
-	detail, err := env.account(v2Wallet).Detail(t.Context(), line.GetSeq())
+	detail, err := env.account(v2Wallet).Detail(t.Context(), line)
 	require.NoError(t, err)
 	assert.Len(t, detail.GetSplitChange().GetAdded(), 2)
 	assert.Len(t, detail.GetSplitChange().GetRemoved(), 2)

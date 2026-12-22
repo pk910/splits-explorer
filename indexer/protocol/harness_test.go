@@ -334,7 +334,7 @@ func (e *testEnv) commit(txn *testTxn) {
 	sort.Strings(addresses)
 
 	for _, address := range addresses {
-		outputs, err := txn.accounts[address].Files(ctx, e)
+		outputs, err := txn.accounts[address].Files(ctx, e, nil)
 		require.NoError(e.t, err, "files of %s", hexAddress([]byte(address)))
 
 		for _, output := range outputs {
@@ -765,7 +765,7 @@ func (e *testEnv) storedLine(event *activity.Event) *splitspb.Line {
 		}
 
 		if detail != nil {
-			stored, err := account.Detail(context.Background(), line.GetSeq())
+			stored, err := account.Detail(context.Background(), line)
 			require.NoError(e.t, err)
 			require.True(e.t, proto.Equal(untypedDetail(detail), untypedDetail(stored)),
 				"detail of line %d of %s:\nwant %v\n got %v",

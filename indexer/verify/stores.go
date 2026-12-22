@@ -409,13 +409,13 @@ func addressContent(ctx context.Context, st store.Store, chainID uint64, address
 	out[PartDetails] = make(entries, 8)
 
 	for _, line := range lines {
-		out[PartLines]["line "+number(line.GetSeq())] = Text(line, token)
+		out[PartLines]["line "+number(line.GetSeq())] = Text(unplaced(line), token)
 
-		if !line.GetDetail() {
+		if !ledger.HasDetail(line) {
 			continue
 		}
 
-		detail, err := account.Detail(ctx, line.GetSeq())
+		detail, err := account.Detail(ctx, line)
 		if err != nil {
 			return nil, err
 		}
@@ -424,6 +424,21 @@ func addressContent(ctx context.Context, st store.Store, chainID uint64, address
 	}
 
 	return out, nil
+}
+
+// unplaced returns a line as it reads when its detail is a file of its own.
+// Where a detail is stored is not what two stores have to agree on: the
+// details themselves are compared.
+func unplaced(line *splitspb.Line) *splitspb.Line {
+	if line.GetDetailAt() == nil {
+		return line
+	}
+
+	copied, _ := proto.Clone(line).(*splitspb.Line)
+	copied.DetailAt = nil
+	copied.Detail = true
+
+	return copied
 }
 
 // listAddresses returns the addresses of a chain that have a head, in
@@ -615,7 +630,13 @@ func feedContent(ctx context.Context, st store.Store, chainID uint64) (entries, 
 	add := func(lines []*splitspb.FeedLine, tokens []*splitspb.Token) {
 		// A file lists the newest line first.
 		for i := len(lines) - 1; i >= 0; i-- {
-			out["line "+number(next)] = Text(lines[i], tableOf(tokens))
+			line := lines[i]
+			if line.GetLine().GetDetailAt() != nil {
+				line, _ = proto.Clone(line).(*splitspb.FeedLine)
+				line.Line = unplaced(line.GetLine())
+			}
+
+			out["line "+number(next)] = Text(line, tableOf(tokens))
 			next++
 		}
 	}

@@ -58,7 +58,7 @@ func verifyChainStore(t *testing.T) (dir string, split, hash []byte) {
 	file.SetContract(settings)
 	require.NoError(t, file.SetMembers(ctx, members))
 
-	outputs, err := file.Files(ctx, noTokens{})
+	outputs, err := file.Files(ctx, noTokens{}, nil)
 	require.NoError(t, err)
 
 	known := catalog.New(info.ID)

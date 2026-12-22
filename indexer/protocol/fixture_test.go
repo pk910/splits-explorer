@@ -414,7 +414,7 @@ func checkLines(t *testing.T, env *testEnv, events map[string]*activity.Event) {
 				continue
 			}
 
-			detail, err := account.Detail(t.Context(), line.GetSeq())
+			detail, err := account.Detail(t.Context(), line)
 			require.NoError(t, err, "detail %d of %s", i, name)
 			assert.True(t, proto.Equal(untypedDetail(want[i].detail), untypedDetail(detail)),
 				"detail %d of %s:\nwant %v\n got %v", i, name, want[i].detail, detail)

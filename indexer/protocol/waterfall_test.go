@@ -297,7 +297,7 @@ func TestWaterfallFunds(t *testing.T) {
 	require.Len(t, line.GetAmounts(), 1)
 	assert.Equal(t, "350", amountOf(line.GetAmounts()[0].GetAmount()).String())
 
-	paid, err := env.account(wfModule).Detail(t.Context(), line.GetSeq())
+	paid, err := env.account(wfModule).Detail(t.Context(), line)
 	require.NoError(t, err)
 	require.Len(t, paid.GetDistribution().GetPayments(), 3)
 	assert.Equal(t, wfFirst, paid.GetDistribution().GetPayments()[0].GetRecipient())

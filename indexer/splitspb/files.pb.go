@@ -807,9 +807,86 @@ func (x *TokenAmount) GetNegative() bool {
 	return false
 }
 
+// DetailRef says where the detail of a line is: a slice of the detail pack
+// v1/{chain}/p/{batch}/{pack}. The slice is what a detail file holds: the
+// 4-byte header and one compressed Detail.
+type DetailRef struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Batch of the chain that produced the pack.
+	Batch uint64 `protobuf:"varint,1,opt,name=batch,proto3" json:"batch,omitempty"`
+	// Number of the pack among those of the batch, from 0.
+	Pack uint32 `protobuf:"varint,2,opt,name=pack,proto3" json:"pack,omitempty"`
+	// First byte of the detail, counted from the start of the pack object, and
+	// its number of bytes.
+	Offset        uint32 `protobuf:"varint,3,opt,name=offset,proto3" json:"offset,omitempty"`
+	Length        uint32 `protobuf:"varint,4,opt,name=length,proto3" json:"length,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DetailRef) Reset() {
+	*x = DetailRef{}
+	mi := &file_splits_v1_files_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DetailRef) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DetailRef) ProtoMessage() {}
+
+func (x *DetailRef) ProtoReflect() protoreflect.Message {
+	mi := &file_splits_v1_files_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DetailRef.ProtoReflect.Descriptor instead.
+func (*DetailRef) Descriptor() ([]byte, []int) {
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *DetailRef) GetBatch() uint64 {
+	if x != nil {
+		return x.Batch
+	}
+	return 0
+}
+
+func (x *DetailRef) GetPack() uint32 {
+	if x != nil {
+		return x.Pack
+	}
+	return 0
+}
+
+func (x *DetailRef) GetOffset() uint32 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+func (x *DetailRef) GetLength() uint32 {
+	if x != nil {
+		return x.Length
+	}
+	return 0
+}
+
 // Line is one event in the activity log of an address: a summary. What a
-// click on the line reveals is in the detail file of the event, if detail is
-// set.
+// click on the line reveals is the detail of the event. A line names it in
+// one of two ways, never both: detail says it is the file d/{seq} of the
+// address, detail_at that it is a slice of a detail pack. A line with
+// neither has no detail.
 type Line struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Number of the event in the log of the address, from 0, in the order the
@@ -841,16 +918,18 @@ type Line struct {
 	// A position in the contract's list.
 	Index uint32 `protobuf:"varint,17,opt,name=index,proto3" json:"index,omitempty"`
 	// A setting before and after the event: an address or a number.
-	OldValue      []byte `protobuf:"bytes,18,opt,name=old_value,json=oldValue,proto3" json:"old_value,omitempty"`
-	NewValue      []byte `protobuf:"bytes,19,opt,name=new_value,json=newValue,proto3" json:"new_value,omitempty"`
-	Flag          bool   `protobuf:"varint,20,opt,name=flag,proto3" json:"flag,omitempty"`
+	OldValue []byte `protobuf:"bytes,18,opt,name=old_value,json=oldValue,proto3" json:"old_value,omitempty"`
+	NewValue []byte `protobuf:"bytes,19,opt,name=new_value,json=newValue,proto3" json:"new_value,omitempty"`
+	Flag     bool   `protobuf:"varint,20,opt,name=flag,proto3" json:"flag,omitempty"`
+	// The detail is a slice of a detail pack.
+	DetailAt      *DetailRef `protobuf:"bytes,21,opt,name=detail_at,json=detailAt,proto3" json:"detail_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Line) Reset() {
 	*x = Line{}
-	mi := &file_splits_v1_files_proto_msgTypes[2]
+	mi := &file_splits_v1_files_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -862,7 +941,7 @@ func (x *Line) String() string {
 func (*Line) ProtoMessage() {}
 
 func (x *Line) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[2]
+	mi := &file_splits_v1_files_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -875,7 +954,7 @@ func (x *Line) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Line.ProtoReflect.Descriptor instead.
 func (*Line) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{2}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Line) GetSeq() uint64 {
@@ -1018,6 +1097,13 @@ func (x *Line) GetFlag() bool {
 	return false
 }
 
+func (x *Line) GetDetailAt() *DetailRef {
+	if x != nil {
+		return x.DetailAt
+	}
+	return nil
+}
+
 // Head is the first screen of an address. Each list part holds the first
 // rows and the total count; the rest is in the numbered files of the part.
 type Head struct {
@@ -1045,7 +1131,7 @@ type Head struct {
 
 func (x *Head) Reset() {
 	*x = Head{}
-	mi := &file_splits_v1_files_proto_msgTypes[3]
+	mi := &file_splits_v1_files_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1057,7 +1143,7 @@ func (x *Head) String() string {
 func (*Head) ProtoMessage() {}
 
 func (x *Head) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[3]
+	mi := &file_splits_v1_files_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1070,7 +1156,7 @@ func (x *Head) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Head.ProtoReflect.Descriptor instead.
 func (*Head) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{3}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *Head) GetAccount() *Account {
@@ -1242,7 +1328,7 @@ type Account struct {
 
 func (x *Account) Reset() {
 	*x = Account{}
-	mi := &file_splits_v1_files_proto_msgTypes[4]
+	mi := &file_splits_v1_files_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1254,7 +1340,7 @@ func (x *Account) String() string {
 func (*Account) ProtoMessage() {}
 
 func (x *Account) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[4]
+	mi := &file_splits_v1_files_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1267,7 +1353,7 @@ func (x *Account) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Account.ProtoReflect.Descriptor instead.
 func (*Account) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{4}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Account) GetType() AccountType {
@@ -1306,7 +1392,7 @@ type Totals struct {
 
 func (x *Totals) Reset() {
 	*x = Totals{}
-	mi := &file_splits_v1_files_proto_msgTypes[5]
+	mi := &file_splits_v1_files_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1318,7 +1404,7 @@ func (x *Totals) String() string {
 func (*Totals) ProtoMessage() {}
 
 func (x *Totals) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[5]
+	mi := &file_splits_v1_files_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1331,7 +1417,7 @@ func (x *Totals) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Totals.ProtoReflect.Descriptor instead.
 func (*Totals) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{5}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *Totals) GetCount() uint32 {
@@ -1379,7 +1465,7 @@ type Total struct {
 
 func (x *Total) Reset() {
 	*x = Total{}
-	mi := &file_splits_v1_files_proto_msgTypes[6]
+	mi := &file_splits_v1_files_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1391,7 +1477,7 @@ func (x *Total) String() string {
 func (*Total) ProtoMessage() {}
 
 func (x *Total) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[6]
+	mi := &file_splits_v1_files_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1404,7 +1490,7 @@ func (x *Total) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Total.ProtoReflect.Descriptor instead.
 func (*Total) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{6}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Total) GetToken() uint32 {
@@ -1504,7 +1590,7 @@ type Members struct {
 
 func (x *Members) Reset() {
 	*x = Members{}
-	mi := &file_splits_v1_files_proto_msgTypes[7]
+	mi := &file_splits_v1_files_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1516,7 +1602,7 @@ func (x *Members) String() string {
 func (*Members) ProtoMessage() {}
 
 func (x *Members) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[7]
+	mi := &file_splits_v1_files_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1529,7 +1615,7 @@ func (x *Members) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Members.ProtoReflect.Descriptor instead.
 func (*Members) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{7}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *Members) GetCount() uint32 {
@@ -1587,7 +1673,7 @@ type Member struct {
 
 func (x *Member) Reset() {
 	*x = Member{}
-	mi := &file_splits_v1_files_proto_msgTypes[8]
+	mi := &file_splits_v1_files_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1599,7 +1685,7 @@ func (x *Member) String() string {
 func (*Member) ProtoMessage() {}
 
 func (x *Member) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[8]
+	mi := &file_splits_v1_files_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1612,7 +1698,7 @@ func (x *Member) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Member.ProtoReflect.Descriptor instead.
 func (*Member) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{8}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *Member) GetAddress() []byte {
@@ -1672,7 +1758,7 @@ type Relations struct {
 
 func (x *Relations) Reset() {
 	*x = Relations{}
-	mi := &file_splits_v1_files_proto_msgTypes[9]
+	mi := &file_splits_v1_files_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1684,7 +1770,7 @@ func (x *Relations) String() string {
 func (*Relations) ProtoMessage() {}
 
 func (x *Relations) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[9]
+	mi := &file_splits_v1_files_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1697,7 +1783,7 @@ func (x *Relations) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Relations.ProtoReflect.Descriptor instead.
 func (*Relations) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{9}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *Relations) GetCount() uint32 {
@@ -1744,7 +1830,7 @@ type Relation struct {
 
 func (x *Relation) Reset() {
 	*x = Relation{}
-	mi := &file_splits_v1_files_proto_msgTypes[10]
+	mi := &file_splits_v1_files_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1756,7 +1842,7 @@ func (x *Relation) String() string {
 func (*Relation) ProtoMessage() {}
 
 func (x *Relation) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[10]
+	mi := &file_splits_v1_files_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1769,7 +1855,7 @@ func (x *Relation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Relation.ProtoReflect.Descriptor instead.
 func (*Relation) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{10}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *Relation) GetContract() []byte {
@@ -1850,7 +1936,7 @@ type Activity struct {
 
 func (x *Activity) Reset() {
 	*x = Activity{}
-	mi := &file_splits_v1_files_proto_msgTypes[11]
+	mi := &file_splits_v1_files_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1862,7 +1948,7 @@ func (x *Activity) String() string {
 func (*Activity) ProtoMessage() {}
 
 func (x *Activity) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[11]
+	mi := &file_splits_v1_files_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1875,7 +1961,7 @@ func (x *Activity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Activity.ProtoReflect.Descriptor instead.
 func (*Activity) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{11}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *Activity) GetNext() uint64 {
@@ -1919,7 +2005,7 @@ type Split struct {
 
 func (x *Split) Reset() {
 	*x = Split{}
-	mi := &file_splits_v1_files_proto_msgTypes[12]
+	mi := &file_splits_v1_files_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1931,7 +2017,7 @@ func (x *Split) String() string {
 func (*Split) ProtoMessage() {}
 
 func (x *Split) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[12]
+	mi := &file_splits_v1_files_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1944,7 +2030,7 @@ func (x *Split) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Split.ProtoReflect.Descriptor instead.
 func (*Split) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{12}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *Split) GetController() []byte {
@@ -2023,7 +2109,7 @@ type LiquidSplit struct {
 
 func (x *LiquidSplit) Reset() {
 	*x = LiquidSplit{}
-	mi := &file_splits_v1_files_proto_msgTypes[13]
+	mi := &file_splits_v1_files_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2035,7 +2121,7 @@ func (x *LiquidSplit) String() string {
 func (*LiquidSplit) ProtoMessage() {}
 
 func (x *LiquidSplit) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[13]
+	mi := &file_splits_v1_files_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2048,7 +2134,7 @@ func (x *LiquidSplit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LiquidSplit.ProtoReflect.Descriptor instead.
 func (*LiquidSplit) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{13}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *LiquidSplit) GetSplit() []byte {
@@ -2086,7 +2172,7 @@ type Tranche struct {
 
 func (x *Tranche) Reset() {
 	*x = Tranche{}
-	mi := &file_splits_v1_files_proto_msgTypes[14]
+	mi := &file_splits_v1_files_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2098,7 +2184,7 @@ func (x *Tranche) String() string {
 func (*Tranche) ProtoMessage() {}
 
 func (x *Tranche) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[14]
+	mi := &file_splits_v1_files_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2111,7 +2197,7 @@ func (x *Tranche) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Tranche.ProtoReflect.Descriptor instead.
 func (*Tranche) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{14}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Tranche) GetStart() []byte {
@@ -2162,7 +2248,7 @@ type Waterfall struct {
 
 func (x *Waterfall) Reset() {
 	*x = Waterfall{}
-	mi := &file_splits_v1_files_proto_msgTypes[15]
+	mi := &file_splits_v1_files_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2174,7 +2260,7 @@ func (x *Waterfall) String() string {
 func (*Waterfall) ProtoMessage() {}
 
 func (x *Waterfall) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[15]
+	mi := &file_splits_v1_files_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2187,7 +2273,7 @@ func (x *Waterfall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Waterfall.ProtoReflect.Descriptor instead.
 func (*Waterfall) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{15}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Waterfall) GetToken() uint32 {
@@ -2231,7 +2317,7 @@ type VestingStream struct {
 
 func (x *VestingStream) Reset() {
 	*x = VestingStream{}
-	mi := &file_splits_v1_files_proto_msgTypes[16]
+	mi := &file_splits_v1_files_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2243,7 +2329,7 @@ func (x *VestingStream) String() string {
 func (*VestingStream) ProtoMessage() {}
 
 func (x *VestingStream) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[16]
+	mi := &file_splits_v1_files_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2256,7 +2342,7 @@ func (x *VestingStream) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VestingStream.ProtoReflect.Descriptor instead.
 func (*VestingStream) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{16}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *VestingStream) GetId() uint64 {
@@ -2307,7 +2393,7 @@ type Vesting struct {
 
 func (x *Vesting) Reset() {
 	*x = Vesting{}
-	mi := &file_splits_v1_files_proto_msgTypes[17]
+	mi := &file_splits_v1_files_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2319,7 +2405,7 @@ func (x *Vesting) String() string {
 func (*Vesting) ProtoMessage() {}
 
 func (x *Vesting) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[17]
+	mi := &file_splits_v1_files_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2332,7 +2418,7 @@ func (x *Vesting) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Vesting.ProtoReflect.Descriptor instead.
 func (*Vesting) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{17}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *Vesting) GetBeneficiary() []byte {
@@ -2374,7 +2460,7 @@ type PairOverride struct {
 
 func (x *PairOverride) Reset() {
 	*x = PairOverride{}
-	mi := &file_splits_v1_files_proto_msgTypes[18]
+	mi := &file_splits_v1_files_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2386,7 +2472,7 @@ func (x *PairOverride) String() string {
 func (*PairOverride) ProtoMessage() {}
 
 func (x *PairOverride) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[18]
+	mi := &file_splits_v1_files_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2399,7 +2485,7 @@ func (x *PairOverride) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PairOverride.ProtoReflect.Descriptor instead.
 func (*PairOverride) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{18}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *PairOverride) GetBase() uint32 {
@@ -2434,7 +2520,7 @@ type SwapTotal struct {
 
 func (x *SwapTotal) Reset() {
 	*x = SwapTotal{}
-	mi := &file_splits_v1_files_proto_msgTypes[19]
+	mi := &file_splits_v1_files_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2446,7 +2532,7 @@ func (x *SwapTotal) String() string {
 func (*SwapTotal) ProtoMessage() {}
 
 func (x *SwapTotal) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[19]
+	mi := &file_splits_v1_files_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2459,7 +2545,7 @@ func (x *SwapTotal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SwapTotal.ProtoReflect.Descriptor instead.
 func (*SwapTotal) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{19}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *SwapTotal) GetInputToken() uint32 {
@@ -2500,7 +2586,7 @@ type Swapper struct {
 
 func (x *Swapper) Reset() {
 	*x = Swapper{}
-	mi := &file_splits_v1_files_proto_msgTypes[20]
+	mi := &file_splits_v1_files_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2512,7 +2598,7 @@ func (x *Swapper) String() string {
 func (*Swapper) ProtoMessage() {}
 
 func (x *Swapper) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[20]
+	mi := &file_splits_v1_files_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2525,7 +2611,7 @@ func (x *Swapper) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Swapper.ProtoReflect.Descriptor instead.
 func (*Swapper) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{20}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *Swapper) GetOwner() []byte {
@@ -2597,7 +2683,7 @@ type PassThroughWallet struct {
 
 func (x *PassThroughWallet) Reset() {
 	*x = PassThroughWallet{}
-	mi := &file_splits_v1_files_proto_msgTypes[21]
+	mi := &file_splits_v1_files_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2609,7 +2695,7 @@ func (x *PassThroughWallet) String() string {
 func (*PassThroughWallet) ProtoMessage() {}
 
 func (x *PassThroughWallet) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[21]
+	mi := &file_splits_v1_files_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2622,7 +2708,7 @@ func (x *PassThroughWallet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PassThroughWallet.ProtoReflect.Descriptor instead.
 func (*PassThroughWallet) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{21}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *PassThroughWallet) GetOwner() []byte {
@@ -2672,7 +2758,7 @@ type ChainlinkFeed struct {
 
 func (x *ChainlinkFeed) Reset() {
 	*x = ChainlinkFeed{}
-	mi := &file_splits_v1_files_proto_msgTypes[22]
+	mi := &file_splits_v1_files_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2684,7 +2770,7 @@ func (x *ChainlinkFeed) String() string {
 func (*ChainlinkFeed) ProtoMessage() {}
 
 func (x *ChainlinkFeed) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[22]
+	mi := &file_splits_v1_files_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2697,7 +2783,7 @@ func (x *ChainlinkFeed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChainlinkFeed.ProtoReflect.Descriptor instead.
 func (*ChainlinkFeed) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{22}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *ChainlinkFeed) GetAggregator() []byte {
@@ -2745,7 +2831,7 @@ type OraclePair struct {
 
 func (x *OraclePair) Reset() {
 	*x = OraclePair{}
-	mi := &file_splits_v1_files_proto_msgTypes[23]
+	mi := &file_splits_v1_files_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2757,7 +2843,7 @@ func (x *OraclePair) String() string {
 func (*OraclePair) ProtoMessage() {}
 
 func (x *OraclePair) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[23]
+	mi := &file_splits_v1_files_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2770,7 +2856,7 @@ func (x *OraclePair) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OraclePair.ProtoReflect.Descriptor instead.
 func (*OraclePair) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{23}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *OraclePair) GetBase() uint32 {
@@ -2838,7 +2924,7 @@ type Oracle struct {
 
 func (x *Oracle) Reset() {
 	*x = Oracle{}
-	mi := &file_splits_v1_files_proto_msgTypes[24]
+	mi := &file_splits_v1_files_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2850,7 +2936,7 @@ func (x *Oracle) String() string {
 func (*Oracle) ProtoMessage() {}
 
 func (x *Oracle) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[24]
+	mi := &file_splits_v1_files_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2863,7 +2949,7 @@ func (x *Oracle) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Oracle.ProtoReflect.Descriptor instead.
 func (*Oracle) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{24}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *Oracle) GetKind() OracleKind {
@@ -2920,7 +3006,7 @@ type ActivityChunk struct {
 
 func (x *ActivityChunk) Reset() {
 	*x = ActivityChunk{}
-	mi := &file_splits_v1_files_proto_msgTypes[25]
+	mi := &file_splits_v1_files_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2932,7 +3018,7 @@ func (x *ActivityChunk) String() string {
 func (*ActivityChunk) ProtoMessage() {}
 
 func (x *ActivityChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[25]
+	mi := &file_splits_v1_files_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2945,7 +3031,7 @@ func (x *ActivityChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivityChunk.ProtoReflect.Descriptor instead.
 func (*ActivityChunk) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{25}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ActivityChunk) GetTokens() []*Token {
@@ -2972,7 +3058,7 @@ type ActivityIndex struct {
 
 func (x *ActivityIndex) Reset() {
 	*x = ActivityIndex{}
-	mi := &file_splits_v1_files_proto_msgTypes[26]
+	mi := &file_splits_v1_files_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2984,7 +3070,7 @@ func (x *ActivityIndex) String() string {
 func (*ActivityIndex) ProtoMessage() {}
 
 func (x *ActivityIndex) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[26]
+	mi := &file_splits_v1_files_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2997,7 +3083,7 @@ func (x *ActivityIndex) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivityIndex.ProtoReflect.Descriptor instead.
 func (*ActivityIndex) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{26}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ActivityIndex) GetChunks() []*ActivityIndex_Entry {
@@ -3020,7 +3106,7 @@ type MembersPage struct {
 
 func (x *MembersPage) Reset() {
 	*x = MembersPage{}
-	mi := &file_splits_v1_files_proto_msgTypes[27]
+	mi := &file_splits_v1_files_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3032,7 +3118,7 @@ func (x *MembersPage) String() string {
 func (*MembersPage) ProtoMessage() {}
 
 func (x *MembersPage) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[27]
+	mi := &file_splits_v1_files_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3045,7 +3131,7 @@ func (x *MembersPage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MembersPage.ProtoReflect.Descriptor instead.
 func (*MembersPage) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{27}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *MembersPage) GetTokens() []*Token {
@@ -3073,7 +3159,7 @@ type RelationsChunk struct {
 
 func (x *RelationsChunk) Reset() {
 	*x = RelationsChunk{}
-	mi := &file_splits_v1_files_proto_msgTypes[28]
+	mi := &file_splits_v1_files_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3085,7 +3171,7 @@ func (x *RelationsChunk) String() string {
 func (*RelationsChunk) ProtoMessage() {}
 
 func (x *RelationsChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[28]
+	mi := &file_splits_v1_files_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3098,7 +3184,7 @@ func (x *RelationsChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RelationsChunk.ProtoReflect.Descriptor instead.
 func (*RelationsChunk) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{28}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *RelationsChunk) GetRows() []*Relation {
@@ -3120,7 +3206,7 @@ type TotalsPage struct {
 
 func (x *TotalsPage) Reset() {
 	*x = TotalsPage{}
-	mi := &file_splits_v1_files_proto_msgTypes[29]
+	mi := &file_splits_v1_files_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3132,7 +3218,7 @@ func (x *TotalsPage) String() string {
 func (*TotalsPage) ProtoMessage() {}
 
 func (x *TotalsPage) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[29]
+	mi := &file_splits_v1_files_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3145,7 +3231,7 @@ func (x *TotalsPage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TotalsPage.ProtoReflect.Descriptor instead.
 func (*TotalsPage) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{29}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *TotalsPage) GetTokens() []*Token {
@@ -3163,7 +3249,8 @@ func (x *TotalsPage) GetRows() []*Total {
 }
 
 // Detail is what a click on a line reveals. It is written once, together
-// with its line.
+// with its line. A detail pack holds the details of one batch back to back
+// behind its own 4-byte header; it is not a message.
 type Detail struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Tokens []*Token               `protobuf:"bytes,1,rep,name=tokens,proto3" json:"tokens,omitempty"`
@@ -3181,7 +3268,7 @@ type Detail struct {
 
 func (x *Detail) Reset() {
 	*x = Detail{}
-	mi := &file_splits_v1_files_proto_msgTypes[30]
+	mi := &file_splits_v1_files_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3193,7 +3280,7 @@ func (x *Detail) String() string {
 func (*Detail) ProtoMessage() {}
 
 func (x *Detail) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[30]
+	mi := &file_splits_v1_files_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3206,7 +3293,7 @@ func (x *Detail) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Detail.ProtoReflect.Descriptor instead.
 func (*Detail) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{30}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *Detail) GetTokens() []*Token {
@@ -3312,7 +3399,7 @@ type Distribution struct {
 
 func (x *Distribution) Reset() {
 	*x = Distribution{}
-	mi := &file_splits_v1_files_proto_msgTypes[31]
+	mi := &file_splits_v1_files_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3324,7 +3411,7 @@ func (x *Distribution) String() string {
 func (*Distribution) ProtoMessage() {}
 
 func (x *Distribution) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[31]
+	mi := &file_splits_v1_files_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3337,7 +3424,7 @@ func (x *Distribution) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Distribution.ProtoReflect.Descriptor instead.
 func (*Distribution) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{31}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *Distribution) GetPayments() []*Distribution_Payment {
@@ -3359,7 +3446,7 @@ type SplitChange struct {
 
 func (x *SplitChange) Reset() {
 	*x = SplitChange{}
-	mi := &file_splits_v1_files_proto_msgTypes[32]
+	mi := &file_splits_v1_files_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3371,7 +3458,7 @@ func (x *SplitChange) String() string {
 func (*SplitChange) ProtoMessage() {}
 
 func (x *SplitChange) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[32]
+	mi := &file_splits_v1_files_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3384,7 +3471,7 @@ func (x *SplitChange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SplitChange.ProtoReflect.Descriptor instead.
 func (*SplitChange) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{32}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *SplitChange) GetAdded() []*SplitChange_Entry {
@@ -3417,7 +3504,7 @@ type Amounts struct {
 
 func (x *Amounts) Reset() {
 	*x = Amounts{}
-	mi := &file_splits_v1_files_proto_msgTypes[33]
+	mi := &file_splits_v1_files_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3429,7 +3516,7 @@ func (x *Amounts) String() string {
 func (*Amounts) ProtoMessage() {}
 
 func (x *Amounts) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[33]
+	mi := &file_splits_v1_files_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3442,7 +3529,7 @@ func (x *Amounts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Amounts.ProtoReflect.Descriptor instead.
 func (*Amounts) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{33}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *Amounts) GetAmounts() []*TokenAmount {
@@ -3461,7 +3548,7 @@ type Calls struct {
 
 func (x *Calls) Reset() {
 	*x = Calls{}
-	mi := &file_splits_v1_files_proto_msgTypes[34]
+	mi := &file_splits_v1_files_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3473,7 +3560,7 @@ func (x *Calls) String() string {
 func (*Calls) ProtoMessage() {}
 
 func (x *Calls) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[34]
+	mi := &file_splits_v1_files_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3486,7 +3573,7 @@ func (x *Calls) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Calls.ProtoReflect.Descriptor instead.
 func (*Calls) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{34}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *Calls) GetCalls() []*Calls_Call {
@@ -3505,7 +3592,7 @@ type Swaps struct {
 
 func (x *Swaps) Reset() {
 	*x = Swaps{}
-	mi := &file_splits_v1_files_proto_msgTypes[35]
+	mi := &file_splits_v1_files_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3517,7 +3604,7 @@ func (x *Swaps) String() string {
 func (*Swaps) ProtoMessage() {}
 
 func (x *Swaps) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[35]
+	mi := &file_splits_v1_files_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3530,7 +3617,7 @@ func (x *Swaps) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Swaps.ProtoReflect.Descriptor instead.
 func (*Swaps) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{35}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *Swaps) GetSwaps() []*Swaps_Swap {
@@ -3556,7 +3643,7 @@ type FeedLine struct {
 
 func (x *FeedLine) Reset() {
 	*x = FeedLine{}
-	mi := &file_splits_v1_files_proto_msgTypes[36]
+	mi := &file_splits_v1_files_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3568,7 +3655,7 @@ func (x *FeedLine) String() string {
 func (*FeedLine) ProtoMessage() {}
 
 func (x *FeedLine) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[36]
+	mi := &file_splits_v1_files_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3581,7 +3668,7 @@ func (x *FeedLine) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FeedLine.ProtoReflect.Descriptor instead.
 func (*FeedLine) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{36}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *FeedLine) GetChain() uint64 {
@@ -3625,7 +3712,7 @@ type Feed struct {
 
 func (x *Feed) Reset() {
 	*x = Feed{}
-	mi := &file_splits_v1_files_proto_msgTypes[37]
+	mi := &file_splits_v1_files_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3637,7 +3724,7 @@ func (x *Feed) String() string {
 func (*Feed) ProtoMessage() {}
 
 func (x *Feed) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[37]
+	mi := &file_splits_v1_files_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3650,7 +3737,7 @@ func (x *Feed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Feed.ProtoReflect.Descriptor instead.
 func (*Feed) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{37}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *Feed) GetTokens() []*Token {
@@ -3686,7 +3773,7 @@ type FeedChunk struct {
 
 func (x *FeedChunk) Reset() {
 	*x = FeedChunk{}
-	mi := &file_splits_v1_files_proto_msgTypes[38]
+	mi := &file_splits_v1_files_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3698,7 +3785,7 @@ func (x *FeedChunk) String() string {
 func (*FeedChunk) ProtoMessage() {}
 
 func (x *FeedChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[38]
+	mi := &file_splits_v1_files_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3711,7 +3798,7 @@ func (x *FeedChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FeedChunk.ProtoReflect.Descriptor instead.
 func (*FeedChunk) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{38}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *FeedChunk) GetTokens() []*Token {
@@ -3739,7 +3826,7 @@ type ActivityIndex_Entry struct {
 
 func (x *ActivityIndex_Entry) Reset() {
 	*x = ActivityIndex_Entry{}
-	mi := &file_splits_v1_files_proto_msgTypes[39]
+	mi := &file_splits_v1_files_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3751,7 +3838,7 @@ func (x *ActivityIndex_Entry) String() string {
 func (*ActivityIndex_Entry) ProtoMessage() {}
 
 func (x *ActivityIndex_Entry) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[39]
+	mi := &file_splits_v1_files_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3764,7 +3851,7 @@ func (x *ActivityIndex_Entry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivityIndex_Entry.ProtoReflect.Descriptor instead.
 func (*ActivityIndex_Entry) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{26, 0}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{27, 0}
 }
 
 func (x *ActivityIndex_Entry) GetFirstSeq() uint64 {
@@ -3796,7 +3883,7 @@ type Distribution_Payment struct {
 
 func (x *Distribution_Payment) Reset() {
 	*x = Distribution_Payment{}
-	mi := &file_splits_v1_files_proto_msgTypes[40]
+	mi := &file_splits_v1_files_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3808,7 +3895,7 @@ func (x *Distribution_Payment) String() string {
 func (*Distribution_Payment) ProtoMessage() {}
 
 func (x *Distribution_Payment) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[40]
+	mi := &file_splits_v1_files_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3821,7 +3908,7 @@ func (x *Distribution_Payment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Distribution_Payment.ProtoReflect.Descriptor instead.
 func (*Distribution_Payment) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{31, 0}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{32, 0}
 }
 
 func (x *Distribution_Payment) GetRecipient() []byte {
@@ -3864,7 +3951,7 @@ type SplitChange_Entry struct {
 
 func (x *SplitChange_Entry) Reset() {
 	*x = SplitChange_Entry{}
-	mi := &file_splits_v1_files_proto_msgTypes[41]
+	mi := &file_splits_v1_files_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3876,7 +3963,7 @@ func (x *SplitChange_Entry) String() string {
 func (*SplitChange_Entry) ProtoMessage() {}
 
 func (x *SplitChange_Entry) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[41]
+	mi := &file_splits_v1_files_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3889,7 +3976,7 @@ func (x *SplitChange_Entry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SplitChange_Entry.ProtoReflect.Descriptor instead.
 func (*SplitChange_Entry) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{32, 0}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{33, 0}
 }
 
 func (x *SplitChange_Entry) GetAddress() []byte {
@@ -3931,7 +4018,7 @@ type Calls_Call struct {
 
 func (x *Calls_Call) Reset() {
 	*x = Calls_Call{}
-	mi := &file_splits_v1_files_proto_msgTypes[42]
+	mi := &file_splits_v1_files_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3943,7 +4030,7 @@ func (x *Calls_Call) String() string {
 func (*Calls_Call) ProtoMessage() {}
 
 func (x *Calls_Call) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[42]
+	mi := &file_splits_v1_files_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3956,7 +4043,7 @@ func (x *Calls_Call) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Calls_Call.ProtoReflect.Descriptor instead.
 func (*Calls_Call) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{34, 0}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{35, 0}
 }
 
 func (x *Calls_Call) GetTo() []byte {
@@ -3994,7 +4081,7 @@ type Swaps_Swap struct {
 
 func (x *Swaps_Swap) Reset() {
 	*x = Swaps_Swap{}
-	mi := &file_splits_v1_files_proto_msgTypes[43]
+	mi := &file_splits_v1_files_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4006,7 +4093,7 @@ func (x *Swaps_Swap) String() string {
 func (*Swaps_Swap) ProtoMessage() {}
 
 func (x *Swaps_Swap) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[43]
+	mi := &file_splits_v1_files_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4019,7 +4106,7 @@ func (x *Swaps_Swap) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Swaps_Swap.ProtoReflect.Descriptor instead.
 func (*Swaps_Swap) Descriptor() ([]byte, []int) {
-	return file_splits_v1_files_proto_rawDescGZIP(), []int{35, 0}
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{36, 0}
 }
 
 func (x *Swaps_Swap) GetAccount() []byte {
@@ -4071,7 +4158,12 @@ const file_splits_v1_files_proto_rawDesc = "" +
 	"\vTokenAmount\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\rR\x05token\x12\x16\n" +
 	"\x06amount\x18\x02 \x01(\fR\x06amount\x12\x1a\n" +
-	"\bnegative\x18\x03 \x01(\bR\bnegative\"\xfb\x04\n" +
+	"\bnegative\x18\x03 \x01(\bR\bnegative\"e\n" +
+	"\tDetailRef\x12\x14\n" +
+	"\x05batch\x18\x01 \x01(\x04R\x05batch\x12\x12\n" +
+	"\x04pack\x18\x02 \x01(\rR\x04pack\x12\x16\n" +
+	"\x06offset\x18\x03 \x01(\rR\x06offset\x12\x16\n" +
+	"\x06length\x18\x04 \x01(\rR\x06length\"\xae\x05\n" +
 	"\x04Line\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12(\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x14.splits.v1.EventKindR\x04kind\x12\x14\n" +
@@ -4095,7 +4187,8 @@ const file_splits_v1_files_proto_rawDesc = "" +
 	"\x05index\x18\x11 \x01(\rR\x05index\x12\x1b\n" +
 	"\told_value\x18\x12 \x01(\fR\boldValue\x12\x1b\n" +
 	"\tnew_value\x18\x13 \x01(\fR\bnewValue\x12\x12\n" +
-	"\x04flag\x18\x14 \x01(\bR\x04flag\"\xa2\x05\n" +
+	"\x04flag\x18\x14 \x01(\bR\x04flag\x121\n" +
+	"\tdetail_at\x18\x15 \x01(\v2\x14.splits.v1.DetailRefR\bdetailAt\"\xa2\x05\n" +
 	"\x04Head\x12,\n" +
 	"\aaccount\x18\x01 \x01(\v2\x12.splits.v1.AccountR\aaccount\x12(\n" +
 	"\x05split\x18\x02 \x01(\v2\x10.splits.v1.SplitH\x00R\x05split\x12;\n" +
@@ -4448,7 +4541,7 @@ func file_splits_v1_files_proto_rawDescGZIP() []byte {
 }
 
 var file_splits_v1_files_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
-var file_splits_v1_files_proto_msgTypes = make([]protoimpl.MessageInfo, 44)
+var file_splits_v1_files_proto_msgTypes = make([]protoimpl.MessageInfo, 45)
 var file_splits_v1_files_proto_goTypes = []any{
 	(AccountType)(0),             // 0: splits.v1.AccountType
 	(ParentKind)(0),              // 1: splits.v1.ParentKind
@@ -4459,48 +4552,49 @@ var file_splits_v1_files_proto_goTypes = []any{
 	(Variant)(0),                 // 6: splits.v1.Variant
 	(*Token)(nil),                // 7: splits.v1.Token
 	(*TokenAmount)(nil),          // 8: splits.v1.TokenAmount
-	(*Line)(nil),                 // 9: splits.v1.Line
-	(*Head)(nil),                 // 10: splits.v1.Head
-	(*Account)(nil),              // 11: splits.v1.Account
-	(*Totals)(nil),               // 12: splits.v1.Totals
-	(*Total)(nil),                // 13: splits.v1.Total
-	(*Members)(nil),              // 14: splits.v1.Members
-	(*Member)(nil),               // 15: splits.v1.Member
-	(*Relations)(nil),            // 16: splits.v1.Relations
-	(*Relation)(nil),             // 17: splits.v1.Relation
-	(*Activity)(nil),             // 18: splits.v1.Activity
-	(*Split)(nil),                // 19: splits.v1.Split
-	(*LiquidSplit)(nil),          // 20: splits.v1.LiquidSplit
-	(*Tranche)(nil),              // 21: splits.v1.Tranche
-	(*Waterfall)(nil),            // 22: splits.v1.Waterfall
-	(*VestingStream)(nil),        // 23: splits.v1.VestingStream
-	(*Vesting)(nil),              // 24: splits.v1.Vesting
-	(*PairOverride)(nil),         // 25: splits.v1.PairOverride
-	(*SwapTotal)(nil),            // 26: splits.v1.SwapTotal
-	(*Swapper)(nil),              // 27: splits.v1.Swapper
-	(*PassThroughWallet)(nil),    // 28: splits.v1.PassThroughWallet
-	(*ChainlinkFeed)(nil),        // 29: splits.v1.ChainlinkFeed
-	(*OraclePair)(nil),           // 30: splits.v1.OraclePair
-	(*Oracle)(nil),               // 31: splits.v1.Oracle
-	(*ActivityChunk)(nil),        // 32: splits.v1.ActivityChunk
-	(*ActivityIndex)(nil),        // 33: splits.v1.ActivityIndex
-	(*MembersPage)(nil),          // 34: splits.v1.MembersPage
-	(*RelationsChunk)(nil),       // 35: splits.v1.RelationsChunk
-	(*TotalsPage)(nil),           // 36: splits.v1.TotalsPage
-	(*Detail)(nil),               // 37: splits.v1.Detail
-	(*Distribution)(nil),         // 38: splits.v1.Distribution
-	(*SplitChange)(nil),          // 39: splits.v1.SplitChange
-	(*Amounts)(nil),              // 40: splits.v1.Amounts
-	(*Calls)(nil),                // 41: splits.v1.Calls
-	(*Swaps)(nil),                // 42: splits.v1.Swaps
-	(*FeedLine)(nil),             // 43: splits.v1.FeedLine
-	(*Feed)(nil),                 // 44: splits.v1.Feed
-	(*FeedChunk)(nil),            // 45: splits.v1.FeedChunk
-	(*ActivityIndex_Entry)(nil),  // 46: splits.v1.ActivityIndex.Entry
-	(*Distribution_Payment)(nil), // 47: splits.v1.Distribution.Payment
-	(*SplitChange_Entry)(nil),    // 48: splits.v1.SplitChange.Entry
-	(*Calls_Call)(nil),           // 49: splits.v1.Calls.Call
-	(*Swaps_Swap)(nil),           // 50: splits.v1.Swaps.Swap
+	(*DetailRef)(nil),            // 9: splits.v1.DetailRef
+	(*Line)(nil),                 // 10: splits.v1.Line
+	(*Head)(nil),                 // 11: splits.v1.Head
+	(*Account)(nil),              // 12: splits.v1.Account
+	(*Totals)(nil),               // 13: splits.v1.Totals
+	(*Total)(nil),                // 14: splits.v1.Total
+	(*Members)(nil),              // 15: splits.v1.Members
+	(*Member)(nil),               // 16: splits.v1.Member
+	(*Relations)(nil),            // 17: splits.v1.Relations
+	(*Relation)(nil),             // 18: splits.v1.Relation
+	(*Activity)(nil),             // 19: splits.v1.Activity
+	(*Split)(nil),                // 20: splits.v1.Split
+	(*LiquidSplit)(nil),          // 21: splits.v1.LiquidSplit
+	(*Tranche)(nil),              // 22: splits.v1.Tranche
+	(*Waterfall)(nil),            // 23: splits.v1.Waterfall
+	(*VestingStream)(nil),        // 24: splits.v1.VestingStream
+	(*Vesting)(nil),              // 25: splits.v1.Vesting
+	(*PairOverride)(nil),         // 26: splits.v1.PairOverride
+	(*SwapTotal)(nil),            // 27: splits.v1.SwapTotal
+	(*Swapper)(nil),              // 28: splits.v1.Swapper
+	(*PassThroughWallet)(nil),    // 29: splits.v1.PassThroughWallet
+	(*ChainlinkFeed)(nil),        // 30: splits.v1.ChainlinkFeed
+	(*OraclePair)(nil),           // 31: splits.v1.OraclePair
+	(*Oracle)(nil),               // 32: splits.v1.Oracle
+	(*ActivityChunk)(nil),        // 33: splits.v1.ActivityChunk
+	(*ActivityIndex)(nil),        // 34: splits.v1.ActivityIndex
+	(*MembersPage)(nil),          // 35: splits.v1.MembersPage
+	(*RelationsChunk)(nil),       // 36: splits.v1.RelationsChunk
+	(*TotalsPage)(nil),           // 37: splits.v1.TotalsPage
+	(*Detail)(nil),               // 38: splits.v1.Detail
+	(*Distribution)(nil),         // 39: splits.v1.Distribution
+	(*SplitChange)(nil),          // 40: splits.v1.SplitChange
+	(*Amounts)(nil),              // 41: splits.v1.Amounts
+	(*Calls)(nil),                // 42: splits.v1.Calls
+	(*Swaps)(nil),                // 43: splits.v1.Swaps
+	(*FeedLine)(nil),             // 44: splits.v1.FeedLine
+	(*Feed)(nil),                 // 45: splits.v1.Feed
+	(*FeedChunk)(nil),            // 46: splits.v1.FeedChunk
+	(*ActivityIndex_Entry)(nil),  // 47: splits.v1.ActivityIndex.Entry
+	(*Distribution_Payment)(nil), // 48: splits.v1.Distribution.Payment
+	(*SplitChange_Entry)(nil),    // 49: splits.v1.SplitChange.Entry
+	(*Calls_Call)(nil),           // 50: splits.v1.Calls.Call
+	(*Swaps_Swap)(nil),           // 51: splits.v1.Swaps.Swap
 }
 var file_splits_v1_files_proto_depIdxs = []int32{
 	5,  // 0: splits.v1.Line.kind:type_name -> splits.v1.EventKind
@@ -4508,76 +4602,77 @@ var file_splits_v1_files_proto_depIdxs = []int32{
 	0,  // 2: splits.v1.Line.contract_type:type_name -> splits.v1.AccountType
 	0,  // 3: splits.v1.Line.party_type:type_name -> splits.v1.AccountType
 	8,  // 4: splits.v1.Line.amounts:type_name -> splits.v1.TokenAmount
-	11, // 5: splits.v1.Head.account:type_name -> splits.v1.Account
-	19, // 6: splits.v1.Head.split:type_name -> splits.v1.Split
-	20, // 7: splits.v1.Head.liquid_split:type_name -> splits.v1.LiquidSplit
-	22, // 8: splits.v1.Head.waterfall:type_name -> splits.v1.Waterfall
-	24, // 9: splits.v1.Head.vesting:type_name -> splits.v1.Vesting
-	27, // 10: splits.v1.Head.swapper:type_name -> splits.v1.Swapper
-	28, // 11: splits.v1.Head.pass_through_wallet:type_name -> splits.v1.PassThroughWallet
-	31, // 12: splits.v1.Head.oracle:type_name -> splits.v1.Oracle
-	7,  // 13: splits.v1.Head.tokens:type_name -> splits.v1.Token
-	12, // 14: splits.v1.Head.totals:type_name -> splits.v1.Totals
-	14, // 15: splits.v1.Head.members:type_name -> splits.v1.Members
-	16, // 16: splits.v1.Head.relations:type_name -> splits.v1.Relations
-	18, // 17: splits.v1.Head.activity:type_name -> splits.v1.Activity
-	0,  // 18: splits.v1.Account.type:type_name -> splits.v1.AccountType
-	1,  // 19: splits.v1.Account.parent:type_name -> splits.v1.ParentKind
-	13, // 20: splits.v1.Totals.rows:type_name -> splits.v1.Total
-	15, // 21: splits.v1.Members.rows:type_name -> splits.v1.Member
-	0,  // 22: splits.v1.Member.type:type_name -> splits.v1.AccountType
-	8,  // 23: splits.v1.Member.earned:type_name -> splits.v1.TokenAmount
-	17, // 24: splits.v1.Relations.rows:type_name -> splits.v1.Relation
-	0,  // 25: splits.v1.Relation.contract_type:type_name -> splits.v1.AccountType
-	1,  // 26: splits.v1.Relation.parent:type_name -> splits.v1.ParentKind
-	4,  // 27: splits.v1.Relation.role:type_name -> splits.v1.Role
-	9,  // 28: splits.v1.Activity.lines:type_name -> splits.v1.Line
-	2,  // 29: splits.v1.Split.direction:type_name -> splits.v1.Direction
-	0,  // 30: splits.v1.Tranche.recipient_type:type_name -> splits.v1.AccountType
-	21, // 31: splits.v1.Waterfall.tranches:type_name -> splits.v1.Tranche
-	0,  // 32: splits.v1.Vesting.beneficiary_type:type_name -> splits.v1.AccountType
-	23, // 33: splits.v1.Vesting.streams:type_name -> splits.v1.VestingStream
-	8,  // 34: splits.v1.SwapTotal.outputs:type_name -> splits.v1.TokenAmount
-	25, // 35: splits.v1.Swapper.overrides:type_name -> splits.v1.PairOverride
-	26, // 36: splits.v1.Swapper.swap_totals:type_name -> splits.v1.SwapTotal
-	0,  // 37: splits.v1.PassThroughWallet.pass_through_account_type:type_name -> splits.v1.AccountType
-	26, // 38: splits.v1.PassThroughWallet.swap_totals:type_name -> splits.v1.SwapTotal
-	29, // 39: splits.v1.OraclePair.feeds:type_name -> splits.v1.ChainlinkFeed
-	3,  // 40: splits.v1.Oracle.kind:type_name -> splits.v1.OracleKind
-	30, // 41: splits.v1.Oracle.pairs:type_name -> splits.v1.OraclePair
-	7,  // 42: splits.v1.ActivityChunk.tokens:type_name -> splits.v1.Token
-	9,  // 43: splits.v1.ActivityChunk.lines:type_name -> splits.v1.Line
-	46, // 44: splits.v1.ActivityIndex.chunks:type_name -> splits.v1.ActivityIndex.Entry
-	7,  // 45: splits.v1.MembersPage.tokens:type_name -> splits.v1.Token
-	15, // 46: splits.v1.MembersPage.rows:type_name -> splits.v1.Member
-	17, // 47: splits.v1.RelationsChunk.rows:type_name -> splits.v1.Relation
-	7,  // 48: splits.v1.TotalsPage.tokens:type_name -> splits.v1.Token
-	13, // 49: splits.v1.TotalsPage.rows:type_name -> splits.v1.Total
-	7,  // 50: splits.v1.Detail.tokens:type_name -> splits.v1.Token
-	38, // 51: splits.v1.Detail.distribution:type_name -> splits.v1.Distribution
-	39, // 52: splits.v1.Detail.split_change:type_name -> splits.v1.SplitChange
-	40, // 53: splits.v1.Detail.amounts:type_name -> splits.v1.Amounts
-	41, // 54: splits.v1.Detail.calls:type_name -> splits.v1.Calls
-	42, // 55: splits.v1.Detail.swaps:type_name -> splits.v1.Swaps
-	47, // 56: splits.v1.Distribution.payments:type_name -> splits.v1.Distribution.Payment
-	48, // 57: splits.v1.SplitChange.added:type_name -> splits.v1.SplitChange.Entry
-	48, // 58: splits.v1.SplitChange.removed:type_name -> splits.v1.SplitChange.Entry
-	8,  // 59: splits.v1.Amounts.amounts:type_name -> splits.v1.TokenAmount
-	49, // 60: splits.v1.Calls.calls:type_name -> splits.v1.Calls.Call
-	50, // 61: splits.v1.Swaps.swaps:type_name -> splits.v1.Swaps.Swap
-	0,  // 62: splits.v1.FeedLine.contract_type:type_name -> splits.v1.AccountType
-	9,  // 63: splits.v1.FeedLine.line:type_name -> splits.v1.Line
-	7,  // 64: splits.v1.Feed.tokens:type_name -> splits.v1.Token
-	43, // 65: splits.v1.Feed.lines:type_name -> splits.v1.FeedLine
-	7,  // 66: splits.v1.FeedChunk.tokens:type_name -> splits.v1.Token
-	43, // 67: splits.v1.FeedChunk.lines:type_name -> splits.v1.FeedLine
-	0,  // 68: splits.v1.Distribution.Payment.recipient_type:type_name -> splits.v1.AccountType
-	0,  // 69: splits.v1.SplitChange.Entry.type:type_name -> splits.v1.AccountType
-	70, // [70:70] is the sub-list for method output_type
-	70, // [70:70] is the sub-list for method input_type
-	70, // [70:70] is the sub-list for extension type_name
-	70, // [70:70] is the sub-list for extension extendee
-	0,  // [0:70] is the sub-list for field type_name
+	9,  // 5: splits.v1.Line.detail_at:type_name -> splits.v1.DetailRef
+	12, // 6: splits.v1.Head.account:type_name -> splits.v1.Account
+	20, // 7: splits.v1.Head.split:type_name -> splits.v1.Split
+	21, // 8: splits.v1.Head.liquid_split:type_name -> splits.v1.LiquidSplit
+	23, // 9: splits.v1.Head.waterfall:type_name -> splits.v1.Waterfall
+	25, // 10: splits.v1.Head.vesting:type_name -> splits.v1.Vesting
+	28, // 11: splits.v1.Head.swapper:type_name -> splits.v1.Swapper
+	29, // 12: splits.v1.Head.pass_through_wallet:type_name -> splits.v1.PassThroughWallet
+	32, // 13: splits.v1.Head.oracle:type_name -> splits.v1.Oracle
+	7,  // 14: splits.v1.Head.tokens:type_name -> splits.v1.Token
+	13, // 15: splits.v1.Head.totals:type_name -> splits.v1.Totals
+	15, // 16: splits.v1.Head.members:type_name -> splits.v1.Members
+	17, // 17: splits.v1.Head.relations:type_name -> splits.v1.Relations
+	19, // 18: splits.v1.Head.activity:type_name -> splits.v1.Activity
+	0,  // 19: splits.v1.Account.type:type_name -> splits.v1.AccountType
+	1,  // 20: splits.v1.Account.parent:type_name -> splits.v1.ParentKind
+	14, // 21: splits.v1.Totals.rows:type_name -> splits.v1.Total
+	16, // 22: splits.v1.Members.rows:type_name -> splits.v1.Member
+	0,  // 23: splits.v1.Member.type:type_name -> splits.v1.AccountType
+	8,  // 24: splits.v1.Member.earned:type_name -> splits.v1.TokenAmount
+	18, // 25: splits.v1.Relations.rows:type_name -> splits.v1.Relation
+	0,  // 26: splits.v1.Relation.contract_type:type_name -> splits.v1.AccountType
+	1,  // 27: splits.v1.Relation.parent:type_name -> splits.v1.ParentKind
+	4,  // 28: splits.v1.Relation.role:type_name -> splits.v1.Role
+	10, // 29: splits.v1.Activity.lines:type_name -> splits.v1.Line
+	2,  // 30: splits.v1.Split.direction:type_name -> splits.v1.Direction
+	0,  // 31: splits.v1.Tranche.recipient_type:type_name -> splits.v1.AccountType
+	22, // 32: splits.v1.Waterfall.tranches:type_name -> splits.v1.Tranche
+	0,  // 33: splits.v1.Vesting.beneficiary_type:type_name -> splits.v1.AccountType
+	24, // 34: splits.v1.Vesting.streams:type_name -> splits.v1.VestingStream
+	8,  // 35: splits.v1.SwapTotal.outputs:type_name -> splits.v1.TokenAmount
+	26, // 36: splits.v1.Swapper.overrides:type_name -> splits.v1.PairOverride
+	27, // 37: splits.v1.Swapper.swap_totals:type_name -> splits.v1.SwapTotal
+	0,  // 38: splits.v1.PassThroughWallet.pass_through_account_type:type_name -> splits.v1.AccountType
+	27, // 39: splits.v1.PassThroughWallet.swap_totals:type_name -> splits.v1.SwapTotal
+	30, // 40: splits.v1.OraclePair.feeds:type_name -> splits.v1.ChainlinkFeed
+	3,  // 41: splits.v1.Oracle.kind:type_name -> splits.v1.OracleKind
+	31, // 42: splits.v1.Oracle.pairs:type_name -> splits.v1.OraclePair
+	7,  // 43: splits.v1.ActivityChunk.tokens:type_name -> splits.v1.Token
+	10, // 44: splits.v1.ActivityChunk.lines:type_name -> splits.v1.Line
+	47, // 45: splits.v1.ActivityIndex.chunks:type_name -> splits.v1.ActivityIndex.Entry
+	7,  // 46: splits.v1.MembersPage.tokens:type_name -> splits.v1.Token
+	16, // 47: splits.v1.MembersPage.rows:type_name -> splits.v1.Member
+	18, // 48: splits.v1.RelationsChunk.rows:type_name -> splits.v1.Relation
+	7,  // 49: splits.v1.TotalsPage.tokens:type_name -> splits.v1.Token
+	14, // 50: splits.v1.TotalsPage.rows:type_name -> splits.v1.Total
+	7,  // 51: splits.v1.Detail.tokens:type_name -> splits.v1.Token
+	39, // 52: splits.v1.Detail.distribution:type_name -> splits.v1.Distribution
+	40, // 53: splits.v1.Detail.split_change:type_name -> splits.v1.SplitChange
+	41, // 54: splits.v1.Detail.amounts:type_name -> splits.v1.Amounts
+	42, // 55: splits.v1.Detail.calls:type_name -> splits.v1.Calls
+	43, // 56: splits.v1.Detail.swaps:type_name -> splits.v1.Swaps
+	48, // 57: splits.v1.Distribution.payments:type_name -> splits.v1.Distribution.Payment
+	49, // 58: splits.v1.SplitChange.added:type_name -> splits.v1.SplitChange.Entry
+	49, // 59: splits.v1.SplitChange.removed:type_name -> splits.v1.SplitChange.Entry
+	8,  // 60: splits.v1.Amounts.amounts:type_name -> splits.v1.TokenAmount
+	50, // 61: splits.v1.Calls.calls:type_name -> splits.v1.Calls.Call
+	51, // 62: splits.v1.Swaps.swaps:type_name -> splits.v1.Swaps.Swap
+	0,  // 63: splits.v1.FeedLine.contract_type:type_name -> splits.v1.AccountType
+	10, // 64: splits.v1.FeedLine.line:type_name -> splits.v1.Line
+	7,  // 65: splits.v1.Feed.tokens:type_name -> splits.v1.Token
+	44, // 66: splits.v1.Feed.lines:type_name -> splits.v1.FeedLine
+	7,  // 67: splits.v1.FeedChunk.tokens:type_name -> splits.v1.Token
+	44, // 68: splits.v1.FeedChunk.lines:type_name -> splits.v1.FeedLine
+	0,  // 69: splits.v1.Distribution.Payment.recipient_type:type_name -> splits.v1.AccountType
+	0,  // 70: splits.v1.SplitChange.Entry.type:type_name -> splits.v1.AccountType
+	71, // [71:71] is the sub-list for method output_type
+	71, // [71:71] is the sub-list for method input_type
+	71, // [71:71] is the sub-list for extension type_name
+	71, // [71:71] is the sub-list for extension extendee
+	0,  // [0:71] is the sub-list for field type_name
 }
 
 func init() { file_splits_v1_files_proto_init() }
@@ -4586,7 +4681,7 @@ func file_splits_v1_files_proto_init() {
 		return
 	}
 	file_splits_v1_files_proto_msgTypes[0].OneofWrappers = []any{}
-	file_splits_v1_files_proto_msgTypes[3].OneofWrappers = []any{
+	file_splits_v1_files_proto_msgTypes[4].OneofWrappers = []any{
 		(*Head_Split)(nil),
 		(*Head_LiquidSplit)(nil),
 		(*Head_Waterfall)(nil),
@@ -4595,9 +4690,9 @@ func file_splits_v1_files_proto_init() {
 		(*Head_PassThroughWallet)(nil),
 		(*Head_Oracle)(nil),
 	}
-	file_splits_v1_files_proto_msgTypes[14].OneofWrappers = []any{}
-	file_splits_v1_files_proto_msgTypes[24].OneofWrappers = []any{}
-	file_splits_v1_files_proto_msgTypes[30].OneofWrappers = []any{
+	file_splits_v1_files_proto_msgTypes[15].OneofWrappers = []any{}
+	file_splits_v1_files_proto_msgTypes[25].OneofWrappers = []any{}
+	file_splits_v1_files_proto_msgTypes[31].OneofWrappers = []any{
 		(*Detail_Distribution)(nil),
 		(*Detail_SplitChange)(nil),
 		(*Detail_Amounts)(nil),
@@ -4610,7 +4705,7 @@ func file_splits_v1_files_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_splits_v1_files_proto_rawDesc), len(file_splits_v1_files_proto_rawDesc)),
 			NumEnums:      7,
-			NumMessages:   44,
+			NumMessages:   45,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -195,7 +195,7 @@ func TestUpdateSplit(t *testing.T) {
 	line := env.storedLine(update.Event)
 	assert.Equal(t, uint32(1), line.GetCount())
 
-	detail, err := account.Detail(t.Context(), line.GetSeq())
+	detail, err := account.Detail(t.Context(), line)
 	require.NoError(t, err)
 
 	change := detail.GetSplitChange()
@@ -295,7 +295,7 @@ func TestDistribute(t *testing.T) {
 	assert.Equal(t, "1000003", amountOf(line.GetAmounts()[0].GetAmount()).String())
 	assert.Equal(t, "10000", amountOf(line.GetAmounts()[1].GetAmount()).String())
 
-	detail, err := env.account(v1Split).Detail(t.Context(), line.GetSeq())
+	detail, err := env.account(v1Split).Detail(t.Context(), line)
 	require.NoError(t, err)
 	require.Len(t, detail.GetDistribution().GetPayments(), 3)
 	assert.Equal(t, v1Alice, detail.GetDistribution().GetPayments()[0].GetRecipient())
