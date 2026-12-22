@@ -77,15 +77,24 @@ export const balancesOf = (
 ): Pick<IUser, 'withdrawn' | 'splitmainBalances' | 'warehouseBalances'> & {
   distributions: IBalance
 } => {
-  const pick = (field: keyof Omit<TokenTotal, 'token'>): IBalance =>
+  // The chain's own currency can have two totals, one under each of its
+  // addresses; they are one token for the app.
+  const pick = (
+    field: keyof Omit<TokenTotal, 'token'>,
+    held = false,
+  ): IBalance =>
     totals.reduce((acc, total) => {
-      if (total[field] !== 0n) acc[total.token] = total[field]
+      // The contracts leave one unit of a balance behind to save gas. It
+      // cannot be withdrawn and is not shown.
+      const amount =
+        held && total[field] > 0n ? total[field] - 1n : total[field]
+      if (amount !== 0n) acc[total.token] = (acc[total.token] ?? 0n) + amount
       return acc
     }, {} as IBalance)
   return {
     withdrawn: pick('withdrawn'),
-    splitmainBalances: pick('splitmainBalance'),
-    warehouseBalances: pick('warehouseBalance'),
+    splitmainBalances: pick('splitmainBalance', true),
+    warehouseBalances: pick('warehouseBalance', true),
     distributions: pick('distributed'),
   }
 }
@@ -243,6 +252,7 @@ export const accountOfHead = (
     latestActivity: Number(newest?.timestamp ?? 0),
     parentEntityType: head.account && toParentKind(head.account.parent),
     contractEarnings: {},
+    ...(head.members && { memberCount: head.members.count }),
   }
   const contract = {
     ...shared,

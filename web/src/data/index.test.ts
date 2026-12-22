@@ -335,7 +335,8 @@ test('a user: related contracts come from its own roles, older ones included', a
   const account = full.account as IUser
   assert.equal(account.type, 'user')
   assert.equal(Object.values(account.withdrawn)[0], 5n)
-  assert.equal(Object.values(account.warehouseBalances)[0], 2n)
+  // One unit of a held balance stays behind in the contract.
+  assert.equal(Object.values(account.warehouseBalances)[0], 1n)
 
   assert.equal(full.upstreamSplits?.length, 1)
   const split = full.upstreamSplits?.[0]

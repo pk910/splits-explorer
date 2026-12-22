@@ -2,7 +2,7 @@
 
 import { getAddress, toHex } from 'viem'
 
-import { ADDRESS_ZERO } from '~/constants/addresses'
+import { ADDRESS_ZERO, WAREHOUSE_NATIVE_TOKEN } from '~/constants/addresses'
 import {
   AccountType,
   ParentKind,
@@ -83,8 +83,13 @@ export class TokenTable {
     rememberTokens(chainId, this.tokens)
   }
 
+  // The chain's own currency is the zero address for the app. The
+  // warehouse has an address of its own for it; both mean the same.
   address(position: number): IAddress {
-    return this.tokens[position]?.address ?? (ADDRESS_ZERO as IAddress)
+    const address = this.tokens[position]?.address
+    return !address || address === WAREHOUSE_NATIVE_TOKEN
+      ? (ADDRESS_ZERO as IAddress)
+      : address
   }
 
   amount(entry: TokenAmount): { token: IAddress; amount: bigint } {
