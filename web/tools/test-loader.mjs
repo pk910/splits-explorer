@@ -2,11 +2,16 @@
 // written without an extension, and compiles TypeScript with the compiler
 // the project already has.
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { registerHooks } from 'node:module'
+import { createRequire, registerHooks } from 'node:module'
 import { dirname, resolve as resolvePath } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import ts from 'typescript'
+
+// A package that ships CommonJS whose exports node cannot see by name. The
+// bundler can; here each of its modules gets a wrapper that names them.
+const COMMONJS_PACKAGE = '@0xsplits/splits-sdk'
+const require = createRequire(import.meta.url)
 
 const src = resolvePath(dirname(fileURLToPath(import.meta.url)), '../src')
 
@@ -28,9 +33,16 @@ const compilerOptions = {
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (
+      specifier.startsWith(COMMONJS_PACKAGE) &&
+      !context.conditions.includes('require')
+    )
+      return { url: `commonjs:${specifier}`, shortCircuit: true }
     const path = specifier.startsWith('~/')
       ? resolvePath(src, specifier.slice(2))
-      : specifier.startsWith('.') && context.parentURL?.startsWith('file:')
+      : specifier.startsWith('.') &&
+          context.parentURL?.startsWith('file:') &&
+          !context.parentURL.includes('/node_modules/')
         ? resolvePath(dirname(fileURLToPath(context.parentURL)), specifier)
         : undefined
     const file = path && withExtension(path)
@@ -38,6 +50,18 @@ registerHooks({
   },
 
   load(url, context, nextLoad) {
+    if (url.startsWith('commonjs:')) {
+      const specifier = url.slice('commonjs:'.length)
+      const names = Object.keys(require(specifier)).filter((name) =>
+        /^[A-Za-z_$][\w$]*$/.test(name),
+      )
+      const source = [
+        `import { createRequire } from 'node:module'`,
+        `const all = createRequire(${JSON.stringify(import.meta.url)})(${JSON.stringify(specifier)})`,
+        ...names.map((name) => `export const ${name} = all.${name}`),
+      ].join('\n')
+      return { format: 'module', shortCircuit: true, source }
+    }
     if (/\.(ts|tsx|mts)$/.test(url) && !url.includes('/node_modules/')) {
       const fileName = fileURLToPath(url)
       const { outputText } = ts.transpileModule(

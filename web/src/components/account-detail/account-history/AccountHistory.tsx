@@ -64,9 +64,11 @@ import { KnownAccountTypesContext } from '~/components/knownAccountTypes'
 import Button from '~/components/ui/button'
 import { summaryNeedsDetail } from '~/data/events'
 import { forEachLimited } from '~/data/pool'
+import { eventKey } from '~/data/tail'
 import { ActivityLine } from '~/data/types'
 import { useAppSelector } from '~/hooks/redux'
 import { useAccountActivity } from '~/hooks/useAccountActivity'
+import { useActivityTail } from '~/hooks/useActivityTail'
 import { useOnScreen } from '~/hooks/useOnScreen'
 import { usePagedList } from '~/hooks/usePagedList'
 import useParseTokens from '~/hooks/useParseTokens'
@@ -113,6 +115,22 @@ const AccountHistory = ({ account }: { account: IAccount }): JSX.Element => {
     view?.activity,
   )
   const loadDetail = view?.loadDetail
+
+  // What happened after the newest block of the stored data, above it.
+  const indexedEvents = useMemo(
+    () => (view ? rows.map((line) => line.event) : undefined),
+    [rows, view],
+  )
+  const tailEvents = useActivityTail(account, indexedEvents)
+  const tailLines = useMemo(
+    () =>
+      tailEvents.map((event, index): ActivityLine => ({
+        seq: -1 - index,
+        event,
+        hasDetail: false,
+      })),
+    [tailEvents],
+  )
 
   // The page opens with the newest FIRST_LINES events. The address's own
   // file holds fewer for an address with a long history; the rest of them
@@ -194,10 +212,18 @@ const AccountHistory = ({ account }: { account: IAccount }): JSX.Element => {
       <div className="space-y-3.5">
         {view && loadDetail ? (
           <>
+            {tailLines.map((line, index) => (
+              <HistoryLine
+                key={`history-item-${eventKey(line.event)}`}
+                index={index}
+                line={line}
+                loadDetail={loadDetail}
+              />
+            ))}
             {rows.map((line, index) => (
               <HistoryLine
                 key={`history-item-${line.seq}`}
-                index={index}
+                index={tailLines.length + index}
                 line={line}
                 loadDetail={loadDetail}
               />

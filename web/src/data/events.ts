@@ -65,7 +65,7 @@ const accountTypesOf = (
 
 // The warehouse keeps the chain's own currency under an address of its
 // own; the app shows it as the currency.
-const unwrap = (token: IAddress): IAddress =>
+export const unwrap = (token: IAddress): IAddress =>
   token.toLowerCase() === WAREHOUSE_NATIVE_TOKEN.toLowerCase()
     ? (ADDRESS_ZERO as IAddress)
     : token

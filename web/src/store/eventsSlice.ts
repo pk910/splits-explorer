@@ -22,6 +22,13 @@ export const eventsSlice = createSlice({
 
       state.processed[event.transactionHash + event.logIndex] = true
     },
+    // Events whose effect is no longer in the data: the account they
+    // changed has been read again since.
+    forgetEvents: (state, action: PayloadAction<string[]>) => {
+      action.payload.forEach((key) => {
+        delete state.processed[key]
+      })
+    },
   },
 })
 

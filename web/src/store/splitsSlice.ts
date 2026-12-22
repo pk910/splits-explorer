@@ -177,6 +177,9 @@ type AccountsState = {
   tooManyBalancesByAddress: Multichain<Dictionary<boolean>>
   accountsByAddress: AccountDictByChain
   accountEventsByAddress: AccountEventDictByChain
+  // How many times each account has been read. A newer read replaces what
+  // was changed in the account since the one before.
+  loadCountByAddress: Multichain<Dictionary<number>>
 
   connectedAccount: {
     wallet: IBalance
@@ -205,6 +208,7 @@ const initialState: SplitsState = {
     tooManyBalancesByAddress: {},
     accountsByAddress: {},
     accountEventsByAddress: {},
+    loadCountByAddress: {},
     connectedAccount: {
       wallet: {},
     },
@@ -1426,6 +1430,11 @@ export const splitsSlice = createSlice({
 
         state.accounts.accountsByAddress[chainId] =
           state.accounts.accountsByAddress[chainId] ?? {}
+
+        state.accounts.loadCountByAddress[chainId] =
+          state.accounts.loadCountByAddress[chainId] ?? {}
+        state.accounts.loadCountByAddress[chainId][address] =
+          (state.accounts.loadCountByAddress[chainId][address] ?? 0) + 1
       })
 
       const { allLoadedModules } = action.payload
@@ -1806,6 +1815,12 @@ export const selectAccountMultichain = createSelector(
     ).filter((account) => isTestnet(account.chainId) === testnetMode)
   },
 )
+
+export const selectAccountLoadCount = (
+  state: RootState,
+  address: IAddress,
+  chainId: SupportedChainId,
+): number => state.splits.accounts.loadCountByAddress[chainId]?.[address] ?? 0
 
 export const selectAccountEvents = (
   state: RootState,

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { SupportedChainId } from '~/constants/chains'
 import { loadAccountView, loadFeed, loadLineDetail } from '~/data'
@@ -6,6 +6,9 @@ import { summaryNeedsDetail } from '~/data/events'
 import { MergedPager } from '~/data/merge'
 import { PagedSource } from '~/data/paging'
 import { ActivityLine, FeedLine } from '~/data/types'
+import { useAppSelector } from '~/hooks/redux'
+import { useActivityTail } from '~/hooks/useActivityTail'
+import { selectWeb3ConnectedChain } from '~/store/splitsSlice'
 import { IAccount, IAccountEvent, IAccountType } from '~/types'
 import { captureException } from '~/utils/errors'
 
@@ -145,7 +148,26 @@ const useAccountEvents = (
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  return { events, hasMore, isInitialLoading, fetchNextPage }
+  // The activity of the connected wallet also gets what happened on the
+  // wallet's chain after the newest block of the stored data.
+  const connectedChain = useAppSelector(selectWeb3ConnectedChain)
+  const tailAccount = useMemo(
+    () =>
+      initialFilters.current.accountFilters?.find(
+        ({ chainId }) => chainId === connectedChain?.id,
+      ),
+    [connectedChain],
+  )
+  const tailEvents = useActivityTail(
+    skip ? undefined : tailAccount,
+    isInitialLoading ? undefined : events,
+  )
+  const shown = useMemo(
+    () => (tailEvents.length > 0 ? [...tailEvents, ...events] : events),
+    [events, tailEvents],
+  )
+
+  return { events: shown, hasMore, isInitialLoading, fetchNextPage }
 }
 
 export default useAccountEvents

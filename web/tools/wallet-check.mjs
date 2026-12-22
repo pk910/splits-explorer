@@ -196,6 +196,11 @@ const activity = text.includes('There are no activity events')
     ? 'shows events'
     : 'activity section not found'
 
+// How the activity list starts, to see what its newest lines are.
+const newestActivity = (text.split(/\bActivity\b/)[1] ?? '')
+  .trim()
+  .slice(0, 260)
+
 // The first line of the box: a USD amount or a number of tokens.
 const balanceLine = protocolBalance.split(/ (?=Available|No balances)/)[0]
 const isBalanceShown = /\$\s?[\d,.]+|\d+ tokens?/.test(balanceLine)
@@ -216,6 +221,7 @@ const report = {
   answered429: Object.fromEntries(sorted(statuses)),
   rpcMethods: Object.fromEntries(sorted(methods)),
   activity,
+  newestActivity,
   consoleErrors: [...new Set(consoleErrors)].slice(0, 10),
 }
 
@@ -224,6 +230,7 @@ if (options.json) {
 } else {
   console.log(`wallet connected: ${connected}, watched ${options.seconds} s`)
   console.log(`activity feed: ${activity}`)
+  console.log(`  newest: ${newestActivity}`)
   console.log(
     `Protocol Balance box: ${isBalanceShown ? 'ok' : 'EMPTY'}: "${protocolBalance}"`,
   )
