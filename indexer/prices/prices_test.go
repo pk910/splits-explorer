@@ -69,18 +69,56 @@ type services struct {
 	// "platform/0xaddress"; a DefiLlama answer is price and confidence.
 	defiLlama map[string][2]float64
 	coinGecko map[string]float64
-	// down makes DefiLlama fail; refuse makes CoinGecko turn requests away.
+	// dexScreener holds the pools by "chain/0xaddress".
+	dexScreener map[string]testPool
+	// down makes DefiLlama and DexScreener fail; refuse makes CoinGecko
+	// turn requests away.
 	down, refuse bool
 	// asked counts the requests per token at CoinGecko.
 	asked map[string]int
 
-	llama, gecko *httptest.Server
+	llama, dex, gecko *httptest.Server
+}
+
+// testPool is a pool as DexScreener describes it.
+type testPool struct {
+	price     string
+	liquidity float64
+	quote     string
 }
 
 func newServices(t *testing.T) *services {
 	t.Helper()
 
-	s := &services{defiLlama: map[string][2]float64{}, coinGecko: map[string]float64{}, asked: map[string]int{}}
+	s := &services{
+		defiLlama: map[string][2]float64{}, dexScreener: map[string]testPool{},
+		coinGecko: map[string]float64{}, asked: map[string]int{},
+	}
+
+	s.dex = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+
+		if s.down {
+			w.WriteHeader(http.StatusBadGateway)
+
+			return
+		}
+
+		chain, addresses, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
+		parts := make([]string, 0, 4)
+
+		for _, address := range strings.Split(addresses, ",") {
+			if found, ok := s.dexScreener[chain+"/"+address]; ok {
+				parts = append(parts, fmt.Sprintf(
+					`{"baseToken":{"address":%q},"quoteToken":{"address":%q},"priceUsd":%q,"liquidity":{"usd":%g}}`,
+					address, found.quote, found.price, found.liquidity))
+			}
+		}
+
+		_, _ = fmt.Fprintf(w, `[%s]`, strings.Join(parts, ","))
+	}))
+	t.Cleanup(s.dex.Close)
 
 	s.llama = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
@@ -133,8 +171,10 @@ func newServices(t *testing.T) *services {
 
 func (s *services) config() Config {
 	return Config{
-		Enabled: true, CoinGecko: true, RoundInterval: 40 * time.Second, DemoteAfter: 120 * time.Second,
-		CoinGeckoPerMinute: 12, DefiLlamaURL: s.llama.URL, CoinGeckoURL: s.gecko.URL,
+		Enabled: true, DexScreener: true, CoinGecko: true,
+		RoundInterval: 40 * time.Second, DemoteAfter: 120 * time.Second,
+		CoinGeckoPerMinute: 12, DexScreenerPerMinute: 60,
+		DefiLlamaURL: s.llama.URL, DexScreenerURL: s.dex.URL, CoinGeckoURL: s.gecko.URL,
 	}
 }
 
@@ -189,29 +229,46 @@ func TestPricesOfAChain(t *testing.T) {
 	st, err := store.NewFS(t.TempDir())
 	require.NoError(t, err)
 
-	// Token 1 is priced by DefiLlama, 2 only by CoinGecko, 3 by neither,
-	// and DefiLlama doubts its price of 4.
-	seedTokens(t, st, 1, 3, 2, 1, 4)
+	// Token 1 is priced by DefiLlama, 2 only by CoinGecko, 3 by none, and
+	// DefiLlama doubts its price of 4. Token 5 has a pool against token 1,
+	// token 6 a pool that is too small, token 7 a large pool against a
+	// token nobody prices, and token 8 one against a token that is not in
+	// the registry but that DefiLlama prices.
+	seedTokens(t, st, 1, 3, 2, 1, 4, 5, 6, 7, 8)
 	seedTokens(t, st, 11155111, 1)
 
 	services := newServices(t)
 	services.defiLlama["ethereum:"+hexOf(1)] = [2]float64{1.5, 0.99}
 	services.defiLlama["ethereum:"+hexOf(4)] = [2]float64{7, 0.5}
 	services.defiLlama["ethereum:"+hexOf(0)] = [2]float64{3000, 0.99}
+	services.defiLlama["ethereum:"+hexOf(99)] = [2]float64{2000, 0.99}
 	services.coinGecko["ethereum/"+hexOf(2)] = 0.25
+	services.coinGecko["ethereum/"+hexOf(5)] = 55
+	services.dexScreener["ethereum/"+hexOf(5)] = testPool{price: "0.5", liquidity: 30000, quote: hexOf(1)}
+	services.dexScreener["ethereum/"+hexOf(6)] = testPool{price: "6", liquidity: 24999, quote: hexOf(1)}
+	services.dexScreener["ethereum/"+hexOf(7)] = testPool{price: "7", liquidity: 9e6, quote: hexOf(3)}
+	services.dexScreener["ethereum/"+hexOf(8)] = testPool{price: "8", liquidity: 9e6, quote: hexOf(99)}
 
 	svc, err := New(quiet(), services.config(), st, mainnet())
 	require.NoError(t, err)
 	require.Len(t, svc.chains, 1, "a testnet has no prices")
 
-	run(t, fast(svc), 400*time.Millisecond)
+	run(t, fast(svc), 600*time.Millisecond)
 
 	stored := readPrices(t, st, files.PricesKey(1))
 	assert.Zero(t, stored.GetPageBits())
 	assert.NotZero(t, stored.GetTime())
-	require.Len(t, stored.GetPrices(), 3)
+	require.Len(t, stored.GetPrices(), 5)
 
 	native, first, second := stored.GetPrices()[0], stored.GetPrices()[1], stored.GetPrices()[2]
+
+	// The pool's price, not CoinGecko's: the service asked first decides.
+	pooled, viaReference := stored.GetPrices()[3], stored.GetPrices()[4]
+	assert.Equal(t, addr(5), pooled.GetToken())
+	assert.InDelta(t, 0.5, pooled.GetUsd(), 0)
+	assert.Equal(t, splitspb.PriceSource_PRICE_SOURCE_DEXSCREENER, pooled.GetSource())
+	assert.Equal(t, addr(8), viaReference.GetToken(), "the other side of its pool is priced, though no token of the registry")
+	assert.InDelta(t, 8, viaReference.GetUsd(), 0)
 	assert.Equal(t, addr(0), native.GetToken(), "the native token is the zero address, and first in order")
 	assert.InDelta(t, 3000, native.GetUsd(), 0)
 	assert.Equal(t, addr(1), first.GetToken())
@@ -229,14 +286,19 @@ func TestPricesOfAChain(t *testing.T) {
 	services.set(func() {
 		assert.Equal(t, 1, services.asked["ethereum/"+hexOf(3)])
 		assert.Equal(t, 1, services.asked["ethereum/"+hexOf(4)])
+		assert.Equal(t, 1, services.asked["ethereum/"+hexOf(6)], "a pool below the floor is no price")
+		assert.Equal(t, 1, services.asked["ethereum/"+hexOf(7)], "nor is one against a token without a price")
+		assert.Zero(t, services.asked["ethereum/"+hexOf(5)], "DexScreener prices it")
+		assert.Zero(t, services.asked["ethereum/"+hexOf(99)], "a reference is asked about at DefiLlama only")
 		assert.Zero(t, services.asked["ethereum/"+hexOf(1)], "DefiLlama prices it")
 		assert.Zero(t, services.asked["ethereum/"+hexOf(0)])
 		assert.Greater(t, services.asked["ethereum/"+hexOf(2)], 1, "refreshed every round")
 	})
 
 	stats := svc.Stats()
-	assert.Equal(t, []ChainStats{{Name: "mainnet", Priced: 3, Unpriced: 2, CoinGeckoOnly: 1}}, stats.Chains)
-	assert.Equal(t, uint64(3), stats.Promoted)
+	assert.Equal(t, []ChainStats{{Name: "mainnet", DefiLlama: 2, DexScreener: 2, CoinGecko: 1, Unpriced: 4}},
+		stats.Chains)
+	assert.Equal(t, uint64(6), stats.Promoted, "five tokens and the reference")
 	assert.Zero(t, stats.Demoted)
 
 	// What is known survives the process: nothing is promoted again.
@@ -251,7 +313,8 @@ func TestPricesOfAChain(t *testing.T) {
 	assert.Zero(t, again.Stats().Demoted)
 	assert.NotZero(t, again.Stats().DefiLlamaFailures)
 	assert.NotZero(t, again.Stats().CoinGeckoFailures)
-	require.Len(t, readPrices(t, st, files.PricesKey(1)).GetPrices(), 3)
+	assert.NotZero(t, again.Stats().DexScreenerFailures)
+	require.Len(t, readPrices(t, st, files.PricesKey(1)).GetPrices(), 5)
 
 	// A source that answers without the price, round after round, takes the
 	// price away.
@@ -265,10 +328,15 @@ func TestPricesOfAChain(t *testing.T) {
 
 	run(t, fast(third), 500*time.Millisecond)
 
+	// Token 5 loses the price of its pool with it, the other side having
+	// none any more, and goes on to the next service.
 	left := readPrices(t, st, files.PricesKey(1)).GetPrices()
-	require.Len(t, left, 2)
+	require.Len(t, left, 4)
 	assert.Equal(t, addr(2), left[1].GetToken())
-	assert.Equal(t, uint64(1), third.Stats().Demoted)
+	assert.Equal(t, addr(5), left[2].GetToken())
+	assert.Equal(t, splitspb.PriceSource_PRICE_SOURCE_COINGECKO, left[2].GetSource())
+	assert.Equal(t, addr(8), left[3].GetToken())
+	assert.Equal(t, uint64(2), third.Stats().Demoted)
 }
 
 // With CoinGecko switched off it is not asked, and a price it gave earlier
@@ -293,6 +361,7 @@ func TestCoinGeckoSwitchedOff(t *testing.T) {
 
 	cfg := services.config()
 	cfg.CoinGecko = false
+	cfg.DexScreener = false
 
 	one, err := New(quiet(), cfg, st, mainnet())
 	require.NoError(t, err)
@@ -371,6 +440,13 @@ func TestConfig(t *testing.T) {
 	assert.False(t, cfg.Enabled, "the loop is off unless asked for")
 	assert.Equal(t, 5*time.Minute, cfg.RoundInterval)
 	assert.Equal(t, uint32(12), cfg.misses())
+	assert.False(t, cfg.DexScreener)
+	assert.False(t, cfg.CoinGecko)
+
+	chains := dexScreenerBatches([]token{{chain: 1, address: "a"}, {chain: 10, address: "b"}, {chain: 1, address: "c"}})
+	require.Len(t, chains, 2, "a request asks about one chain")
+	assert.Len(t, chains[0], 2)
+	assert.Len(t, dexScreenerBatches(make([]token, 61)), 3)
 
 	cfg.DemoteAfter = time.Minute
 	require.Error(t, cfg.Validate())

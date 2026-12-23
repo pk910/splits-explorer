@@ -52,6 +52,11 @@ message PriceState {
     uint64 asked_coingecko = 7;
     // Rounds in a row in which the source of the price returned none.
     uint32 misses = 8;
+    uint64 asked_dexscreener = 9;
+    // The token is not in the chain's registry: it is the other side of a
+    // pool a price was read from, and is priced only to judge such pools.
+    // It is in no file of prices.
+    bool reference = 10;
   }
 
   repeated Token tokens = 1;

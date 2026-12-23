@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -19,6 +20,11 @@ var (
 	defiLlamaChains = map[uint64]string{
 		1: "ethereum", 10: "optimism", 56: "bsc", 100: "xdai", 137: "polygon",
 		8453: "base", 42161: "arbitrum", 7777777: "zora",
+	}
+	// DexScreener returned nothing for the wrapped native tokens of Gnosis
+	// and Zora under any name tried, so those two are not asked there.
+	dexScreenerChains = map[uint64]string{
+		1: "ethereum", 10: "optimism", 56: "bsc", 137: "polygon", 8453: "base", 42161: "arbitrum",
 	}
 	coinGeckoChains = map[uint64]string{
 		1: "ethereum", 10: "optimistic-ethereum", 56: "binance-smart-chain", 100: "xdai",
@@ -39,6 +45,9 @@ const (
 	minConfidence = 0.9
 	// maxURL bounds a request to DefiLlama; about a hundred tokens fit.
 	maxURL = 6000
+	// dexScreenerBatch is the number of tokens DexScreener takes in one
+	// request; asked about more, it answers with nothing.
+	dexScreenerBatch = 30
 	// maxAnswer bounds what is read of an answer.
 	maxAnswer = 4 << 20
 
@@ -60,16 +69,18 @@ func (t token) hex() string { return "0x" + hex.EncodeToString([]byte(t.address)
 
 // sources talks to the two services.
 type sources struct {
-	client    *http.Client
-	defiLlama string
-	coinGecko string
+	client      *http.Client
+	defiLlama   string
+	dexScreener string
+	coinGecko   string
 }
 
 func newSources(cfg Config) *sources {
 	return &sources{
-		client:    &http.Client{Timeout: requestTimeout},
-		defiLlama: strings.TrimSuffix(cfg.DefiLlamaURL, "/"),
-		coinGecko: strings.TrimSuffix(cfg.CoinGeckoURL, "/"),
+		client:      &http.Client{Timeout: requestTimeout},
+		defiLlama:   strings.TrimSuffix(cfg.DefiLlamaURL, "/"),
+		dexScreener: strings.TrimSuffix(cfg.DexScreenerURL, "/"),
+		coinGecko:   strings.TrimSuffix(cfg.CoinGeckoURL, "/"),
 	}
 }
 
@@ -166,6 +177,92 @@ func (s *sources) askDefiLlama(ctx context.Context, tokens []token) (map[token]f
 		}
 
 		out[t] = coin.Price
+	}
+
+	return out, nil
+}
+
+// pool is what DexScreener says of the pool it knows a token by.
+type pool struct {
+	price     float64
+	liquidity float64
+	// quote is the address of the token the pool trades against.
+	quote string
+}
+
+// dexScreenerBatches splits tokens into the requests that ask about them:
+// tokens of one chain, a batch at a time, in the order given.
+func dexScreenerBatches(tokens []token) [][]token {
+	out := make([][]token, 0, len(tokens)/dexScreenerBatch+1)
+	open := make(map[uint64]int, 8)
+
+	for _, t := range tokens {
+		at, ok := open[t.chain]
+		if !ok || len(out[at]) == dexScreenerBatch {
+			at = len(out)
+			open[t.chain] = at
+			out = append(out, make([]token, 0, dexScreenerBatch))
+		}
+
+		out[at] = append(out[at], t)
+	}
+
+	return out
+}
+
+// askDexScreener returns, for those of the tokens of one chain that
+// DexScreener knows a pool of, the pool with the most liquidity among those
+// it returns.
+func (s *sources) askDexScreener(ctx context.Context, tokens []token) (map[token]pool, error) {
+	addresses := make([]string, 0, len(tokens))
+	byAddress := make(map[string]token, len(tokens))
+
+	for _, t := range tokens {
+		addresses = append(addresses, t.hex())
+		byAddress[t.hex()] = t
+	}
+
+	var answer []struct {
+		BaseToken struct {
+			Address string `json:"address"`
+		} `json:"baseToken"`
+		QuoteToken struct {
+			Address string `json:"address"`
+		} `json:"quoteToken"`
+		PriceUSD  string `json:"priceUsd"`
+		Liquidity struct {
+			USD float64 `json:"usd"`
+		} `json:"liquidity"`
+	}
+
+	url := s.dexScreener + "/" + dexScreenerChains[tokens[0].chain] + "/" + strings.Join(addresses, ",")
+	if err := s.get(ctx, url, &answer); err != nil {
+		return nil, err
+	}
+
+	out := make(map[token]pool, len(answer))
+
+	for _, pair := range answer {
+		t, ok := byAddress[strings.ToLower(pair.BaseToken.Address)]
+		if !ok {
+			continue
+		}
+
+		price, err := strconv.ParseFloat(pair.PriceUSD, 64)
+		if err != nil || !usable(price) {
+			continue
+		}
+
+		quote, err := hex.DecodeString(strings.TrimPrefix(strings.ToLower(pair.QuoteToken.Address), "0x"))
+		if err != nil || len(quote) != len(t.address) {
+			continue
+		}
+
+		if best, ok := out[t]; ok && best.liquidity >= pair.Liquidity.USD {
+			continue
+		}
+
+		out[t] = pool{price: price, liquidity: pair.Liquidity.USD, quote: string(quote)}
 	}
 
 	return out, nil

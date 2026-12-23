@@ -59,10 +59,13 @@ writeConcurrency: 32
 # those who use them before switching it on.
 prices:
   enabled: false
-  # The two services. A service that is off is asked nothing, and a price it
-  # gave earlier leaves the files with the next round. CoinGecko is off
-  # unless switched on here: read its API terms first (README).
+  # The three services. A token is asked about at them in this order, at the
+  # next only when the one before has no price for it. A service that is off
+  # is asked nothing, and a price it gave earlier leaves the files with the
+  # next round. DexScreener and CoinGecko are off unless switched on here:
+  # read their API terms first (README).
   defiLlama: true
+  dexScreener: false
   coinGecko: false
   # Every token that has a price is asked about once per round at DefiLlama,
   # about a hundred tokens per request, the requests spread over the round.
@@ -72,7 +75,15 @@ prices:
   demoteAfter: 1h
   # How often a token without a price is asked about again.
   unpricedDefiLlamaInterval: 24h
+  unpricedDexScreenerInterval: 24h
   unpricedCoinGeckoInterval: 168h
+  # DexScreener takes thirty tokens of one chain per request. What does not
+  # fit a round at this pace waits for the next. Only with dexScreener: true.
+  dexScreenerPerMinute: 30
+  # The least a pool must hold, in US dollars, for its price to count; the
+  # pool must also trade the token against one that DefiLlama or CoinGecko
+  # prices. Anyone can open a pool for a made-up token.
+  dexScreenerMinLiquidity: 25000
   # CoinGecko takes one token per request without a key. Only with
   # coinGecko: true.
   coinGeckoPerMinute: 8

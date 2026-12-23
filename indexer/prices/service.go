@@ -66,10 +66,11 @@ type Service struct {
 }
 
 type counters struct {
-	defiLlamaRequests, defiLlamaFailures atomic.Uint64
-	coinGeckoRequests, coinGeckoFailures atomic.Uint64
-	promoted, demoted                    atomic.Uint64
-	filesWritten                         atomic.Uint64
+	defiLlamaRequests, defiLlamaFailures     atomic.Uint64
+	dexScreenerRequests, dexScreenerFailures atomic.Uint64
+	coinGeckoRequests, coinGeckoFailures     atomic.Uint64
+	promoted, demoted                        atomic.Uint64
+	filesWritten                             atomic.Uint64
 }
 
 // New returns the price loop for those of the chains that can have prices.
@@ -112,7 +113,7 @@ func (s *Service) Run(ctx context.Context) {
 
 	s.log.WithFields(logrus.Fields{
 		"chains": len(s.chains), "round": s.cfg.RoundInterval.String(),
-		"defiLlama": s.cfg.defiLlama(), "coinGecko": s.cfg.CoinGecko,
+		"defiLlama": s.cfg.defiLlama(), "dexScreener": s.cfg.DexScreener, "coinGecko": s.cfg.CoinGecko,
 	}).Info("keeping token prices")
 
 	done := make(chan struct{})
@@ -164,8 +165,9 @@ func sleep(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// round reads the token registries, asks DefiLlama about every token that
-// is due, the requests spread over the round, and writes the files.
+// round reads the token registries, asks the two batch services about
+// every token that is due, each with its requests spread over the round,
+// and writes the files.
 func (s *Service) round(ctx context.Context) {
 	started := s.now()
 	problems := make([]string, 0, 4)
@@ -178,51 +180,64 @@ func (s *Service) round(ctx context.Context) {
 
 	s.dropSwitchedOff()
 
-	var batches [][]token
-	if s.cfg.defiLlama() {
-		batches = defiLlamaBatches(s.dueAtDefiLlama(started), s.src.defiLlama)
+	var (
+		group    sync.WaitGroup
+		mu       sync.Mutex
+		requests int
+		failures int
+	)
+
+	// note keeps the first failure of a service for the round's one line.
+	note := func(service string, asked, failed int, first error) {
+		mu.Lock()
+		defer mu.Unlock()
+
+		requests += asked
+		failures += failed
+
+		if first != nil {
+			problems = append(problems, fmt.Sprintf("%s: %d of %d requests failed, the first: %v",
+				service, failed, asked, first))
+		}
 	}
 
-	gap := s.cfg.RoundInterval / time.Duration(len(batches)+1)
-	failures := 0
+	if s.cfg.defiLlama() {
+		group.Add(1)
 
-	for i, batch := range batches {
-		if !s.wait(ctx, started.Add(time.Duration(i)*gap).Sub(s.now())) {
-			return
-		}
+		go func() {
+			defer group.Done()
 
-		s.counted.defiLlamaRequests.Add(1)
+			batches := defiLlamaBatches(s.dueAtDefiLlama(started), s.src.defiLlama)
+			failed, first := s.spread(ctx, started, batches, 0, &s.counted.defiLlamaRequests,
+				&s.counted.defiLlamaFailures, s.askDefiLlama)
+			note("DefiLlama", len(batches), failed, first)
+		}()
+	}
 
-		found, err := s.src.askDefiLlama(ctx, batch)
-		if err != nil {
-			if ctx.Err() != nil {
-				return
+	if s.cfg.DexScreener {
+		group.Add(1)
+
+		go func() {
+			defer group.Done()
+
+			pace := time.Duration(float64(time.Minute) / s.cfg.DexScreenerPerMinute)
+			batches := dexScreenerBatches(s.dueAtDexScreener(started))
+
+			// What does not fit the round at the pace waits for the next.
+			if most := int(s.cfg.RoundInterval / pace); len(batches) > most {
+				batches = batches[:most]
 			}
 
-			s.counted.defiLlamaFailures.Add(1)
-			failures++
+			failed, first := s.spread(ctx, started, batches, pace, &s.counted.dexScreenerRequests,
+				&s.counted.dexScreenerFailures, s.askDexScreener)
+			note("DexScreener", len(batches), failed, first)
+		}()
+	}
 
-			if failures == 1 {
-				problems = append(problems, fmt.Sprintf("DefiLlama: %v", err))
-			}
+	group.Wait()
 
-			continue
-		}
-
-		s.mu.Lock()
-		at := uint64(s.now().Unix())
-
-		for _, t := range batch {
-			entry := s.state[t.chain][t.address]
-			entry.AskedDefillama = at
-
-			if price, ok := found[t]; ok {
-				s.priced(entry, price, at, splitspb.PriceSource_PRICE_SOURCE_DEFILLAMA)
-			} else if entry.GetPriced() && entry.GetSource() == splitspb.PriceSource_PRICE_SOURCE_DEFILLAMA {
-				s.missed(entry)
-			}
-		}
-		s.mu.Unlock()
+	if ctx.Err() != nil {
+		return
 	}
 
 	writeCtx, cancel := context.WithTimeout(ctx, writeTimeout)
@@ -239,7 +254,7 @@ func (s *Service) round(ctx context.Context) {
 	}
 
 	fields := logrus.Fields{
-		"requests": len(batches), "failed": failures, "took": s.now().Sub(started).Round(time.Second).String(),
+		"requests": requests, "failed": failures, "took": s.now().Sub(started).Round(time.Second).String(),
 	}
 
 	if len(problems) > 0 && ctx.Err() == nil {
@@ -249,6 +264,119 @@ func (s *Service) round(ctx context.Context) {
 	}
 
 	s.log.WithFields(fields).Debug("round of prices")
+}
+
+// spread sends the requests of a round to one service, evenly over the
+// round and no faster than pace, and returns how many failed and the first
+// failure.
+func (s *Service) spread(
+	ctx context.Context,
+	started time.Time,
+	batches [][]token,
+	pace time.Duration,
+	requests, failures *atomic.Uint64,
+	ask func(ctx context.Context, batch []token) error,
+) (failed int, first error) {
+	gap := max(s.cfg.RoundInterval/time.Duration(len(batches)+1), pace)
+
+	for i, batch := range batches {
+		if !s.wait(ctx, started.Add(time.Duration(i)*gap).Sub(s.now())) {
+			return failed, first
+		}
+
+		requests.Add(1)
+
+		if err := ask(ctx, batch); err != nil {
+			if ctx.Err() != nil {
+				return failed, first
+			}
+
+			failures.Add(1)
+			failed++
+
+			if first == nil {
+				first = err
+			}
+		}
+	}
+
+	return failed, first
+}
+
+// askDefiLlama asks DefiLlama about a batch and notes what it says.
+func (s *Service) askDefiLlama(ctx context.Context, batch []token) error {
+	found, err := s.src.askDefiLlama(ctx, batch)
+	if err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	at := uint64(s.now().Unix())
+
+	for _, t := range batch {
+		entry := s.state[t.chain][t.address]
+		entry.AskedDefillama = at
+
+		if price, ok := found[t]; ok {
+			s.priced(entry, price, at, splitspb.PriceSource_PRICE_SOURCE_DEFILLAMA)
+		} else if entry.GetPriced() && entry.GetSource() == splitspb.PriceSource_PRICE_SOURCE_DEFILLAMA {
+			s.missed(entry)
+		}
+	}
+
+	return nil
+}
+
+// askDexScreener asks DexScreener about a batch of one chain and notes what
+// it says. The price of a pool counts if the pool holds the least liquidity
+// asked for and trades the token against one that has a price from another
+// service: a pool against a token nobody prices proves nothing. The other
+// token of a pool that is not known yet becomes known, as a reference, so
+// that it can be judged from the next round on; until then the token is
+// asked about again.
+func (s *Service) askDexScreener(ctx context.Context, batch []token) error {
+	found, err := s.src.askDexScreener(ctx, batch)
+	if err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	at := uint64(s.now().Unix())
+
+	for _, t := range batch {
+		entry := s.state[t.chain][t.address]
+		pool, ok := found[t]
+		accepted := false
+
+		if ok && pool.liquidity >= s.cfg.DexScreenerMinLiquidity {
+			quote, known := s.state[t.chain][pool.quote]
+
+			switch {
+			case !known:
+				s.state[t.chain][pool.quote] = &splitspb.PriceState_Token{Address: []byte(pool.quote), Reference: true}
+
+				continue
+			case quote.GetAskedDefillama() == 0 && s.cfg.defiLlama():
+				continue
+			}
+
+			accepted = quote.GetPriced() && quote.GetSource() != splitspb.PriceSource_PRICE_SOURCE_DEXSCREENER
+		}
+
+		entry.AskedDexscreener = at
+
+		if accepted {
+			s.priced(entry, pool.price, at, splitspb.PriceSource_PRICE_SOURCE_DEXSCREENER)
+		} else if entry.GetPriced() && entry.GetSource() == splitspb.PriceSource_PRICE_SOURCE_DEXSCREENER {
+			s.missed(entry)
+		}
+	}
+
+	return nil
 }
 
 // dropSwitchedOff takes the price from every token whose price came from a
@@ -363,9 +491,15 @@ func (s *Service) readTokens(ctx context.Context, chainID uint64) error {
 	}
 
 	for _, address := range addresses {
-		if _, ok := s.state[chainID][address]; !ok {
-			s.state[chainID][address] = &splitspb.PriceState_Token{Address: []byte(address)}
+		entry, ok := s.state[chainID][address]
+		if !ok {
+			entry = &splitspb.PriceState_Token{Address: []byte(address)}
+			s.state[chainID][address] = entry
 		}
+
+		// A token of the registry is no longer only the other side of a
+		// pool.
+		entry.Reference = false
 	}
 
 	return nil
@@ -424,6 +558,49 @@ func (s *Service) dueAtDefiLlama(now time.Time) []token {
 			entry.GetAskedDefillama() <= before {
 			out = append(out, t)
 		}
+	}
+
+	return out
+}
+
+// dueAtDexScreener returns the tokens to ask DexScreener about in a round,
+// the most pressing first: those it prices; then those without a price that
+// DefiLlama was asked about, the ones asked about here longest ago first,
+// once they are new here or an interval has passed.
+func (s *Service) dueAtDexScreener(now time.Time) []token {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	type waiting struct {
+		token token
+		asked uint64
+	}
+
+	out := make([]token, 0, 256)
+	others := make([]waiting, 0, 256)
+	before := uint64(now.Add(-s.cfg.UnpricedDexScreenerInterval).Unix())
+
+	for _, t := range s.tokens() {
+		if _, ok := dexScreenerChains[t.chain]; !ok || t.address == nativeToken {
+			continue
+		}
+
+		entry := s.state[t.chain][t.address]
+
+		switch {
+		case entry.GetReference():
+		case entry.GetPriced() && entry.GetSource() == splitspb.PriceSource_PRICE_SOURCE_DEXSCREENER:
+			out = append(out, t)
+		case entry.GetPriced() || (s.cfg.defiLlama() && entry.GetAskedDefillama() == 0):
+		case entry.GetAskedDexscreener() <= before:
+			others = append(others, waiting{token: t, asked: entry.GetAskedDexscreener()})
+		}
+	}
+
+	sort.SliceStable(others, func(i, j int) bool { return others[i].asked < others[j].asked })
+
+	for _, item := range others {
+		out = append(out, item.token)
 	}
 
 	return out
@@ -523,12 +700,13 @@ func (s *Service) nextAtCoinGecko(now time.Time, othersFirst bool) (token, bool)
 		group := -1
 
 		switch {
+		case entry.GetReference():
 		case entry.GetPriced() && entry.GetSource() == splitspb.PriceSource_PRICE_SOURCE_COINGECKO:
 			if last <= round {
 				group = 0
 			}
-		case entry.GetPriced() || entry.GetAskedDefillama() == 0:
-			// DefiLlama prices it, or was not asked yet.
+		case entry.GetPriced() || !s.askedBefore(t, entry):
+			// Another service prices it, or was not asked yet.
 		case last == 0:
 			group = 1
 		case last <= recheck:
@@ -554,6 +732,20 @@ func (s *Service) nextAtCoinGecko(now time.Time, othersFirst bool) (token, bool)
 	return token{}, false
 }
 
+// askedBefore reports whether the services that come before CoinGecko were
+// asked about a token. The caller holds the lock.
+func (s *Service) askedBefore(t token, entry *splitspb.PriceState_Token) bool {
+	if s.cfg.defiLlama() && entry.GetAskedDefillama() == 0 {
+		return false
+	}
+
+	if _, listed := dexScreenerChains[t.chain]; s.cfg.DexScreener && listed && entry.GetAskedDexscreener() == 0 {
+		return false
+	}
+
+	return true
+}
+
 // writePrices writes the files of a chain's prices if they differ from
 // what was written last.
 func (s *Service) writePrices(ctx context.Context, chainID uint64) error {
@@ -564,7 +756,7 @@ func (s *Service) writePrices(ctx context.Context, chainID uint64) error {
 	entries := make([]*splitspb.Price, 0, len(s.state[chainID]))
 
 	for _, entry := range s.state[chainID] {
-		if !entry.GetPriced() {
+		if !entry.GetPriced() || entry.GetReference() {
 			continue
 		}
 
@@ -668,38 +860,46 @@ func (s *Service) writeState(ctx context.Context, chainID uint64) error {
 
 // Stats is what the loop did since it started and where the tokens stand.
 type Stats struct {
-	DefiLlamaRequests, DefiLlamaFailures uint64
-	CoinGeckoRequests, CoinGeckoFailures uint64
+	// DefiLlama, DexScreener and CoinGecko say whether each service is
+	// switched on.
+	DefiLlama, DexScreener, CoinGecko        bool
+	DefiLlamaRequests, DefiLlamaFailures     uint64
+	DexScreenerRequests, DexScreenerFailures uint64
+	CoinGeckoRequests, CoinGeckoFailures     uint64
 	// Promoted and Demoted count the tokens that got a price and those
 	// that lost theirs.
 	Promoted, Demoted uint64
 	FilesWritten      uint64
-	// DefiLlama and CoinGecko say whether each service is switched on.
-	DefiLlama, CoinGecko bool
-	Chains               []ChainStats
+	Chains            []ChainStats
 }
 
-// ChainStats is where the tokens of one chain stand.
+// ChainStats is where the tokens of one chain stand: how many have their
+// price from each service, and how many have none.
 type ChainStats struct {
-	Name string
-	// Priced and Unpriced count the tokens with and without a price;
-	// CoinGeckoOnly those of the priced whose price is CoinGecko's.
-	Priced, Unpriced, CoinGeckoOnly int
+	Name                              string
+	DefiLlama, DexScreener, CoinGecko int
+	Unpriced                          int
 }
+
+// Priced returns the number of tokens of the chain that have a price.
+func (c ChainStats) Priced() int { return c.DefiLlama + c.DexScreener + c.CoinGecko }
 
 // Stats returns the figures of the loop.
 func (s *Service) Stats() Stats {
 	out := Stats{
-		DefiLlamaRequests: s.counted.defiLlamaRequests.Load(),
-		DefiLlamaFailures: s.counted.defiLlamaFailures.Load(),
-		CoinGeckoRequests: s.counted.coinGeckoRequests.Load(),
-		CoinGeckoFailures: s.counted.coinGeckoFailures.Load(),
-		Promoted:          s.counted.promoted.Load(),
-		Demoted:           s.counted.demoted.Load(),
-		FilesWritten:      s.counted.filesWritten.Load(),
-		DefiLlama:         s.cfg.defiLlama(),
-		CoinGecko:         s.cfg.CoinGecko,
-		Chains:            make([]ChainStats, 0, len(s.chains)),
+		DefiLlama:           s.cfg.defiLlama(),
+		DexScreener:         s.cfg.DexScreener,
+		CoinGecko:           s.cfg.CoinGecko,
+		DefiLlamaRequests:   s.counted.defiLlamaRequests.Load(),
+		DefiLlamaFailures:   s.counted.defiLlamaFailures.Load(),
+		DexScreenerRequests: s.counted.dexScreenerRequests.Load(),
+		DexScreenerFailures: s.counted.dexScreenerFailures.Load(),
+		CoinGeckoRequests:   s.counted.coinGeckoRequests.Load(),
+		CoinGeckoFailures:   s.counted.coinGeckoFailures.Load(),
+		Promoted:            s.counted.promoted.Load(),
+		Demoted:             s.counted.demoted.Load(),
+		FilesWritten:        s.counted.filesWritten.Load(),
+		Chains:              make([]ChainStats, 0, len(s.chains)),
 	}
 
 	s.mu.Lock()
@@ -710,13 +910,15 @@ func (s *Service) Stats() Stats {
 
 		for _, entry := range s.state[info.ID] {
 			switch {
+			case entry.GetReference():
 			case !entry.GetPriced():
 				line.Unpriced++
 			case entry.GetSource() == splitspb.PriceSource_PRICE_SOURCE_COINGECKO:
-				line.Priced++
-				line.CoinGeckoOnly++
+				line.CoinGecko++
+			case entry.GetSource() == splitspb.PriceSource_PRICE_SOURCE_DEXSCREENER:
+				line.DexScreener++
 			default:
-				line.Priced++
+				line.DefiLlama++
 			}
 		}
 

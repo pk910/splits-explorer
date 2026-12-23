@@ -21,13 +21,16 @@ type Config struct {
 	// Enabled switches the loop on. It is off unless asked for: the
 	// services are an outbound dependency the indexer does not need.
 	Enabled bool `yaml:"enabled"`
-	// DefiLlama and CoinGecko switch the two services on. DefiLlama is on
-	// unless set to false. CoinGecko is off unless set to true: its terms
-	// speak about passing its data on, which is for whoever runs the
-	// indexer to read. A service that is off is not asked anything and no
-	// price of it stays in a file.
-	DefiLlama *bool `yaml:"defiLlama"`
-	CoinGecko bool  `yaml:"coinGecko"`
+	// DefiLlama, DexScreener and CoinGecko switch the three services on. A
+	// token is asked about at them in this order, at the next one only
+	// after the one before had no price. DefiLlama is on unless set to
+	// false. The other two are off unless set to true: their terms speak
+	// about passing their data on, which is for whoever runs the indexer
+	// to read. A service that is off is not asked anything and no price of
+	// it stays in a file.
+	DefiLlama   *bool `yaml:"defiLlama"`
+	DexScreener bool  `yaml:"dexScreener"`
+	CoinGecko   bool  `yaml:"coinGecko"`
 	// RoundInterval is the length of a round: every token that has a price
 	// is asked about once per round, the requests spread evenly over it,
 	// and the files are written at its end.
@@ -36,35 +39,50 @@ type Config struct {
 	// before the token counts as having none. Requests that fail do not
 	// count: an outage ages the prices and removes none.
 	DemoteAfter time.Duration `yaml:"demoteAfter"`
-	// UnpricedDefiLlamaInterval and UnpricedCoinGeckoInterval are how often
-	// a token without a price is asked about again at each service.
-	UnpricedDefiLlamaInterval time.Duration `yaml:"unpricedDefiLlamaInterval"`
-	UnpricedCoinGeckoInterval time.Duration `yaml:"unpricedCoinGeckoInterval"`
+	// UnpricedDefiLlamaInterval, UnpricedDexScreenerInterval and
+	// UnpricedCoinGeckoInterval are how often a token without a price is
+	// asked about again at each service.
+	UnpricedDefiLlamaInterval   time.Duration `yaml:"unpricedDefiLlamaInterval"`
+	UnpricedDexScreenerInterval time.Duration `yaml:"unpricedDexScreenerInterval"`
+	UnpricedCoinGeckoInterval   time.Duration `yaml:"unpricedCoinGeckoInterval"`
+	// DexScreenerPerMinute is the most requests a minute to DexScreener,
+	// which takes thirty tokens of one chain per request. What does not
+	// fit a round waits for the next.
+	DexScreenerPerMinute float64 `yaml:"dexScreenerPerMinute"`
+	// DexScreenerMinLiquidity is the least a pool must hold, in US dollars,
+	// for its price to count: anyone can open a pool for a made-up token.
+	DexScreenerMinLiquidity float64 `yaml:"dexScreenerMinLiquidity"`
 	// CoinGeckoPerMinute is the pace of requests to CoinGecko, which takes
 	// one token per request without a key.
 	CoinGeckoPerMinute float64 `yaml:"coinGeckoPerMinute"`
-	// DefiLlamaURL and CoinGeckoURL are the services' addresses; leave them
-	// empty for the public ones.
-	DefiLlamaURL string `yaml:"defiLlamaURL"`
-	CoinGeckoURL string `yaml:"coinGeckoURL"`
+	// DefiLlamaURL, DexScreenerURL and CoinGeckoURL are the services'
+	// addresses; leave them empty for the public ones.
+	DefiLlamaURL   string `yaml:"defiLlamaURL"`
+	DexScreenerURL string `yaml:"dexScreenerURL"`
+	CoinGeckoURL   string `yaml:"coinGeckoURL"`
 }
 
 // The public addresses of the services.
 const (
-	DefaultDefiLlamaURL = "https://coins.llama.fi/prices/current"
-	DefaultCoinGeckoURL = "https://api.coingecko.com/api/v3/simple/token_price"
+	DefaultDefiLlamaURL   = "https://coins.llama.fi/prices/current"
+	DefaultDexScreenerURL = "https://api.dexscreener.com/tokens/v1"
+	DefaultCoinGeckoURL   = "https://api.coingecko.com/api/v3/simple/token_price"
 )
 
 // DefaultConfig returns the default values, with the loop off.
 func DefaultConfig() Config {
 	return Config{
-		RoundInterval:             5 * time.Minute,
-		DemoteAfter:               time.Hour,
-		UnpricedDefiLlamaInterval: 24 * time.Hour,
-		UnpricedCoinGeckoInterval: 7 * 24 * time.Hour,
-		CoinGeckoPerMinute:        8,
-		DefiLlamaURL:              DefaultDefiLlamaURL,
-		CoinGeckoURL:              DefaultCoinGeckoURL,
+		RoundInterval:               5 * time.Minute,
+		DemoteAfter:                 time.Hour,
+		UnpricedDefiLlamaInterval:   24 * time.Hour,
+		UnpricedDexScreenerInterval: 24 * time.Hour,
+		UnpricedCoinGeckoInterval:   7 * 24 * time.Hour,
+		DexScreenerPerMinute:        30,
+		DexScreenerMinLiquidity:     25000,
+		CoinGeckoPerMinute:          8,
+		DefiLlamaURL:                DefaultDefiLlamaURL,
+		DexScreenerURL:              DefaultDexScreenerURL,
+		CoinGeckoURL:                DefaultCoinGeckoURL,
 	}
 }
 
@@ -82,6 +100,22 @@ func (c Config) WithDefaults() Config {
 
 	if c.UnpricedDefiLlamaInterval == 0 {
 		c.UnpricedDefiLlamaInterval = def.UnpricedDefiLlamaInterval
+	}
+
+	if c.UnpricedDexScreenerInterval == 0 {
+		c.UnpricedDexScreenerInterval = def.UnpricedDexScreenerInterval
+	}
+
+	if c.DexScreenerPerMinute == 0 {
+		c.DexScreenerPerMinute = def.DexScreenerPerMinute
+	}
+
+	if c.DexScreenerMinLiquidity == 0 {
+		c.DexScreenerMinLiquidity = def.DexScreenerMinLiquidity
+	}
+
+	if c.DexScreenerURL == "" {
+		c.DexScreenerURL = def.DexScreenerURL
 	}
 
 	if c.UnpricedCoinGeckoInterval == 0 {
@@ -105,7 +139,7 @@ func (c Config) WithDefaults() Config {
 
 // Validate reports settings that cannot work.
 func (c Config) Validate() error {
-	problems := make([]error, 0, 5)
+	problems := make([]error, 0, 6)
 
 	if c.RoundInterval <= 0 {
 		problems = append(problems, fmt.Errorf("roundInterval must be positive, is %s", c.RoundInterval))
@@ -116,7 +150,7 @@ func (c Config) Validate() error {
 			c.RoundInterval, c.DemoteAfter))
 	}
 
-	if c.UnpricedDefiLlamaInterval <= 0 || c.UnpricedCoinGeckoInterval <= 0 {
+	if c.UnpricedDefiLlamaInterval <= 0 || c.UnpricedDexScreenerInterval <= 0 || c.UnpricedCoinGeckoInterval <= 0 {
 		problems = append(problems, errors.New("the intervals for tokens without a price must be positive"))
 	}
 
@@ -125,8 +159,12 @@ func (c Config) Validate() error {
 			fmt.Errorf("coinGeckoPerMinute must be positive, is %g", c.CoinGeckoPerMinute))
 	}
 
-	if c.Enabled && !c.defiLlama() && !c.CoinGecko {
-		problems = append(problems, errors.New("prices are enabled and both services are off"))
+	if c.DexScreenerPerMinute <= 0 || c.DexScreenerMinLiquidity <= 0 {
+		problems = append(problems, errors.New("dexScreenerPerMinute and dexScreenerMinLiquidity must be positive"))
+	}
+
+	if c.Enabled && !c.defiLlama() && !c.DexScreener && !c.CoinGecko {
+		problems = append(problems, errors.New("prices are enabled and every service is off"))
 	}
 
 	if len(problems) > 0 {
@@ -152,6 +190,8 @@ func (c Config) uses(source splitspb.PriceSource) bool {
 	switch source {
 	case splitspb.PriceSource_PRICE_SOURCE_DEFILLAMA:
 		return c.defiLlama()
+	case splitspb.PriceSource_PRICE_SOURCE_DEXSCREENER:
+		return c.DexScreener
 	case splitspb.PriceSource_PRICE_SOURCE_COINGECKO:
 		return c.CoinGecko
 	default:

@@ -318,7 +318,7 @@ address. A `Price` is:
 | `token` | address of the token, 20 bytes; 20 zero bytes for the native token of the chain |
 | `usd` | price of one whole token in US dollars, a double above zero |
 | `age` | seconds between reading this price and `time`; zero for a price of this round |
-| `source` | 1: DefiLlama (coins.llama.fi), 2: CoinGecko (api.coingecko.com) |
+| `source` | 1: DefiLlama (coins.llama.fi), 2: CoinGecko (api.coingecko.com), 3: DexScreener (api.dexscreener.com), the price in a pool of a decentralized exchange |
 
 A token that is not listed has no price: no source knows it, or none has returned a
 price for several rounds. While a source cannot be reached, the last price of a token
@@ -332,9 +332,13 @@ A page is a `Prices` with the same `time`, `page_bits` zero and its entries in o
 A reader always reads `v1/{chain}/prices` first. The pages are written before the file
 that names them.
 
-A listed price has passed these checks: it is a finite number above zero, and a price
-from DefiLlama comes with a confidence of at least 0.9 (below that DefiLlama itself
-doubts it; the token may then have CoinGecko's price, or none). The file carries no
+A token is asked about at DefiLlama, then DexScreener, then CoinGecko, at the next only
+when the one before has no price for it. A listed price has passed these checks: it is
+a finite number above zero; a price from DefiLlama comes with a confidence of at least
+0.9 (below that DefiLlama itself doubts it); a price from DexScreener is that of a pool
+holding at least 25,000 US dollars (the indexer's setting) that trades the token
+against one DefiLlama or CoinGecko prices, since anyone can open a pool for a made-up
+token. The file carries no
 confidence: a reader takes every listed price as good.
 
 Prices come from the public, keyless interfaces of the two services; see the README for

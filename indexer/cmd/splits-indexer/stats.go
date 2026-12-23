@@ -204,28 +204,33 @@ func (s *statsReporter) reportPrices() {
 	now, before := s.prices.Stats(), s.lastPrices
 
 	s.log.WithFields(logrus.Fields{
-		"interval":               s.interval.String(),
-		"defiLlama":              onOff(now.DefiLlama),
-		"coinGecko":              onOff(now.CoinGecko),
-		"defiLlamaRequests":      now.DefiLlamaRequests - before.DefiLlamaRequests,
-		"defiLlamaFailed":        now.DefiLlamaFailures - before.DefiLlamaFailures,
-		"coinGeckoRequests":      now.CoinGeckoRequests - before.CoinGeckoRequests,
-		"coinGeckoFailed":        now.CoinGeckoFailures - before.CoinGeckoFailures,
-		"promoted":               now.Promoted - before.Promoted,
-		"demoted":                now.Demoted - before.Demoted,
-		"files":                  now.FilesWritten - before.FilesWritten,
-		"defiLlamaRequestsTotal": now.DefiLlamaRequests,
-		"defiLlamaFailedTotal":   now.DefiLlamaFailures,
-		"coinGeckoRequestsTotal": now.CoinGeckoRequests,
-		"coinGeckoFailedTotal":   now.CoinGeckoFailures,
-		"promotedTotal":          now.Promoted,
-		"demotedTotal":           now.Demoted,
+		"interval":                 s.interval.String(),
+		"defiLlama":                onOff(now.DefiLlama),
+		"dexScreener":              onOff(now.DexScreener),
+		"coinGecko":                onOff(now.CoinGecko),
+		"defiLlamaRequests":        now.DefiLlamaRequests - before.DefiLlamaRequests,
+		"defiLlamaFailed":          now.DefiLlamaFailures - before.DefiLlamaFailures,
+		"dexScreenerRequests":      now.DexScreenerRequests - before.DexScreenerRequests,
+		"dexScreenerFailed":        now.DexScreenerFailures - before.DexScreenerFailures,
+		"coinGeckoRequests":        now.CoinGeckoRequests - before.CoinGeckoRequests,
+		"coinGeckoFailed":          now.CoinGeckoFailures - before.CoinGeckoFailures,
+		"promoted":                 now.Promoted - before.Promoted,
+		"demoted":                  now.Demoted - before.Demoted,
+		"files":                    now.FilesWritten - before.FilesWritten,
+		"defiLlamaRequestsTotal":   now.DefiLlamaRequests,
+		"defiLlamaFailedTotal":     now.DefiLlamaFailures,
+		"dexScreenerRequestsTotal": now.DexScreenerRequests,
+		"dexScreenerFailedTotal":   now.DexScreenerFailures,
+		"coinGeckoRequestsTotal":   now.CoinGeckoRequests,
+		"coinGeckoFailedTotal":     now.CoinGeckoFailures,
+		"promotedTotal":            now.Promoted,
+		"demotedTotal":             now.Demoted,
 	}).Info("price statistics of the interval")
 
 	for _, line := range now.Chains {
 		s.log.WithFields(logrus.Fields{
-			"chain": line.Name, "priced": line.Priced, "unpriced": line.Unpriced,
-			"coinGeckoOnly": line.CoinGeckoOnly,
+			"chain": line.Name, "priced": line.Priced(), "unpriced": line.Unpriced,
+			"defiLlama": line.DefiLlama, "dexScreener": line.DexScreener, "coinGecko": line.CoinGecko,
 		}).Info("prices of the chain's tokens")
 	}
 

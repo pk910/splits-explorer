@@ -731,6 +731,8 @@ enum PriceSource {
   PRICE_SOURCE_DEFILLAMA = 1;
   // api.coingecko.com
   PRICE_SOURCE_COINGECKO = 2;
+  // api.dexscreener.com: the price in a pool of a decentralized exchange.
+  PRICE_SOURCE_DEXSCREENER = 3;
 }
 
 // Price is the price of one token in US dollars.

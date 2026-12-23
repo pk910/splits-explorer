@@ -690,6 +690,8 @@ const (
 	PriceSource_PRICE_SOURCE_DEFILLAMA PriceSource = 1
 	// api.coingecko.com
 	PriceSource_PRICE_SOURCE_COINGECKO PriceSource = 2
+	// api.dexscreener.com: the price in a pool of a decentralized exchange.
+	PriceSource_PRICE_SOURCE_DEXSCREENER PriceSource = 3
 )
 
 // Enum value maps for PriceSource.
@@ -698,11 +700,13 @@ var (
 		0: "PRICE_SOURCE_UNSPECIFIED",
 		1: "PRICE_SOURCE_DEFILLAMA",
 		2: "PRICE_SOURCE_COINGECKO",
+		3: "PRICE_SOURCE_DEXSCREENER",
 	}
 	PriceSource_value = map[string]int32{
 		"PRICE_SOURCE_UNSPECIFIED": 0,
 		"PRICE_SOURCE_DEFILLAMA":   1,
 		"PRICE_SOURCE_COINGECKO":   2,
+		"PRICE_SOURCE_DEXSCREENER": 3,
 	}
 )
 
@@ -4742,11 +4746,12 @@ const file_splits_v1_files_proto_rawDesc = "" +
 	"\x10VARIANT_TRANSFER\x10\x03\x12\x14\n" +
 	"\x10VARIANT_INITIATE\x10\x04\x12\x12\n" +
 	"\x0eVARIANT_CANCEL\x10\x05\x12\x10\n" +
-	"\fVARIANT_MINT\x10\x06*c\n" +
+	"\fVARIANT_MINT\x10\x06*\x81\x01\n" +
 	"\vPriceSource\x12\x1c\n" +
 	"\x18PRICE_SOURCE_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16PRICE_SOURCE_DEFILLAMA\x10\x01\x12\x1a\n" +
-	"\x16PRICE_SOURCE_COINGECKO\x10\x02B3Z1github.com/pk910/splits-explorer/indexer/splitspbb\x06proto3"
+	"\x16PRICE_SOURCE_COINGECKO\x10\x02\x12\x1c\n" +
+	"\x18PRICE_SOURCE_DEXSCREENER\x10\x03B3Z1github.com/pk910/splits-explorer/indexer/splitspbb\x06proto3"
 
 var (
 	file_splits_v1_files_proto_rawDescOnce sync.Once

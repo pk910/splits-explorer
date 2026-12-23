@@ -194,7 +194,7 @@ bin/splits-indexer inspect --config indexer.yaml mainnet feed
 
 ### Token prices
 
-With `prices.enabled: true` the indexer asks two public price services about the
+With `prices.enabled: true` the indexer asks up to three public price services about the
 tokens it knows on the mainnet chains and writes the prices it gets to
 `v1/{chain}/prices`, so that browsers read them from the store. It uses no key. The
 settings and their defaults are in `deploy/indexer/config.example.yaml`.
@@ -206,6 +206,14 @@ prices from your store fits their terms is yours to decide:
   stablecoins.llama.fi, yields.llama.fi) never read a key and are rate limited."
   The page names no terms, attribution or redistribution rule.
   <https://api-docs.defillama.com/>
+- DexScreener, `api.dexscreener.com`: prices of pools of decentralized exchanges, thirty
+  tokens per request. Its API terms
+  <https://docs.dexscreener.com/api/api-terms-and-conditions> grant "a limited,
+  non-exclusive, non-transferable, non-assignable, and revocable license", allow use
+  "for both non-commercial and commercial purposes" and prohibit "making the API
+  Services, or any portion thereof, available for third parties". They name no
+  attribution. The reference <https://docs.dexscreener.com/api/reference> states
+  "rate-limit 60 requests per minute" for some endpoints; the indexer stays at 30.
 - CoinGecko, `api.coingecko.com`: without a key, "IP-based rate limiting — shared
   across all users on the same IP" <https://docs.coingecko.com/docs/common-errors-rate-limit>.
   Its API terms <https://www.coingecko.com/en/api_terms> ask for the message "Powered
@@ -214,9 +222,9 @@ prices from your store fits their terms is yours to decide:
   not permitted to sell, rent, lease, sub-license, re-distribute or syndicate access
   to the Coingecko API".
 
-Each price in the file names its source. `prices.defiLlama` and `prices.coinGecko`
-switch the services; CoinGecko is off unless you switch it on. Without it, the tokens
-DefiLlama has no price for have none.
+Each price in the file names its source. `prices.defiLlama`, `prices.dexScreener` and
+`prices.coinGecko` switch the services; the last two are off unless you switch them
+on. A token is asked about at DefiLlama first, then DexScreener, then CoinGecko.
 
 ## 5. Run the web client
 
