@@ -37,7 +37,8 @@ test('rows that cannot be ticked are left alone and do not count', () => {
     selectAllOf([row(false), row(false, false), row(false)]).toToggle,
     [0, 2],
   )
-  // One row to tick, or none, needs no "Select all".
-  assert.equal(selectAllOf([row(false), row(false, false)]).isOffered, false)
+  // One row to tick is enough for "Select all"; none is not.
+  assert.equal(selectAllOf([row(false), row(false, false)]).isOffered, true)
+  assert.equal(selectAllOf([row(false, false)]).isOffered, false)
   assert.equal(selectAllOf([]).isOffered, false)
 })

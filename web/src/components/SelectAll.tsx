@@ -8,7 +8,7 @@ import { cn } from '~/utils/tailwind-utils'
 // The row at the head of a list of rows with a checkbox each: ticks every
 // row that can be ticked, or unticks them when all are. Its box is empty,
 // ticked, or dashed when only some rows are ticked. Nothing shows for a
-// list with fewer than two rows to tick.
+// list without a row to tick.
 const SelectAll = ({
   rows,
   onToggle,

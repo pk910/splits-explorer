@@ -10,7 +10,8 @@ export type SelectAllState = 'none' | 'some' | 'all'
 export const selectAllOf = (
   rows: SelectAllRow[],
 ): {
-  // Offered only where it saves something: with two or more rows to tick.
+  // Offered wherever there is a row to tick, also a single one: a list
+  // looks the same whatever its length.
   isOffered: boolean
   state: SelectAllState
   // The positions of the rows a click changes: every selectable row that
@@ -28,7 +29,7 @@ export const selectAllOf = (
         ? 'all'
         : 'some'
   return {
-    isOffered: selectable.length >= 2,
+    isOffered: selectable.length >= 1,
     state,
     toToggle: (state === 'all'
       ? ticked
