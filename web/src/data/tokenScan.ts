@@ -39,6 +39,8 @@ export type ScanResult = ScanProgress & {
   found: IBalance
   // Tokens whose balance could not be read because the node refused.
   failed: number
+  // Those tokens, for another try.
+  unread: IAddress[]
   wasCancelled: boolean
 }
 
@@ -88,7 +90,7 @@ export const scanBalances = async (
 ): Promise<ScanResult> => {
   const found: IBalance = {}
   let checked = 0
-  let failed = 0
+  const unread: IAddress[] = []
   const total = tokens.length
 
   // Reads a group of tokens, in halves if the node refuses the whole.
@@ -103,7 +105,7 @@ export const scanBalances = async (
       checked += group.length
     } catch {
       if (group.length <= SCAN_FEWEST_PER_CALL) {
-        failed += group.length
+        unread.push(...group)
         checked += group.length
       } else {
         const half = Math.ceil(group.length / 2)
@@ -121,7 +123,14 @@ export const scanBalances = async (
     await read(group)
   }, Promise.resolve())
 
-  return { found, checked, total, failed, wasCancelled: !!signal?.aborted }
+  return {
+    found,
+    checked,
+    total,
+    failed: unread.length,
+    unread,
+    wasCancelled: !!signal?.aborted,
+  }
 }
 
 export type TokenLookup =

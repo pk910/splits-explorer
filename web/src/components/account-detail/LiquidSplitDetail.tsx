@@ -4,10 +4,10 @@ import Image from 'next/image'
 
 import LoadingIndicator from '~/components/LoadingIndicator'
 import AccountHeader from '~/components/account-detail/AccountHeader'
+import AddMissingTokens from '~/components/account-detail/AddMissingTokens'
 import ContractDetailContainer from '~/components/account-detail/ContractDetailContainer'
 import SplitRecipients from '~/components/account-detail/SplitRecipients'
 import SponsorBadge from '~/components/account-detail/SponsorBadge'
-import TokenCheck from '~/components/account-detail/TokenCheck'
 import { SplitEarnings } from '~/components/account-detail/account-earnings/SplitEarnings'
 import AccountHistory from '~/components/account-detail/account-history/AccountHistory'
 import TwoColumnLayout from '~/components/page-layouts/TwoColumnLayout'
@@ -76,7 +76,9 @@ const LiquidSplitDetail = ({ account }: { account: IAccount }): JSX.Element => {
       rightColumn={
         <div className="space-y-4">
           <SplitEarnings split={liquidSplit} />
-          <TokenCheck account={liquidSplit} />
+          <div className="flex justify-end">
+            <AddMissingTokens account={liquidSplit} />
+          </div>
         </div>
       }
     />

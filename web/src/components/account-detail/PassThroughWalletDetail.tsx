@@ -7,8 +7,8 @@ import Message from '~/components/Message'
 import SplitsAvatar from '~/components/SplitsAvatar'
 import { RowItem } from '~/components/SwapperDisplay'
 import AccountHeader from '~/components/account-detail/AccountHeader'
+import AddMissingTokens from '~/components/account-detail/AddMissingTokens'
 import ContractDetailContainer from '~/components/account-detail/ContractDetailContainer'
-import TokenCheck from '~/components/account-detail/TokenCheck'
 import { PassThroughWalletEarnings } from '~/components/account-detail/account-earnings/PassThroughWalletEarnings'
 import AccountHistory from '~/components/account-detail/account-history/AccountHistory'
 import TwoColumnLayout from '~/components/page-layouts/TwoColumnLayout'
@@ -72,7 +72,9 @@ const PassThroughWalletDetail = ({
       rightColumn={
         <div className="space-y-4">
           <PassThroughWalletEarnings passThroughWallet={passThroughWallet} />
-          <TokenCheck account={passThroughWallet} />
+          <div className="flex justify-end">
+            <AddMissingTokens account={passThroughWallet} />
+          </div>
         </div>
       }
     />

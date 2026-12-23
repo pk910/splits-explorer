@@ -68,6 +68,8 @@ test('a refused call is asked again in halves, down to a few tokens', async () =
   assert.equal(result.checked, 200)
   // Only the last small group around the token is lost.
   assert.ok(result.failed > 0 && result.failed <= SCAN_FEWEST_PER_CALL)
+  assert.ok(result.unread.includes(token(150)))
+  assert.equal(result.unread.length, result.failed)
   assert.equal(calls[0], 200)
   assert.ok(calls.length > 5)
 })
