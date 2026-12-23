@@ -22,6 +22,10 @@ import { useMultiTokenMetadata, useTokenMetadata } from '~/hooks/useTokens'
 import { useUpstreamSplitSettings } from '~/hooks/useUpstreamSplitSettings'
 import { useWithdrawBalances } from '~/hooks/useWithdrawBalances'
 import {
+  CONTRACT_WALLET_LIMIT,
+  useIsContractWalletLimited,
+} from '~/hooks/useWithdrawConfig'
+import {
   useDashboardAccounts,
   useUpstreamBalances,
   useWatchedBalances,
@@ -135,6 +139,7 @@ const WithdrawBalancesDialogContent = ({
     isProcessing,
     gasEstimate,
     hasWithdraws,
+    isBatchedWarehouseWithdraw,
     selectedUpstreamAccountBalances,
     selectedUpstreamAccountBalancesV2Pull,
     selectedUpstreamAccountBalancesV2Push,
@@ -151,8 +156,16 @@ const WithdrawBalancesDialogContent = ({
     withdrawBalances(() => {})
   }, [withdrawBalances])
 
+  const isContractWalletLimited = useIsContractWalletLimited(
+    chainId,
+    isBatchedWarehouseWithdraw,
+  )
   const isWithdrawDisabled =
-    isChainMismatch || !hasWithdraws || !gasEstimate || isProcessing
+    isChainMismatch ||
+    !hasWithdraws ||
+    !gasEstimate ||
+    isProcessing ||
+    isContractWalletLimited
 
   if (!chainId) {
     return (
@@ -205,6 +218,11 @@ const WithdrawBalancesDialogContent = ({
             address={connectedAddress}
             chainIds={[chainId]}
           />
+        )}
+        {isContractWalletLimited && (
+          <div className="text-xs/5 text-red-500 dark:text-red-400">
+            {CONTRACT_WALLET_LIMIT}
+          </div>
         )}
         {compact(accounts).map(
           // TODO: filter out accounts with no balances

@@ -5,7 +5,11 @@ import TransactionButton from '~/components/wallet/TransactionButton'
 import { WithdrawBalancesAccount } from '~/components/wallet/WalletBalances'
 import { useAppSelector } from '~/hooks/redux'
 import { useWithdrawBalances } from '~/hooks/useWithdrawBalances'
-import { useWithdrawConfigs } from '~/hooks/useWithdrawConfig'
+import {
+  CONTRACT_WALLET_LIMIT,
+  useIsContractWalletLimited,
+  useWithdrawConfigs,
+} from '~/hooks/useWithdrawConfig'
 import {
   selectIsChainMismatch,
   selectWeb3Chain,
@@ -30,6 +34,7 @@ const WithdrawFundsSection = ({
     isProcessing,
     gasEstimate,
     hasWithdraws,
+    isBatchedWarehouseWithdraw,
     selectedUpstreamAccountBalances,
     selectedUpstreamAccountBalancesV2Pull,
     selectedUpstreamAccountBalancesV2Push,
@@ -61,12 +66,18 @@ const WithdrawFundsSection = ({
     touchesWarehouse &&
     !!protection.config?.isBlockedForOthers
 
+  const isContractWalletLimited = useIsContractWalletLimited(
+    user.chainId,
+    isBatchedWarehouseWithdraw,
+  )
+
   const withdrawDisabled =
     !hasWithdraws ||
     isProcessing ||
     !gasEstimate ||
     isChainMismatch ||
-    isBlockedForVisitor
+    isBlockedForVisitor ||
+    isContractWalletLimited
 
   const onWithdraw = async () => {
     withdrawBalances(() => void 0)
@@ -78,11 +89,13 @@ const WithdrawFundsSection = ({
       ? `Update your connected wallet to ${chain?.name}`
       : isBlockedForVisitor
         ? 'This account lets only itself withdraw its warehouse balances'
-        : hasWithdraws
-          ? !gasEstimate
-            ? 'Cannot estimate gas for selected balances'
-            : ''
-          : 'Select at least one balance'
+        : isContractWalletLimited
+          ? CONTRACT_WALLET_LIMIT
+          : hasWithdraws
+            ? !gasEstimate
+              ? 'Cannot estimate gas for selected balances'
+              : ''
+            : 'Select at least one balance'
 
   return (
     <WithdrawBalancesAccount

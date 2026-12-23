@@ -3,7 +3,7 @@ import { createElement } from 'react'
 
 import { getWarehouseAddress } from '@0xsplits/splits-sdk/constants'
 import { warehouseAbi } from '@0xsplits/splits-sdk/constants/abi'
-import { useQueries, useQueryClient } from '@tanstack/react-query'
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { useConfig } from 'wagmi'
 import {
@@ -20,10 +20,12 @@ import {
 import { SupportedChainId } from '~/constants/chains'
 import { useAppSelector } from '~/hooks/redux'
 import { selectTestnetMode } from '~/store/settingsSlice'
+import { selectWeb3ConnectedAddress } from '~/store/splitsSlice'
 import { RootState } from '~/store/store'
 import { IAddress } from '~/types'
 import { getAllChainIds } from '~/utils'
 import { captureException } from '~/utils/errors'
+import { getReadPublicClient } from '~/utils/requests'
 import { isSplitV2Type } from '~/utils/splits'
 import {
   WithdrawConfig,
@@ -100,6 +102,41 @@ export const useWarehouseChains = (
     () => key.split(',').filter(Boolean).map(Number) as SupportedChainId[],
     [key],
   )
+}
+
+// A wallet that is a contract and has blocked withdrawals by others can
+// take one token out of the warehouse per transaction: several calls go
+// out together through another contract, and the warehouse then sees
+// neither the wallet as the caller nor as the origin of the transaction.
+export const CONTRACT_WALLET_LIMIT =
+  'With withdrawals by others blocked, a contract wallet can withdraw one token per transaction.'
+
+// Whether that holds for the connected wallet on the chain. Asked only
+// while `isAsked`, when a selection would be sent that way.
+export const useIsContractWalletLimited = (
+  chainId: SupportedChainId | undefined,
+  isAsked: boolean,
+): boolean => {
+  const address = useAppSelector(selectWeb3ConnectedAddress) as
+    IAddress | undefined
+  const isEnabled = isAsked && !!address && !!chainId
+  const { data: hasCode } = useQuery({
+    queryKey: ['has-code', chainId, address?.toLowerCase()],
+    queryFn: async () => {
+      const code = await getReadPublicClient(
+        chainId as SupportedChainId,
+      ).getCode({ address: address as IAddress })
+      return !!code && code !== '0x'
+    },
+    enabled: isEnabled,
+    staleTime: Infinity,
+    retry: false,
+  })
+  const [protection] = useWithdrawConfigs(
+    isEnabled && hasCode ? address : undefined,
+    chainId ? [chainId] : [],
+  )
+  return !!hasCode && !!protection?.config?.isBlockedForOthers
 }
 
 // Writes the setting for the connected wallet's own address on a chain:

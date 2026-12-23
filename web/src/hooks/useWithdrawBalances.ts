@@ -37,6 +37,9 @@ export const useWithdrawBalances = (
   isProcessing: boolean
   gasEstimate: bigint | undefined
   hasWithdraws: boolean
+  // The selection takes several calls, one of them a withdrawal from the
+  // warehouse: the calls go out together through another contract.
+  isBatchedWarehouseWithdraw: boolean
   distributions: string[][]
   selectedUpstreamAccountBalances: {
     [account: string]: {
@@ -256,6 +259,11 @@ export const useWithdrawBalances = (
       [address]: [...(acc[address] ?? []), token],
     }),
     {} as Dictionary<string[]>,
+  )
+
+  const warehouseCalls = Object.values(warehouseWithdraws).reduce(
+    (sum, tokens) => sum + tokens.length,
+    0,
   )
 
   const distributionsString = customStringify(distributions)
@@ -526,6 +534,9 @@ export const useWithdrawBalances = (
       isWithdrawingFunds ||
       isWarehouseWithdrawingFunds,
     gasEstimate,
+    isBatchedWarehouseWithdraw:
+      warehouseCalls > 0 &&
+      warehouseCalls + Object.keys(withdraws).length + distributions.length > 1,
     hasWithdraws:
       Object.keys(withdraws).length > 0 ||
       Object.keys(warehouseWithdraws).length > 0 ||
