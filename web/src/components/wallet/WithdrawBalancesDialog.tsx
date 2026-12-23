@@ -12,6 +12,7 @@ import {
   DialogTrigger,
   SplitsDialogContent,
 } from '~/components/ui/dialog'
+import { WithdrawProtectionStatus } from '~/components/wallet/WithdrawProtection'
 import { CHAIN_INFO, SupportedChainId } from '~/constants/chains'
 import { MIN_TOKEN_BALANCE } from '~/constants/splits'
 import { useAppSelector } from '~/hooks/redux'
@@ -126,6 +127,7 @@ const WithdrawBalancesDialogContent = ({
   )
 
   const connectedChain = useAppSelector(selectWeb3ConnectedChain)
+  const connectedAddress = useAppSelector(selectWeb3ConnectedAddress)
   const isChainMismatch = connectedChain?.id !== chainId
 
   const {
@@ -198,6 +200,12 @@ const WithdrawBalancesDialogContent = ({
     >
       <>
         <SnapshotNotice chainId={chainId} compact />
+        {connectedAddress && (
+          <WithdrawProtectionStatus
+            address={connectedAddress}
+            chainIds={[chainId]}
+          />
+        )}
         {compact(accounts).map(
           // TODO: filter out accounts with no balances
           (account, index) => (

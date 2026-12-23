@@ -13,6 +13,7 @@ import {
   AccountListItem,
 } from '~/components/wallet/AccountDialog'
 import WithdrawBalancesDialog from '~/components/wallet/WithdrawBalancesDialog'
+import { WithdrawProtectionStatus } from '~/components/wallet/WithdrawProtection'
 import { MIN_TOKEN_BALANCE } from '~/constants/splits'
 import { useAppSelector } from '~/hooks/redux'
 import { useDisplayName, useDisplayNames } from '~/hooks/useENS'
@@ -93,6 +94,9 @@ const WalletBalances = ({ isLoading }: { isLoading: boolean }): JSX.Element => {
       )}
     >
       {connectedAddress && <WithdrawBalancesDialog isLoading={isLoading} />}
+      {connectedAddress && (
+        <WithdrawProtectionStatus address={connectedAddress} />
+      )}
       <ConnectedWalletList />
     </div>
   )

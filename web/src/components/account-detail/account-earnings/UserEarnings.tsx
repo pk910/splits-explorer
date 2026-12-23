@@ -5,6 +5,7 @@ import { SecondarySegment } from '~/components/Segment'
 import SelectableList from '~/components/SelectableList'
 import UsdTotal from '~/components/UsdTotal'
 import WithdrawFundsSection from '~/components/WithdrawFundsSection'
+import { WithdrawProtectionStatus } from '~/components/wallet/WithdrawProtection'
 import useParseTokens from '~/hooks/useParseTokens'
 import { useUpstreamBalances } from '~/hooks/utils'
 import { IBalance, IUser } from '~/types'
@@ -52,6 +53,7 @@ export const UserEarnings = ({
       }
       body={
         <>
+          <WithdrawProtectionStatus address={user.address} className="mb-4" />
           {checkForBalance(user.splitmainBalances) ||
           checkForBalance(user.withdrawn) ||
           checkForBalance(user.warehouseBalances) ||

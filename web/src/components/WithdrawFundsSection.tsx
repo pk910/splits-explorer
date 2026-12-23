@@ -5,6 +5,7 @@ import TransactionButton from '~/components/wallet/TransactionButton'
 import { WithdrawBalancesAccount } from '~/components/wallet/WalletBalances'
 import { useAppSelector } from '~/hooks/redux'
 import { useWithdrawBalances } from '~/hooks/useWithdrawBalances'
+import { useWithdrawConfigs } from '~/hooks/useWithdrawConfig'
 import {
   selectIsChainMismatch,
   selectWeb3Chain,
@@ -39,8 +40,33 @@ const WithdrawFundsSection = ({
     addPendingBalance,
   } = useWithdrawBalances(user.chainId)
 
+  // The warehouse lets an address block withdrawals that somebody else
+  // triggers for it. Asked only when the visitor is about to do that.
+  const isForSomebodyElse =
+    !!connectedAddress &&
+    connectedAddress.toLowerCase() !== user.address.toLowerCase()
+  const touchesWarehouse =
+    Object.values(selectedWarehouseUserBalances[user.address] ?? {}).some(
+      Boolean,
+    ) ||
+    Object.values(
+      selectedUpstreamAccountBalancesV2Pull[user.address] ?? {},
+    ).some(({ tokens }) => Object.values(tokens).some(Boolean))
+  const [protection] = useWithdrawConfigs(
+    isForSomebodyElse && touchesWarehouse ? user.address : undefined,
+    [user.chainId],
+  )
+  const isBlockedForVisitor =
+    isForSomebodyElse &&
+    touchesWarehouse &&
+    !!protection.config?.isBlockedForOthers
+
   const withdrawDisabled =
-    !hasWithdraws || isProcessing || !gasEstimate || isChainMismatch
+    !hasWithdraws ||
+    isProcessing ||
+    !gasEstimate ||
+    isChainMismatch ||
+    isBlockedForVisitor
 
   const onWithdraw = async () => {
     withdrawBalances(() => void 0)
@@ -50,11 +76,13 @@ const WithdrawFundsSection = ({
     ? 'Connect a wallet'
     : isChainMismatch
       ? `Update your connected wallet to ${chain?.name}`
-      : hasWithdraws
-        ? !gasEstimate
-          ? 'Cannot estimate gas for selected balances'
-          : ''
-        : 'Select at least one balance'
+      : isBlockedForVisitor
+        ? 'This account lets only itself withdraw its warehouse balances'
+        : hasWithdraws
+          ? !gasEstimate
+            ? 'Cannot estimate gas for selected balances'
+            : ''
+          : 'Select at least one balance'
 
   return (
     <WithdrawBalancesAccount
