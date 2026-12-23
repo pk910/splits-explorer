@@ -33,6 +33,30 @@ message TokensChunk {
   repeated Token tokens = 1;
 }
 
+// PriceState is v1/{chain}/x/prices: what the indexer remembers about the
+// prices of the tokens of the chain between its rounds of requests.
+message PriceState {
+  message Token {
+    bytes address = 1;
+    // The last price a source returned, when (Unix seconds) and which
+    // source; unset for a token that never had one.
+    double usd = 2;
+    uint64 price_time = 3;
+    PriceSource source = 4;
+    // The token has a price and is asked about in every round. Without it
+    // the token is asked about rarely.
+    bool priced = 5;
+    // When each source was last asked about the token, Unix seconds; zero:
+    // never.
+    uint64 asked_defillama = 6;
+    uint64 asked_coingecko = 7;
+    // Rounds in a row in which the source of the price returned none.
+    uint32 misses = 8;
+  }
+
+  repeated Token tokens = 1;
+}
+
 // Journal is v1/{chain}/x/j/{batch}: everything one batch writes. It is
 // stored before any of its objects, so that a batch that was interrupted
 // can be applied again. Every entry replaces a whole object, which makes

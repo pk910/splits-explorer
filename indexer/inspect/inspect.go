@@ -58,6 +58,10 @@ func messageOf(kind files.Kind) (proto.Message, error) {
 		return &splitspb.Feed{}, nil
 	case files.KindFeedChunk:
 		return &splitspb.FeedChunk{}, nil
+	case files.KindPrices:
+		return &splitspb.Prices{}, nil
+	case files.KindPriceState:
+		return &splitspb.PriceState{}, nil
 	case files.KindContracts:
 		return &splitspb.ContractsChunk{}, nil
 	case files.KindTokens:
@@ -151,6 +155,9 @@ func number(arg string, bits int) (uint64, error) {
 //	feed                              the feed over all chains
 //	<chain> feed [n]                  a chain's feed, or its chunk n
 //	<chain> cursor                    a chain's cursor
+//	<chain> prices [n]                the prices of a chain's tokens, or
+//	                                  their page n
+//	<chain> price-state               what the indexer remembers about them
 //	<chain> <address>                 the head of an address
 //	<chain> <address> ei              the index of its activity chunks
 //	<chain> <address> e|d|m|r|t <n>   activity chunk n, the detail of event
@@ -184,6 +191,27 @@ func Key(args []string, chainID func(name string) (uint64, error)) (string, erro
 	rest := args[2:]
 
 	switch args[1] {
+	case "prices":
+		if len(rest) == 0 {
+			return files.PricesKey(chain), nil
+		}
+
+		if len(rest) > 1 {
+			return "", fmt.Errorf("%w: prices takes one page number", ErrUsage)
+		}
+
+		n, err := number(rest[0], 32)
+		if err != nil {
+			return "", err
+		}
+
+		return files.PricesPageKey(chain, uint32(n)), nil
+	case "price-state":
+		if len(rest) != 0 {
+			return "", fmt.Errorf("%w: price-state takes no argument", ErrUsage)
+		}
+
+		return files.PriceStateKey(chain), nil
 	case "feed":
 		if len(rest) == 0 {
 			return files.FeedKey(chain), nil

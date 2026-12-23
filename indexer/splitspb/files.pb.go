@@ -681,6 +681,58 @@ func (Variant) EnumDescriptor() ([]byte, []int) {
 	return file_splits_v1_files_proto_rawDescGZIP(), []int{6}
 }
 
+// PriceSource is the service a price was read from.
+type PriceSource int32
+
+const (
+	PriceSource_PRICE_SOURCE_UNSPECIFIED PriceSource = 0
+	// coins.llama.fi
+	PriceSource_PRICE_SOURCE_DEFILLAMA PriceSource = 1
+	// api.coingecko.com
+	PriceSource_PRICE_SOURCE_COINGECKO PriceSource = 2
+)
+
+// Enum value maps for PriceSource.
+var (
+	PriceSource_name = map[int32]string{
+		0: "PRICE_SOURCE_UNSPECIFIED",
+		1: "PRICE_SOURCE_DEFILLAMA",
+		2: "PRICE_SOURCE_COINGECKO",
+	}
+	PriceSource_value = map[string]int32{
+		"PRICE_SOURCE_UNSPECIFIED": 0,
+		"PRICE_SOURCE_DEFILLAMA":   1,
+		"PRICE_SOURCE_COINGECKO":   2,
+	}
+)
+
+func (x PriceSource) Enum() *PriceSource {
+	p := new(PriceSource)
+	*p = x
+	return p
+}
+
+func (x PriceSource) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (PriceSource) Descriptor() protoreflect.EnumDescriptor {
+	return file_splits_v1_files_proto_enumTypes[7].Descriptor()
+}
+
+func (PriceSource) Type() protoreflect.EnumType {
+	return &file_splits_v1_files_proto_enumTypes[7]
+}
+
+func (x PriceSource) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use PriceSource.Descriptor instead.
+func (PriceSource) EnumDescriptor() ([]byte, []int) {
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{7}
+}
+
 // Token is one entry of a file's token table.
 type Token struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -3815,6 +3867,148 @@ func (x *FeedChunk) GetLines() []*FeedLine {
 	return nil
 }
 
+// Price is the price of one token in US dollars.
+type Price struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Address of the token; 20 zero bytes for the native token of the chain.
+	Token []byte `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
+	// Price of one whole token (10^decimals of its smallest unit), above zero.
+	Usd float64 `protobuf:"fixed64,2,opt,name=usd,proto3" json:"usd,omitempty"`
+	// Seconds between the time the price was read and the time of the file;
+	// zero for a price read in the file's own round.
+	Age           uint32      `protobuf:"varint,3,opt,name=age,proto3" json:"age,omitempty"`
+	Source        PriceSource `protobuf:"varint,4,opt,name=source,proto3,enum=splits.v1.PriceSource" json:"source,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Price) Reset() {
+	*x = Price{}
+	mi := &file_splits_v1_files_proto_msgTypes[40]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Price) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Price) ProtoMessage() {}
+
+func (x *Price) ProtoReflect() protoreflect.Message {
+	mi := &file_splits_v1_files_proto_msgTypes[40]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Price.ProtoReflect.Descriptor instead.
+func (*Price) Descriptor() ([]byte, []int) {
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{40}
+}
+
+func (x *Price) GetToken() []byte {
+	if x != nil {
+		return x.Token
+	}
+	return nil
+}
+
+func (x *Price) GetUsd() float64 {
+	if x != nil {
+		return x.Usd
+	}
+	return 0
+}
+
+func (x *Price) GetAge() uint32 {
+	if x != nil {
+		return x.Age
+	}
+	return 0
+}
+
+func (x *Price) GetSource() PriceSource {
+	if x != nil {
+		return x.Source
+	}
+	return PriceSource_PRICE_SOURCE_UNSPECIFIED
+}
+
+// Prices is v1/{chain}/prices and v1/{chain}/prices/{n}: the tokens of a
+// chain that have a price. A token that is not listed has none.
+//
+// With page_bits zero, v1/{chain}/prices lists every price. Otherwise it
+// lists none and the prices are in 2^page_bits pages: the price of a token
+// is in v1/{chain}/prices/{n}, n being the first page_bits bits of its
+// address read as a number. A page has page_bits zero.
+type Prices struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Unix seconds of the round of requests the file was written after.
+	Time     uint64 `protobuf:"varint,1,opt,name=time,proto3" json:"time,omitempty"`
+	PageBits uint32 `protobuf:"varint,2,opt,name=page_bits,json=pageBits,proto3" json:"page_bits,omitempty"`
+	// Ordered by token address, byte by byte.
+	Prices        []*Price `protobuf:"bytes,3,rep,name=prices,proto3" json:"prices,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Prices) Reset() {
+	*x = Prices{}
+	mi := &file_splits_v1_files_proto_msgTypes[41]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Prices) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Prices) ProtoMessage() {}
+
+func (x *Prices) ProtoReflect() protoreflect.Message {
+	mi := &file_splits_v1_files_proto_msgTypes[41]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Prices.ProtoReflect.Descriptor instead.
+func (*Prices) Descriptor() ([]byte, []int) {
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{41}
+}
+
+func (x *Prices) GetTime() uint64 {
+	if x != nil {
+		return x.Time
+	}
+	return 0
+}
+
+func (x *Prices) GetPageBits() uint32 {
+	if x != nil {
+		return x.PageBits
+	}
+	return 0
+}
+
+func (x *Prices) GetPrices() []*Price {
+	if x != nil {
+		return x.Prices
+	}
+	return nil
+}
+
 type ActivityIndex_Entry struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Lowest event number and its timestamp.
@@ -3826,7 +4020,7 @@ type ActivityIndex_Entry struct {
 
 func (x *ActivityIndex_Entry) Reset() {
 	*x = ActivityIndex_Entry{}
-	mi := &file_splits_v1_files_proto_msgTypes[40]
+	mi := &file_splits_v1_files_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3838,7 +4032,7 @@ func (x *ActivityIndex_Entry) String() string {
 func (*ActivityIndex_Entry) ProtoMessage() {}
 
 func (x *ActivityIndex_Entry) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[40]
+	mi := &file_splits_v1_files_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3883,7 +4077,7 @@ type Distribution_Payment struct {
 
 func (x *Distribution_Payment) Reset() {
 	*x = Distribution_Payment{}
-	mi := &file_splits_v1_files_proto_msgTypes[41]
+	mi := &file_splits_v1_files_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3895,7 +4089,7 @@ func (x *Distribution_Payment) String() string {
 func (*Distribution_Payment) ProtoMessage() {}
 
 func (x *Distribution_Payment) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[41]
+	mi := &file_splits_v1_files_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3951,7 +4145,7 @@ type SplitChange_Entry struct {
 
 func (x *SplitChange_Entry) Reset() {
 	*x = SplitChange_Entry{}
-	mi := &file_splits_v1_files_proto_msgTypes[42]
+	mi := &file_splits_v1_files_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3963,7 +4157,7 @@ func (x *SplitChange_Entry) String() string {
 func (*SplitChange_Entry) ProtoMessage() {}
 
 func (x *SplitChange_Entry) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[42]
+	mi := &file_splits_v1_files_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4018,7 +4212,7 @@ type Calls_Call struct {
 
 func (x *Calls_Call) Reset() {
 	*x = Calls_Call{}
-	mi := &file_splits_v1_files_proto_msgTypes[43]
+	mi := &file_splits_v1_files_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4030,7 +4224,7 @@ func (x *Calls_Call) String() string {
 func (*Calls_Call) ProtoMessage() {}
 
 func (x *Calls_Call) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[43]
+	mi := &file_splits_v1_files_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4081,7 +4275,7 @@ type Swaps_Swap struct {
 
 func (x *Swaps_Swap) Reset() {
 	*x = Swaps_Swap{}
-	mi := &file_splits_v1_files_proto_msgTypes[44]
+	mi := &file_splits_v1_files_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4093,7 +4287,7 @@ func (x *Swaps_Swap) String() string {
 func (*Swaps_Swap) ProtoMessage() {}
 
 func (x *Swaps_Swap) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[44]
+	mi := &file_splits_v1_files_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4424,7 +4618,16 @@ const file_splits_v1_files_proto_rawDesc = "" +
 	"\x05lines\x18\x03 \x03(\v2\x13.splits.v1.FeedLineR\x05lines\"`\n" +
 	"\tFeedChunk\x12(\n" +
 	"\x06tokens\x18\x01 \x03(\v2\x10.splits.v1.TokenR\x06tokens\x12)\n" +
-	"\x05lines\x18\x02 \x03(\v2\x13.splits.v1.FeedLineR\x05lines*\xdd\x02\n" +
+	"\x05lines\x18\x02 \x03(\v2\x13.splits.v1.FeedLineR\x05lines\"q\n" +
+	"\x05Price\x12\x14\n" +
+	"\x05token\x18\x01 \x01(\fR\x05token\x12\x10\n" +
+	"\x03usd\x18\x02 \x01(\x01R\x03usd\x12\x10\n" +
+	"\x03age\x18\x03 \x01(\rR\x03age\x12.\n" +
+	"\x06source\x18\x04 \x01(\x0e2\x16.splits.v1.PriceSourceR\x06source\"c\n" +
+	"\x06Prices\x12\x12\n" +
+	"\x04time\x18\x01 \x01(\x04R\x04time\x12\x1b\n" +
+	"\tpage_bits\x18\x02 \x01(\rR\bpageBits\x12(\n" +
+	"\x06prices\x18\x03 \x03(\v2\x10.splits.v1.PriceR\x06prices*\xdd\x02\n" +
 	"\vAccountType\x12\x1c\n" +
 	"\x18ACCOUNT_TYPE_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11ACCOUNT_TYPE_USER\x10\x01\x12\x16\n" +
@@ -4526,7 +4729,11 @@ const file_splits_v1_files_proto_rawDesc = "" +
 	"\x10VARIANT_TRANSFER\x10\x03\x12\x14\n" +
 	"\x10VARIANT_INITIATE\x10\x04\x12\x12\n" +
 	"\x0eVARIANT_CANCEL\x10\x05\x12\x10\n" +
-	"\fVARIANT_MINT\x10\x06B3Z1github.com/pk910/splits-explorer/indexer/splitspbb\x06proto3"
+	"\fVARIANT_MINT\x10\x06*c\n" +
+	"\vPriceSource\x12\x1c\n" +
+	"\x18PRICE_SOURCE_UNSPECIFIED\x10\x00\x12\x1a\n" +
+	"\x16PRICE_SOURCE_DEFILLAMA\x10\x01\x12\x1a\n" +
+	"\x16PRICE_SOURCE_COINGECKO\x10\x02B3Z1github.com/pk910/splits-explorer/indexer/splitspbb\x06proto3"
 
 var (
 	file_splits_v1_files_proto_rawDescOnce sync.Once
@@ -4540,8 +4747,8 @@ func file_splits_v1_files_proto_rawDescGZIP() []byte {
 	return file_splits_v1_files_proto_rawDescData
 }
 
-var file_splits_v1_files_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
-var file_splits_v1_files_proto_msgTypes = make([]protoimpl.MessageInfo, 45)
+var file_splits_v1_files_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
+var file_splits_v1_files_proto_msgTypes = make([]protoimpl.MessageInfo, 47)
 var file_splits_v1_files_proto_goTypes = []any{
 	(AccountType)(0),             // 0: splits.v1.AccountType
 	(ParentKind)(0),              // 1: splits.v1.ParentKind
@@ -4550,129 +4757,134 @@ var file_splits_v1_files_proto_goTypes = []any{
 	(Role)(0),                    // 4: splits.v1.Role
 	(EventKind)(0),               // 5: splits.v1.EventKind
 	(Variant)(0),                 // 6: splits.v1.Variant
-	(*Token)(nil),                // 7: splits.v1.Token
-	(*TokenAmount)(nil),          // 8: splits.v1.TokenAmount
-	(*DetailRef)(nil),            // 9: splits.v1.DetailRef
-	(*Line)(nil),                 // 10: splits.v1.Line
-	(*Head)(nil),                 // 11: splits.v1.Head
-	(*Account)(nil),              // 12: splits.v1.Account
-	(*Totals)(nil),               // 13: splits.v1.Totals
-	(*Total)(nil),                // 14: splits.v1.Total
-	(*Members)(nil),              // 15: splits.v1.Members
-	(*Member)(nil),               // 16: splits.v1.Member
-	(*Relations)(nil),            // 17: splits.v1.Relations
-	(*Relation)(nil),             // 18: splits.v1.Relation
-	(*Activity)(nil),             // 19: splits.v1.Activity
-	(*Split)(nil),                // 20: splits.v1.Split
-	(*LiquidSplit)(nil),          // 21: splits.v1.LiquidSplit
-	(*Tranche)(nil),              // 22: splits.v1.Tranche
-	(*Waterfall)(nil),            // 23: splits.v1.Waterfall
-	(*VestingStream)(nil),        // 24: splits.v1.VestingStream
-	(*Vesting)(nil),              // 25: splits.v1.Vesting
-	(*PairOverride)(nil),         // 26: splits.v1.PairOverride
-	(*SwapTotal)(nil),            // 27: splits.v1.SwapTotal
-	(*Swapper)(nil),              // 28: splits.v1.Swapper
-	(*PassThroughWallet)(nil),    // 29: splits.v1.PassThroughWallet
-	(*ChainlinkFeed)(nil),        // 30: splits.v1.ChainlinkFeed
-	(*OraclePair)(nil),           // 31: splits.v1.OraclePair
-	(*Oracle)(nil),               // 32: splits.v1.Oracle
-	(*ActivityChunk)(nil),        // 33: splits.v1.ActivityChunk
-	(*ActivityIndex)(nil),        // 34: splits.v1.ActivityIndex
-	(*MembersPage)(nil),          // 35: splits.v1.MembersPage
-	(*RelationsChunk)(nil),       // 36: splits.v1.RelationsChunk
-	(*TotalsPage)(nil),           // 37: splits.v1.TotalsPage
-	(*Detail)(nil),               // 38: splits.v1.Detail
-	(*Distribution)(nil),         // 39: splits.v1.Distribution
-	(*SplitChange)(nil),          // 40: splits.v1.SplitChange
-	(*Amounts)(nil),              // 41: splits.v1.Amounts
-	(*Calls)(nil),                // 42: splits.v1.Calls
-	(*Swaps)(nil),                // 43: splits.v1.Swaps
-	(*FeedLine)(nil),             // 44: splits.v1.FeedLine
-	(*Feed)(nil),                 // 45: splits.v1.Feed
-	(*FeedChunk)(nil),            // 46: splits.v1.FeedChunk
-	(*ActivityIndex_Entry)(nil),  // 47: splits.v1.ActivityIndex.Entry
-	(*Distribution_Payment)(nil), // 48: splits.v1.Distribution.Payment
-	(*SplitChange_Entry)(nil),    // 49: splits.v1.SplitChange.Entry
-	(*Calls_Call)(nil),           // 50: splits.v1.Calls.Call
-	(*Swaps_Swap)(nil),           // 51: splits.v1.Swaps.Swap
+	(PriceSource)(0),             // 7: splits.v1.PriceSource
+	(*Token)(nil),                // 8: splits.v1.Token
+	(*TokenAmount)(nil),          // 9: splits.v1.TokenAmount
+	(*DetailRef)(nil),            // 10: splits.v1.DetailRef
+	(*Line)(nil),                 // 11: splits.v1.Line
+	(*Head)(nil),                 // 12: splits.v1.Head
+	(*Account)(nil),              // 13: splits.v1.Account
+	(*Totals)(nil),               // 14: splits.v1.Totals
+	(*Total)(nil),                // 15: splits.v1.Total
+	(*Members)(nil),              // 16: splits.v1.Members
+	(*Member)(nil),               // 17: splits.v1.Member
+	(*Relations)(nil),            // 18: splits.v1.Relations
+	(*Relation)(nil),             // 19: splits.v1.Relation
+	(*Activity)(nil),             // 20: splits.v1.Activity
+	(*Split)(nil),                // 21: splits.v1.Split
+	(*LiquidSplit)(nil),          // 22: splits.v1.LiquidSplit
+	(*Tranche)(nil),              // 23: splits.v1.Tranche
+	(*Waterfall)(nil),            // 24: splits.v1.Waterfall
+	(*VestingStream)(nil),        // 25: splits.v1.VestingStream
+	(*Vesting)(nil),              // 26: splits.v1.Vesting
+	(*PairOverride)(nil),         // 27: splits.v1.PairOverride
+	(*SwapTotal)(nil),            // 28: splits.v1.SwapTotal
+	(*Swapper)(nil),              // 29: splits.v1.Swapper
+	(*PassThroughWallet)(nil),    // 30: splits.v1.PassThroughWallet
+	(*ChainlinkFeed)(nil),        // 31: splits.v1.ChainlinkFeed
+	(*OraclePair)(nil),           // 32: splits.v1.OraclePair
+	(*Oracle)(nil),               // 33: splits.v1.Oracle
+	(*ActivityChunk)(nil),        // 34: splits.v1.ActivityChunk
+	(*ActivityIndex)(nil),        // 35: splits.v1.ActivityIndex
+	(*MembersPage)(nil),          // 36: splits.v1.MembersPage
+	(*RelationsChunk)(nil),       // 37: splits.v1.RelationsChunk
+	(*TotalsPage)(nil),           // 38: splits.v1.TotalsPage
+	(*Detail)(nil),               // 39: splits.v1.Detail
+	(*Distribution)(nil),         // 40: splits.v1.Distribution
+	(*SplitChange)(nil),          // 41: splits.v1.SplitChange
+	(*Amounts)(nil),              // 42: splits.v1.Amounts
+	(*Calls)(nil),                // 43: splits.v1.Calls
+	(*Swaps)(nil),                // 44: splits.v1.Swaps
+	(*FeedLine)(nil),             // 45: splits.v1.FeedLine
+	(*Feed)(nil),                 // 46: splits.v1.Feed
+	(*FeedChunk)(nil),            // 47: splits.v1.FeedChunk
+	(*Price)(nil),                // 48: splits.v1.Price
+	(*Prices)(nil),               // 49: splits.v1.Prices
+	(*ActivityIndex_Entry)(nil),  // 50: splits.v1.ActivityIndex.Entry
+	(*Distribution_Payment)(nil), // 51: splits.v1.Distribution.Payment
+	(*SplitChange_Entry)(nil),    // 52: splits.v1.SplitChange.Entry
+	(*Calls_Call)(nil),           // 53: splits.v1.Calls.Call
+	(*Swaps_Swap)(nil),           // 54: splits.v1.Swaps.Swap
 }
 var file_splits_v1_files_proto_depIdxs = []int32{
 	5,  // 0: splits.v1.Line.kind:type_name -> splits.v1.EventKind
 	6,  // 1: splits.v1.Line.variant:type_name -> splits.v1.Variant
 	0,  // 2: splits.v1.Line.contract_type:type_name -> splits.v1.AccountType
 	0,  // 3: splits.v1.Line.party_type:type_name -> splits.v1.AccountType
-	8,  // 4: splits.v1.Line.amounts:type_name -> splits.v1.TokenAmount
-	9,  // 5: splits.v1.Line.detail_at:type_name -> splits.v1.DetailRef
-	12, // 6: splits.v1.Head.account:type_name -> splits.v1.Account
-	20, // 7: splits.v1.Head.split:type_name -> splits.v1.Split
-	21, // 8: splits.v1.Head.liquid_split:type_name -> splits.v1.LiquidSplit
-	23, // 9: splits.v1.Head.waterfall:type_name -> splits.v1.Waterfall
-	25, // 10: splits.v1.Head.vesting:type_name -> splits.v1.Vesting
-	28, // 11: splits.v1.Head.swapper:type_name -> splits.v1.Swapper
-	29, // 12: splits.v1.Head.pass_through_wallet:type_name -> splits.v1.PassThroughWallet
-	32, // 13: splits.v1.Head.oracle:type_name -> splits.v1.Oracle
-	7,  // 14: splits.v1.Head.tokens:type_name -> splits.v1.Token
-	13, // 15: splits.v1.Head.totals:type_name -> splits.v1.Totals
-	15, // 16: splits.v1.Head.members:type_name -> splits.v1.Members
-	17, // 17: splits.v1.Head.relations:type_name -> splits.v1.Relations
-	19, // 18: splits.v1.Head.activity:type_name -> splits.v1.Activity
+	9,  // 4: splits.v1.Line.amounts:type_name -> splits.v1.TokenAmount
+	10, // 5: splits.v1.Line.detail_at:type_name -> splits.v1.DetailRef
+	13, // 6: splits.v1.Head.account:type_name -> splits.v1.Account
+	21, // 7: splits.v1.Head.split:type_name -> splits.v1.Split
+	22, // 8: splits.v1.Head.liquid_split:type_name -> splits.v1.LiquidSplit
+	24, // 9: splits.v1.Head.waterfall:type_name -> splits.v1.Waterfall
+	26, // 10: splits.v1.Head.vesting:type_name -> splits.v1.Vesting
+	29, // 11: splits.v1.Head.swapper:type_name -> splits.v1.Swapper
+	30, // 12: splits.v1.Head.pass_through_wallet:type_name -> splits.v1.PassThroughWallet
+	33, // 13: splits.v1.Head.oracle:type_name -> splits.v1.Oracle
+	8,  // 14: splits.v1.Head.tokens:type_name -> splits.v1.Token
+	14, // 15: splits.v1.Head.totals:type_name -> splits.v1.Totals
+	16, // 16: splits.v1.Head.members:type_name -> splits.v1.Members
+	18, // 17: splits.v1.Head.relations:type_name -> splits.v1.Relations
+	20, // 18: splits.v1.Head.activity:type_name -> splits.v1.Activity
 	0,  // 19: splits.v1.Account.type:type_name -> splits.v1.AccountType
 	1,  // 20: splits.v1.Account.parent:type_name -> splits.v1.ParentKind
-	14, // 21: splits.v1.Totals.rows:type_name -> splits.v1.Total
-	16, // 22: splits.v1.Members.rows:type_name -> splits.v1.Member
+	15, // 21: splits.v1.Totals.rows:type_name -> splits.v1.Total
+	17, // 22: splits.v1.Members.rows:type_name -> splits.v1.Member
 	0,  // 23: splits.v1.Member.type:type_name -> splits.v1.AccountType
-	8,  // 24: splits.v1.Member.earned:type_name -> splits.v1.TokenAmount
-	18, // 25: splits.v1.Relations.rows:type_name -> splits.v1.Relation
+	9,  // 24: splits.v1.Member.earned:type_name -> splits.v1.TokenAmount
+	19, // 25: splits.v1.Relations.rows:type_name -> splits.v1.Relation
 	0,  // 26: splits.v1.Relation.contract_type:type_name -> splits.v1.AccountType
 	1,  // 27: splits.v1.Relation.parent:type_name -> splits.v1.ParentKind
 	4,  // 28: splits.v1.Relation.role:type_name -> splits.v1.Role
-	10, // 29: splits.v1.Activity.lines:type_name -> splits.v1.Line
+	11, // 29: splits.v1.Activity.lines:type_name -> splits.v1.Line
 	2,  // 30: splits.v1.Split.direction:type_name -> splits.v1.Direction
 	0,  // 31: splits.v1.Tranche.recipient_type:type_name -> splits.v1.AccountType
-	22, // 32: splits.v1.Waterfall.tranches:type_name -> splits.v1.Tranche
+	23, // 32: splits.v1.Waterfall.tranches:type_name -> splits.v1.Tranche
 	0,  // 33: splits.v1.Vesting.beneficiary_type:type_name -> splits.v1.AccountType
-	24, // 34: splits.v1.Vesting.streams:type_name -> splits.v1.VestingStream
-	8,  // 35: splits.v1.SwapTotal.outputs:type_name -> splits.v1.TokenAmount
-	26, // 36: splits.v1.Swapper.overrides:type_name -> splits.v1.PairOverride
-	27, // 37: splits.v1.Swapper.swap_totals:type_name -> splits.v1.SwapTotal
+	25, // 34: splits.v1.Vesting.streams:type_name -> splits.v1.VestingStream
+	9,  // 35: splits.v1.SwapTotal.outputs:type_name -> splits.v1.TokenAmount
+	27, // 36: splits.v1.Swapper.overrides:type_name -> splits.v1.PairOverride
+	28, // 37: splits.v1.Swapper.swap_totals:type_name -> splits.v1.SwapTotal
 	0,  // 38: splits.v1.PassThroughWallet.pass_through_account_type:type_name -> splits.v1.AccountType
-	27, // 39: splits.v1.PassThroughWallet.swap_totals:type_name -> splits.v1.SwapTotal
-	30, // 40: splits.v1.OraclePair.feeds:type_name -> splits.v1.ChainlinkFeed
+	28, // 39: splits.v1.PassThroughWallet.swap_totals:type_name -> splits.v1.SwapTotal
+	31, // 40: splits.v1.OraclePair.feeds:type_name -> splits.v1.ChainlinkFeed
 	3,  // 41: splits.v1.Oracle.kind:type_name -> splits.v1.OracleKind
-	31, // 42: splits.v1.Oracle.pairs:type_name -> splits.v1.OraclePair
-	7,  // 43: splits.v1.ActivityChunk.tokens:type_name -> splits.v1.Token
-	10, // 44: splits.v1.ActivityChunk.lines:type_name -> splits.v1.Line
-	47, // 45: splits.v1.ActivityIndex.chunks:type_name -> splits.v1.ActivityIndex.Entry
-	7,  // 46: splits.v1.MembersPage.tokens:type_name -> splits.v1.Token
-	16, // 47: splits.v1.MembersPage.rows:type_name -> splits.v1.Member
-	18, // 48: splits.v1.RelationsChunk.rows:type_name -> splits.v1.Relation
-	7,  // 49: splits.v1.TotalsPage.tokens:type_name -> splits.v1.Token
-	14, // 50: splits.v1.TotalsPage.rows:type_name -> splits.v1.Total
-	7,  // 51: splits.v1.Detail.tokens:type_name -> splits.v1.Token
-	39, // 52: splits.v1.Detail.distribution:type_name -> splits.v1.Distribution
-	40, // 53: splits.v1.Detail.split_change:type_name -> splits.v1.SplitChange
-	41, // 54: splits.v1.Detail.amounts:type_name -> splits.v1.Amounts
-	42, // 55: splits.v1.Detail.calls:type_name -> splits.v1.Calls
-	43, // 56: splits.v1.Detail.swaps:type_name -> splits.v1.Swaps
-	48, // 57: splits.v1.Distribution.payments:type_name -> splits.v1.Distribution.Payment
-	49, // 58: splits.v1.SplitChange.added:type_name -> splits.v1.SplitChange.Entry
-	49, // 59: splits.v1.SplitChange.removed:type_name -> splits.v1.SplitChange.Entry
-	8,  // 60: splits.v1.Amounts.amounts:type_name -> splits.v1.TokenAmount
-	50, // 61: splits.v1.Calls.calls:type_name -> splits.v1.Calls.Call
-	51, // 62: splits.v1.Swaps.swaps:type_name -> splits.v1.Swaps.Swap
+	32, // 42: splits.v1.Oracle.pairs:type_name -> splits.v1.OraclePair
+	8,  // 43: splits.v1.ActivityChunk.tokens:type_name -> splits.v1.Token
+	11, // 44: splits.v1.ActivityChunk.lines:type_name -> splits.v1.Line
+	50, // 45: splits.v1.ActivityIndex.chunks:type_name -> splits.v1.ActivityIndex.Entry
+	8,  // 46: splits.v1.MembersPage.tokens:type_name -> splits.v1.Token
+	17, // 47: splits.v1.MembersPage.rows:type_name -> splits.v1.Member
+	19, // 48: splits.v1.RelationsChunk.rows:type_name -> splits.v1.Relation
+	8,  // 49: splits.v1.TotalsPage.tokens:type_name -> splits.v1.Token
+	15, // 50: splits.v1.TotalsPage.rows:type_name -> splits.v1.Total
+	8,  // 51: splits.v1.Detail.tokens:type_name -> splits.v1.Token
+	40, // 52: splits.v1.Detail.distribution:type_name -> splits.v1.Distribution
+	41, // 53: splits.v1.Detail.split_change:type_name -> splits.v1.SplitChange
+	42, // 54: splits.v1.Detail.amounts:type_name -> splits.v1.Amounts
+	43, // 55: splits.v1.Detail.calls:type_name -> splits.v1.Calls
+	44, // 56: splits.v1.Detail.swaps:type_name -> splits.v1.Swaps
+	51, // 57: splits.v1.Distribution.payments:type_name -> splits.v1.Distribution.Payment
+	52, // 58: splits.v1.SplitChange.added:type_name -> splits.v1.SplitChange.Entry
+	52, // 59: splits.v1.SplitChange.removed:type_name -> splits.v1.SplitChange.Entry
+	9,  // 60: splits.v1.Amounts.amounts:type_name -> splits.v1.TokenAmount
+	53, // 61: splits.v1.Calls.calls:type_name -> splits.v1.Calls.Call
+	54, // 62: splits.v1.Swaps.swaps:type_name -> splits.v1.Swaps.Swap
 	0,  // 63: splits.v1.FeedLine.contract_type:type_name -> splits.v1.AccountType
-	10, // 64: splits.v1.FeedLine.line:type_name -> splits.v1.Line
-	7,  // 65: splits.v1.Feed.tokens:type_name -> splits.v1.Token
-	44, // 66: splits.v1.Feed.lines:type_name -> splits.v1.FeedLine
-	7,  // 67: splits.v1.FeedChunk.tokens:type_name -> splits.v1.Token
-	44, // 68: splits.v1.FeedChunk.lines:type_name -> splits.v1.FeedLine
-	0,  // 69: splits.v1.Distribution.Payment.recipient_type:type_name -> splits.v1.AccountType
-	0,  // 70: splits.v1.SplitChange.Entry.type:type_name -> splits.v1.AccountType
-	71, // [71:71] is the sub-list for method output_type
-	71, // [71:71] is the sub-list for method input_type
-	71, // [71:71] is the sub-list for extension type_name
-	71, // [71:71] is the sub-list for extension extendee
-	0,  // [0:71] is the sub-list for field type_name
+	11, // 64: splits.v1.FeedLine.line:type_name -> splits.v1.Line
+	8,  // 65: splits.v1.Feed.tokens:type_name -> splits.v1.Token
+	45, // 66: splits.v1.Feed.lines:type_name -> splits.v1.FeedLine
+	8,  // 67: splits.v1.FeedChunk.tokens:type_name -> splits.v1.Token
+	45, // 68: splits.v1.FeedChunk.lines:type_name -> splits.v1.FeedLine
+	7,  // 69: splits.v1.Price.source:type_name -> splits.v1.PriceSource
+	48, // 70: splits.v1.Prices.prices:type_name -> splits.v1.Price
+	0,  // 71: splits.v1.Distribution.Payment.recipient_type:type_name -> splits.v1.AccountType
+	0,  // 72: splits.v1.SplitChange.Entry.type:type_name -> splits.v1.AccountType
+	73, // [73:73] is the sub-list for method output_type
+	73, // [73:73] is the sub-list for method input_type
+	73, // [73:73] is the sub-list for extension type_name
+	73, // [73:73] is the sub-list for extension extendee
+	0,  // [0:73] is the sub-list for field type_name
 }
 
 func init() { file_splits_v1_files_proto_init() }
@@ -4704,8 +4916,8 @@ func file_splits_v1_files_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_splits_v1_files_proto_rawDesc), len(file_splits_v1_files_proto_rawDesc)),
-			NumEnums:      7,
-			NumMessages:   45,
+			NumEnums:      8,
+			NumMessages:   47,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

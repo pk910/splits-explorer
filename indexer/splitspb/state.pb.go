@@ -190,6 +190,52 @@ func (x *TokensChunk) GetTokens() []*Token {
 	return nil
 }
 
+// PriceState is v1/{chain}/x/prices: what the indexer remembers about the
+// prices of the tokens of the chain between its rounds of requests.
+type PriceState struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Tokens        []*PriceState_Token    `protobuf:"bytes,1,rep,name=tokens,proto3" json:"tokens,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PriceState) Reset() {
+	*x = PriceState{}
+	mi := &file_splits_v1_state_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PriceState) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PriceState) ProtoMessage() {}
+
+func (x *PriceState) ProtoReflect() protoreflect.Message {
+	mi := &file_splits_v1_state_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PriceState.ProtoReflect.Descriptor instead.
+func (*PriceState) Descriptor() ([]byte, []int) {
+	return file_splits_v1_state_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *PriceState) GetTokens() []*PriceState_Token {
+	if x != nil {
+		return x.Tokens
+	}
+	return nil
+}
+
 // Journal is v1/{chain}/x/j/{batch}: everything one batch writes. It is
 // stored before any of its objects, so that a batch that was interrupted
 // can be applied again. Every entry replaces a whole object, which makes
@@ -209,7 +255,7 @@ type Journal struct {
 
 func (x *Journal) Reset() {
 	*x = Journal{}
-	mi := &file_splits_v1_state_proto_msgTypes[3]
+	mi := &file_splits_v1_state_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -221,7 +267,7 @@ func (x *Journal) String() string {
 func (*Journal) ProtoMessage() {}
 
 func (x *Journal) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_state_proto_msgTypes[3]
+	mi := &file_splits_v1_state_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -234,7 +280,7 @@ func (x *Journal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Journal.ProtoReflect.Descriptor instead.
 func (*Journal) Descriptor() ([]byte, []int) {
-	return file_splits_v1_state_proto_rawDescGZIP(), []int{3}
+	return file_splits_v1_state_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *Journal) GetChain() uint64 {
@@ -279,6 +325,113 @@ func (x *Journal) GetPuts() []*Journal_Put {
 	return nil
 }
 
+type PriceState_Token struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Address []byte                 `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
+	// The last price a source returned, when (Unix seconds) and which
+	// source; unset for a token that never had one.
+	Usd       float64     `protobuf:"fixed64,2,opt,name=usd,proto3" json:"usd,omitempty"`
+	PriceTime uint64      `protobuf:"varint,3,opt,name=price_time,json=priceTime,proto3" json:"price_time,omitempty"`
+	Source    PriceSource `protobuf:"varint,4,opt,name=source,proto3,enum=splits.v1.PriceSource" json:"source,omitempty"`
+	// The token has a price and is asked about in every round. Without it
+	// the token is asked about rarely.
+	Priced bool `protobuf:"varint,5,opt,name=priced,proto3" json:"priced,omitempty"`
+	// When each source was last asked about the token, Unix seconds; zero:
+	// never.
+	AskedDefillama uint64 `protobuf:"varint,6,opt,name=asked_defillama,json=askedDefillama,proto3" json:"asked_defillama,omitempty"`
+	AskedCoingecko uint64 `protobuf:"varint,7,opt,name=asked_coingecko,json=askedCoingecko,proto3" json:"asked_coingecko,omitempty"`
+	// Rounds in a row in which the source of the price returned none.
+	Misses        uint32 `protobuf:"varint,8,opt,name=misses,proto3" json:"misses,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PriceState_Token) Reset() {
+	*x = PriceState_Token{}
+	mi := &file_splits_v1_state_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PriceState_Token) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PriceState_Token) ProtoMessage() {}
+
+func (x *PriceState_Token) ProtoReflect() protoreflect.Message {
+	mi := &file_splits_v1_state_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PriceState_Token.ProtoReflect.Descriptor instead.
+func (*PriceState_Token) Descriptor() ([]byte, []int) {
+	return file_splits_v1_state_proto_rawDescGZIP(), []int{3, 0}
+}
+
+func (x *PriceState_Token) GetAddress() []byte {
+	if x != nil {
+		return x.Address
+	}
+	return nil
+}
+
+func (x *PriceState_Token) GetUsd() float64 {
+	if x != nil {
+		return x.Usd
+	}
+	return 0
+}
+
+func (x *PriceState_Token) GetPriceTime() uint64 {
+	if x != nil {
+		return x.PriceTime
+	}
+	return 0
+}
+
+func (x *PriceState_Token) GetSource() PriceSource {
+	if x != nil {
+		return x.Source
+	}
+	return PriceSource_PRICE_SOURCE_UNSPECIFIED
+}
+
+func (x *PriceState_Token) GetPriced() bool {
+	if x != nil {
+		return x.Priced
+	}
+	return false
+}
+
+func (x *PriceState_Token) GetAskedDefillama() uint64 {
+	if x != nil {
+		return x.AskedDefillama
+	}
+	return 0
+}
+
+func (x *PriceState_Token) GetAskedCoingecko() uint64 {
+	if x != nil {
+		return x.AskedCoingecko
+	}
+	return 0
+}
+
+func (x *PriceState_Token) GetMisses() uint32 {
+	if x != nil {
+		return x.Misses
+	}
+	return 0
+}
+
 type Journal_Put struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Key below the prefix of the format, for example "1/a/{addr}/e/3".
@@ -298,7 +451,7 @@ type Journal_Put struct {
 
 func (x *Journal_Put) Reset() {
 	*x = Journal_Put{}
-	mi := &file_splits_v1_state_proto_msgTypes[4]
+	mi := &file_splits_v1_state_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -310,7 +463,7 @@ func (x *Journal_Put) String() string {
 func (*Journal_Put) ProtoMessage() {}
 
 func (x *Journal_Put) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_state_proto_msgTypes[4]
+	mi := &file_splits_v1_state_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -323,7 +476,7 @@ func (x *Journal_Put) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Journal_Put.ProtoReflect.Descriptor instead.
 func (*Journal_Put) Descriptor() ([]byte, []int) {
-	return file_splits_v1_state_proto_rawDescGZIP(), []int{3, 0}
+	return file_splits_v1_state_proto_rawDescGZIP(), []int{4, 0}
 }
 
 func (x *Journal_Put) GetKey() string {
@@ -374,7 +527,20 @@ const file_splits_v1_state_proto_rawDesc = "" +
 	"\x0eContractsChunk\x121\n" +
 	"\tcontracts\x18\x01 \x03(\v2\x13.splits.v1.ContractR\tcontracts\"7\n" +
 	"\vTokensChunk\x12(\n" +
-	"\x06tokens\x18\x01 \x03(\v2\x10.splits.v1.TokenR\x06tokens\"\xb1\x02\n" +
+	"\x06tokens\x18\x01 \x03(\v2\x10.splits.v1.TokenR\x06tokens\"\xc8\x02\n" +
+	"\n" +
+	"PriceState\x123\n" +
+	"\x06tokens\x18\x01 \x03(\v2\x1b.splits.v1.PriceState.TokenR\x06tokens\x1a\x84\x02\n" +
+	"\x05Token\x12\x18\n" +
+	"\aaddress\x18\x01 \x01(\fR\aaddress\x12\x10\n" +
+	"\x03usd\x18\x02 \x01(\x01R\x03usd\x12\x1d\n" +
+	"\n" +
+	"price_time\x18\x03 \x01(\x04R\tpriceTime\x12.\n" +
+	"\x06source\x18\x04 \x01(\x0e2\x16.splits.v1.PriceSourceR\x06source\x12\x16\n" +
+	"\x06priced\x18\x05 \x01(\bR\x06priced\x12'\n" +
+	"\x0fasked_defillama\x18\x06 \x01(\x04R\x0easkedDefillama\x12'\n" +
+	"\x0fasked_coingecko\x18\a \x01(\x04R\x0easkedCoingecko\x12\x16\n" +
+	"\x06misses\x18\b \x01(\rR\x06misses\"\xb1\x02\n" +
 	"\aJournal\x12\x14\n" +
 	"\x05chain\x18\x01 \x01(\x04R\x05chain\x12\x14\n" +
 	"\x05batch\x18\x02 \x01(\x04R\x05batch\x12\x1d\n" +
@@ -403,28 +569,33 @@ func file_splits_v1_state_proto_rawDescGZIP() []byte {
 	return file_splits_v1_state_proto_rawDescData
 }
 
-var file_splits_v1_state_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_splits_v1_state_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_splits_v1_state_proto_goTypes = []any{
-	(*Contract)(nil),       // 0: splits.v1.Contract
-	(*ContractsChunk)(nil), // 1: splits.v1.ContractsChunk
-	(*TokensChunk)(nil),    // 2: splits.v1.TokensChunk
-	(*Journal)(nil),        // 3: splits.v1.Journal
-	(*Journal_Put)(nil),    // 4: splits.v1.Journal.Put
-	(AccountType)(0),       // 5: splits.v1.AccountType
-	(OracleKind)(0),        // 6: splits.v1.OracleKind
-	(*Token)(nil),          // 7: splits.v1.Token
+	(*Contract)(nil),         // 0: splits.v1.Contract
+	(*ContractsChunk)(nil),   // 1: splits.v1.ContractsChunk
+	(*TokensChunk)(nil),      // 2: splits.v1.TokensChunk
+	(*PriceState)(nil),       // 3: splits.v1.PriceState
+	(*Journal)(nil),          // 4: splits.v1.Journal
+	(*PriceState_Token)(nil), // 5: splits.v1.PriceState.Token
+	(*Journal_Put)(nil),      // 6: splits.v1.Journal.Put
+	(AccountType)(0),         // 7: splits.v1.AccountType
+	(OracleKind)(0),          // 8: splits.v1.OracleKind
+	(*Token)(nil),            // 9: splits.v1.Token
+	(PriceSource)(0),         // 10: splits.v1.PriceSource
 }
 var file_splits_v1_state_proto_depIdxs = []int32{
-	5, // 0: splits.v1.Contract.type:type_name -> splits.v1.AccountType
-	6, // 1: splits.v1.Contract.oracle:type_name -> splits.v1.OracleKind
-	0, // 2: splits.v1.ContractsChunk.contracts:type_name -> splits.v1.Contract
-	7, // 3: splits.v1.TokensChunk.tokens:type_name -> splits.v1.Token
-	4, // 4: splits.v1.Journal.puts:type_name -> splits.v1.Journal.Put
-	5, // [5:5] is the sub-list for method output_type
-	5, // [5:5] is the sub-list for method input_type
-	5, // [5:5] is the sub-list for extension type_name
-	5, // [5:5] is the sub-list for extension extendee
-	0, // [0:5] is the sub-list for field type_name
+	7,  // 0: splits.v1.Contract.type:type_name -> splits.v1.AccountType
+	8,  // 1: splits.v1.Contract.oracle:type_name -> splits.v1.OracleKind
+	0,  // 2: splits.v1.ContractsChunk.contracts:type_name -> splits.v1.Contract
+	9,  // 3: splits.v1.TokensChunk.tokens:type_name -> splits.v1.Token
+	5,  // 4: splits.v1.PriceState.tokens:type_name -> splits.v1.PriceState.Token
+	6,  // 5: splits.v1.Journal.puts:type_name -> splits.v1.Journal.Put
+	10, // 6: splits.v1.PriceState.Token.source:type_name -> splits.v1.PriceSource
+	7,  // [7:7] is the sub-list for method output_type
+	7,  // [7:7] is the sub-list for method input_type
+	7,  // [7:7] is the sub-list for extension type_name
+	7,  // [7:7] is the sub-list for extension extendee
+	0,  // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_splits_v1_state_proto_init() }
@@ -439,7 +610,7 @@ func file_splits_v1_state_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_splits_v1_state_proto_rawDesc), len(file_splits_v1_state_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   5,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

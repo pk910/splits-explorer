@@ -80,6 +80,16 @@ func FeedChunkKey(chain uint64, n uint32) string {
 	return FeedKey(chain) + "/" + strconv.FormatUint(uint64(n), 10)
 }
 
+// PricesKey is the key of the prices of a chain's tokens.
+func PricesKey(chain uint64) string {
+	return chainPrefix(chain) + "prices"
+}
+
+// PricesPageKey is the key of page n of the prices of a chain's tokens.
+func PricesPageKey(chain uint64, n uint32) string {
+	return PricesKey(chain) + "/" + strconv.FormatUint(uint64(n), 10)
+}
+
 // The indexer's own state of a chain lives under x/ and is not readable
 // without credentials.
 
@@ -102,6 +112,12 @@ func ContractsKey(chain uint64, n uint32) string {
 // TokensKey is the key of chunk n of what is known about a chain's tokens.
 func TokensKey(chain uint64, n uint32) string {
 	return PrivatePrefix(chain) + "tokens/" + strconv.FormatUint(uint64(n), 10)
+}
+
+// PriceStateKey is the key of what the indexer remembers about the prices
+// of a chain's tokens.
+func PriceStateKey(chain uint64) string {
+	return PrivatePrefix(chain) + "prices"
 }
 
 // JournalKey is the key of the journal of a batch.

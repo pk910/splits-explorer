@@ -34,10 +34,12 @@ const (
 	// KindDetailPack is the one kind that is not a message: the details of
 	// a batch back to back behind the header (see NewPack).
 	KindDetailPack Kind = 10
+	KindPrices     Kind = 11
 
-	KindContracts Kind = 16
-	KindTokens    Kind = 17
-	KindJournal   Kind = 18
+	KindContracts  Kind = 16
+	KindTokens     Kind = 17
+	KindJournal    Kind = 18
+	KindPriceState Kind = 19
 )
 
 func (k Kind) String() string {
@@ -62,6 +64,10 @@ func (k Kind) String() string {
 		return "feed chunk"
 	case KindDetailPack:
 		return "detail pack"
+	case KindPrices:
+		return "prices"
+	case KindPriceState:
+		return "price state"
 	case KindContracts:
 		return "contracts"
 	case KindTokens:
@@ -78,7 +84,7 @@ func (k Kind) String() string {
 func Kinds() []Kind {
 	return []Kind{
 		KindHead, KindActivityChunk, KindActivityIndex, KindDetail, KindMembersPage,
-		KindRelationsChunk, KindTotalsPage, KindFeed, KindFeedChunk,
+		KindRelationsChunk, KindTotalsPage, KindFeed, KindFeedChunk, KindPrices,
 	}
 }
 
@@ -108,7 +114,7 @@ func LimitOf(kind Kind) Limit {
 		return Limit{Target: 32 * KiB, Hard: 64 * KiB}
 	case KindActivityChunk, KindFeedChunk, KindRelationsChunk:
 		return Limit{Target: 32 * KiB, Hard: 256 * KiB}
-	case KindMembersPage, KindTotalsPage:
+	case KindMembersPage, KindTotalsPage, KindPrices:
 		return Limit{Target: 64 * KiB, Hard: 256 * KiB}
 	case KindDetail, KindActivityIndex, KindFeed:
 		return Limit{Hard: 256 * KiB}

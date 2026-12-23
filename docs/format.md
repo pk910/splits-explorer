@@ -36,6 +36,8 @@ numbers without padding.
 | `v1/{chain}/a/{addr}/m/{n}` | 5 | `MembersPage` | when members or what they earned change | 30 s |
 | `v1/{chain}/a/{addr}/r/{n}` | 6 | `RelationsChunk` | when a relation in it is added, ends or changes its share | 30 s |
 | `v1/{chain}/a/{addr}/t/{n}` | 7 | `TotalsPage` | when a total in it changes | 30 s |
+| `v1/{chain}/prices` | 11 | `Prices`, section 5a | after a round of price requests, if it differs | 5 min |
+| `v1/{chain}/prices/{n}` | 11 | `Prices`, section 5a | the same | 5 min |
 | `v1/{chain}/x/...` | | the indexer's own state, section 9 | | not readable without credentials |
 
 An address that has no head answers 403 to a browser: there is nothing about it.
@@ -275,6 +277,38 @@ Hoodi, Holesky, Optimism Sepolia, Zora Sepolia) are not in it: a testnet with ev
 every block would leave no room for the rest. Their lines are in their own
 `v1/{chain}/feed`, which a client reads when it is asked for testnets.
 
+## 5a. Prices
+
+`v1/{chain}/prices` holds the US dollar prices of the tokens of a mainnet chain that the
+indexer knows and a price service has a price for. The indexer asks the services in
+rounds a few minutes apart and writes the file after a round if it differs. Testnets
+have no such file; a chain without any priced token has none either (403).
+
+`Prices` carries `time`, the Unix seconds of the round, and the entries ordered by token
+address. A `Price` is:
+
+| Field | |
+|---|---|
+| `token` | address of the token, 20 bytes; 20 zero bytes for the native token of the chain |
+| `usd` | price of one whole token in US dollars, a double above zero |
+| `age` | seconds between reading this price and `time`; zero for a price of this round |
+| `source` | 1: DefiLlama (coins.llama.fi), 2: CoinGecko (api.coingecko.com) |
+
+A token that is not listed has no price: no source knows it, or none has returned a
+price for several rounds. While a source cannot be reached, the last price of a token
+stays, with its growing `age`.
+
+**Pages.** With `page_bits` zero the file lists every price of the chain. When that
+would exceed 64 KiB, the file lists none and sets `page_bits` to k: the price of a
+token is then in `v1/{chain}/prices/{n}`, where n is the first k bits of the token's
+address read as a number (k = 2: the two highest bits of the first byte, pages 0 to 3).
+A page is a `Prices` with the same `time`, `page_bits` zero and its entries in order.
+A reader always reads `v1/{chain}/prices` first. The pages are written before the file
+that names them.
+
+Prices come from the public, keyless interfaces of the two services; see the README for
+what they ask of those who use them.
+
 ## 6. Size limits
 
 Sizes are those of the stored file. Writing a file above the hard limit fails with its
@@ -287,6 +321,7 @@ key and size.
 | members page, totals page | 64 KiB | 256 KiB |
 | detail, activity index, feed | | 256 KiB |
 | detail pack | | 4 MiB |
+| prices | 64 KiB | 256 KiB |
 
 ## 7. What an event writes
 
