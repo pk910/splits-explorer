@@ -15,6 +15,7 @@ import (
 
 	"github.com/pk910/splits-explorer/indexer/chain"
 	"github.com/pk910/splits-explorer/indexer/engine"
+	"github.com/pk910/splits-explorer/indexer/prices"
 	"github.com/pk910/splits-explorer/indexer/rpc"
 	"github.com/pk910/splits-explorer/indexer/store"
 )
@@ -129,17 +130,51 @@ func newRunCommand(log *logrus.Logger) *cobra.Command {
 				return err
 			}
 
+			// The prices are a loop of their own: nothing of the chains waits
+			// for it, and it ends with the same signal.
+			var priceLoop *prices.Service
+
+			pricesDone := make(chan struct{})
+
+			if cfg.Prices.Enabled {
+				infos := make([]chain.Info, 0, len(targets))
+				for i := range targets {
+					infos = append(infos, targets[i].Info)
+				}
+
+				if priceLoop, err = prices.New(log, cfg.Prices, st, infos); err != nil {
+					return err
+				}
+
+				go func() {
+					defer close(pricesDone)
+
+					priceLoop.Run(ctx)
+				}()
+			} else {
+				close(pricesDone)
+			}
+
 			if chains, ok := service.(engine.StatsReader); ok && statsInterval > 0 {
 				statsCtx, stopStats := context.WithCancel(ctx)
 				defer stopStats()
 
-				go newStatsReporter(log, statsInterval, endpoints, chains, cache).run(statsCtx)
+				reporter := newStatsReporter(log, statsInterval, endpoints, chains, cache)
+				if priceLoop != nil {
+					reporter.prices = priceLoop
+				}
+
+				go reporter.run(statsCtx)
 			}
 
 			// Start's context ends on SIGTERM, which stops the service like
 			// Stop does; Wait returns once every chain has finished its
 			// commit.
-			return service.Wait()
+			err = service.Wait()
+
+			<-pricesDone
+
+			return err
 		},
 	}
 

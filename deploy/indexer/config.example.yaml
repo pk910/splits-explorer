@@ -51,3 +51,22 @@ maxBatchLogs: 5000
 # Needs more memory, about 100 MiB at 50000 on the densest chain seen.
 catchUpBatchLogs: 50000
 writeConcurrency: 32
+
+# Token prices in US dollars, written per mainnet chain as v1/{chain}/prices
+# for the web client. A loop of its own that asks two public price services,
+# without a key, about the tokens the indexer knows; it never holds up a
+# chain. Off unless enabled. Read the README on what the services ask of
+# those who use them before switching it on.
+prices:
+  enabled: false
+  # Every token that has a price is asked about once per round at DefiLlama,
+  # about a hundred tokens per request, the requests spread over the round.
+  roundInterval: 5m
+  # A token whose source answers without a price for this long loses its
+  # price. Requests that fail do not count.
+  demoteAfter: 1h
+  # How often a token without a price is asked about again.
+  unpricedDefiLlamaInterval: 24h
+  unpricedCoinGeckoInterval: 168h
+  # CoinGecko takes one token per request without a key.
+  coinGeckoPerMinute: 8

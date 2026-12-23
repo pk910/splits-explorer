@@ -9,6 +9,7 @@ import (
 	"github.com/pk910/splits-explorer/indexer/chain"
 	"github.com/pk910/splits-explorer/indexer/config"
 	"github.com/pk910/splits-explorer/indexer/engine"
+	"github.com/pk910/splits-explorer/indexer/prices"
 	"github.com/pk910/splits-explorer/indexer/rpc"
 	"github.com/pk910/splits-explorer/indexer/store"
 )
@@ -45,6 +46,10 @@ type Config struct {
 	// chains and the process are logged. Not set means an hour; 0 switches
 	// them off.
 	StatsInterval *time.Duration `yaml:"statsInterval"`
+
+	// Prices configures the loop that keeps the prices of the tokens of the
+	// mainnet chains. It is off unless enabled.
+	Prices prices.Config `yaml:"prices"`
 
 	// Indexer holds the loop settings: pollInterval, maxBatchBlocks,
 	// maxBatchLogs, writeConcurrency, stallTimeout, retryInterval.

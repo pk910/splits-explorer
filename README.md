@@ -192,6 +192,30 @@ bin/splits-indexer inspect --config indexer.yaml mainnet <address>
 bin/splits-indexer inspect --config indexer.yaml mainnet feed
 ```
 
+### Token prices
+
+With `prices.enabled: true` the indexer asks two public price services about the
+tokens it knows on the mainnet chains and writes the prices it gets to
+`v1/{chain}/prices`, so that browsers read them from the store. It uses no key. The
+settings and their defaults are in `deploy/indexer/config.example.yaml`.
+
+The services and what their pages state (read 2026-12-23); whether serving their
+prices from your store fits their terms is yours to decide:
+
+- DefiLlama, `coins.llama.fi`: "The free hosts (api.llama.fi, coins.llama.fi,
+  stablecoins.llama.fi, yields.llama.fi) never read a key and are rate limited."
+  The page names no terms, attribution or redistribution rule.
+  <https://api-docs.defillama.com/>
+- CoinGecko, `api.coingecko.com`: without a key, "IP-based rate limiting — shared
+  across all users on the same IP" <https://docs.coingecko.com/docs/common-errors-rate-limit>.
+  Its API terms <https://www.coingecko.com/en/api_terms> ask for the message "Powered
+  by Coingecko" shown prominently, say "We do not encourage caching or storage of
+  Data" and "You should refresh the cache at least every 24 hours", and that "you are
+  not permitted to sell, rent, lease, sub-license, re-distribute or syndicate access
+  to the Coingecko API".
+
+Each price in the file names its source.
+
 ## 5. Run the web client
 
 ```sh

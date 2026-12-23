@@ -8,6 +8,7 @@ import (
 	"github.com/sirupsen/logrus"
 
 	"github.com/pk910/splits-explorer/indexer/engine"
+	"github.com/pk910/splits-explorer/indexer/prices"
 	"github.com/pk910/splits-explorer/indexer/rpc"
 )
 
@@ -18,6 +19,11 @@ const defaultStatsInterval = time.Hour
 // cacheStats is the part of the local cache the statistics read.
 type cacheStats interface {
 	Stats() (objects int, bytes int64)
+}
+
+// priceStats is the part of the price loop the statistics read.
+type priceStats interface {
+	Stats() prices.Stats
 }
 
 // statsReporter logs, at an interval, what the process did in it: a line
@@ -34,9 +40,12 @@ type statsReporter struct {
 	chains    engine.StatsReader
 	// cache is the local cache, or nil.
 	cache cacheStats
+	// prices is the price loop, or nil.
+	prices priceStats
 
 	lastEndpoints map[string][]rpc.EndpointStats
 	lastChains    map[string]engine.ChainStats
+	lastPrices    prices.Stats
 }
 
 func newStatsReporter(
@@ -105,6 +114,10 @@ func (s *statsReporter) report() {
 		s.log.WithFields(fields).Info("chain statistics of the interval")
 
 		s.lastChains[now.Name] = now
+	}
+
+	if s.prices != nil {
+		s.reportPrices()
 	}
 
 	var memory runtime.MemStats
@@ -182,4 +195,37 @@ func chainLine(now, before engine.ChainStats) logrus.Fields {
 		"finalized":         now.Finalized,
 		"behind":            now.Behind(),
 	}
+}
+
+// reportPrices logs what the price loop did in the interval, with the
+// totals since the start beside it, and where the tokens of each chain
+// stand.
+func (s *statsReporter) reportPrices() {
+	now, before := s.prices.Stats(), s.lastPrices
+
+	s.log.WithFields(logrus.Fields{
+		"interval":               s.interval.String(),
+		"defiLlamaRequests":      now.DefiLlamaRequests - before.DefiLlamaRequests,
+		"defiLlamaFailed":        now.DefiLlamaFailures - before.DefiLlamaFailures,
+		"coinGeckoRequests":      now.CoinGeckoRequests - before.CoinGeckoRequests,
+		"coinGeckoFailed":        now.CoinGeckoFailures - before.CoinGeckoFailures,
+		"promoted":               now.Promoted - before.Promoted,
+		"demoted":                now.Demoted - before.Demoted,
+		"files":                  now.FilesWritten - before.FilesWritten,
+		"defiLlamaRequestsTotal": now.DefiLlamaRequests,
+		"defiLlamaFailedTotal":   now.DefiLlamaFailures,
+		"coinGeckoRequestsTotal": now.CoinGeckoRequests,
+		"coinGeckoFailedTotal":   now.CoinGeckoFailures,
+		"promotedTotal":          now.Promoted,
+		"demotedTotal":           now.Demoted,
+	}).Info("price statistics of the interval")
+
+	for _, line := range now.Chains {
+		s.log.WithFields(logrus.Fields{
+			"chain": line.Name, "priced": line.Priced, "unpriced": line.Unpriced,
+			"coinGeckoOnly": line.CoinGeckoOnly,
+		}).Info("prices of the chain's tokens")
+	}
+
+	s.lastPrices = now
 }

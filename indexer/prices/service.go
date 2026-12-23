@@ -1,0 +1,690 @@
+package prices
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/sirupsen/logrus"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/pk910/splits-explorer/indexer/chain"
+	"github.com/pk910/splits-explorer/indexer/files"
+	"github.com/pk910/splits-explorer/indexer/journal"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
+	"github.com/pk910/splits-explorer/indexer/store"
+)
+
+// CachePrices is the cache lifetime of a file of prices.
+const CachePrices = "public, max-age=300"
+
+const (
+	// refusalPause is how long CoinGecko is left alone after it refused a
+	// request; it doubles with every further refusal up to maxRefusalPause.
+	refusalPause    = time.Minute
+	maxRefusalPause = 30 * time.Minute
+	// failedPause is how long a token is not asked about at CoinGecko after
+	// a request for it failed, so that one token cannot hold up the rest.
+	failedPause = time.Hour
+	// othersTurn: every so many requests to CoinGecko, a token it does not
+	// price yet goes ahead of those it prices.
+	othersTurn = 4
+	// writeTimeout bounds the reads and writes of one round.
+	writeTimeout = 2 * time.Minute
+)
+
+// nativeToken is the address the native token of a chain goes by.
+var nativeToken = string(make([]byte, 20))
+
+// Service is the price loop.
+type Service struct {
+	log    logrus.FieldLogger
+	cfg    Config
+	store  store.Store
+	chains []chain.Info
+	src    *sources
+	// now is the clock and wait the way to let time pass; tests replace
+	// both to run rounds in milliseconds.
+	now  func() time.Time
+	wait func(ctx context.Context, d time.Duration) bool
+
+	mu sync.Mutex
+	// state is what is known of every token, by chain and address; a chain
+	// has an entry once its stored state was read.
+	state map[uint64]map[string]*splitspb.PriceState_Token
+	// failed is when a request to CoinGecko about a token last failed.
+	failed map[token]time.Time
+	// pageBits is how the last files of a chain were split.
+	pageBits map[uint64]uint32
+
+	counted counters
+}
+
+type counters struct {
+	defiLlamaRequests, defiLlamaFailures atomic.Uint64
+	coinGeckoRequests, coinGeckoFailures atomic.Uint64
+	promoted, demoted                    atomic.Uint64
+	filesWritten                         atomic.Uint64
+}
+
+// New returns the price loop for those of the chains that can have prices.
+func New(log logrus.FieldLogger, cfg Config, st store.Store, chains []chain.Info) (*Service, error) {
+	cfg = cfg.WithDefaults()
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+
+	priced := make([]chain.Info, 0, len(chains))
+
+	for _, info := range chains {
+		if Priced(info.ID) && !info.Testnet {
+			priced = append(priced, info)
+		}
+	}
+
+	sort.Slice(priced, func(i, j int) bool { return priced[i].ID < priced[j].ID })
+
+	return &Service{
+		log:      log.WithField("package", "prices"),
+		cfg:      cfg,
+		store:    st,
+		chains:   priced,
+		src:      newSources(cfg),
+		now:      time.Now,
+		wait:     sleep,
+		state:    make(map[uint64]map[string]*splitspb.PriceState_Token, len(priced)),
+		failed:   make(map[token]time.Time, 16),
+		pageBits: make(map[uint64]uint32, len(priced)),
+	}, nil
+}
+
+// Run asks and writes, round after round, until ctx ends. It then stores
+// what it knows once more.
+func (s *Service) Run(ctx context.Context) {
+	if len(s.chains) == 0 {
+		return
+	}
+
+	s.log.WithFields(logrus.Fields{
+		"chains": len(s.chains), "round": s.cfg.RoundInterval.String(),
+		"coinGeckoPerMinute": s.cfg.CoinGeckoPerMinute,
+	}).Info("keeping token prices")
+
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		s.coinGecko(ctx)
+	}()
+
+	for ctx.Err() == nil {
+		started := s.now()
+
+		s.round(ctx)
+
+		if !s.wait(ctx, s.cfg.RoundInterval-s.now().Sub(started)) {
+			break
+		}
+	}
+
+	<-done
+
+	writeCtx, cancel := context.WithTimeout(context.Background(), writeTimeout)
+	defer cancel()
+
+	for _, info := range s.chains {
+		if err := s.writeState(writeCtx, info.ID); err != nil {
+			s.log.WithError(err).WithField("chain", info.Name).Warn("could not store the state of the prices")
+		}
+	}
+}
+
+// sleep waits for a duration; false if ctx ended first.
+func sleep(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+
+	select {
+	case <-timer.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// round reads the token registries, asks DefiLlama about every token that
+// is due, the requests spread over the round, and writes the files.
+func (s *Service) round(ctx context.Context) {
+	started := s.now()
+	problems := make([]string, 0, 4)
+
+	for _, info := range s.chains {
+		if err := s.readTokens(ctx, info.ID); err != nil {
+			problems = append(problems, fmt.Sprintf("tokens of %s: %v", info.Name, err))
+		}
+	}
+
+	batches := defiLlamaBatches(s.dueAtDefiLlama(started), s.src.defiLlama)
+	gap := s.cfg.RoundInterval / time.Duration(len(batches)+1)
+	failures := 0
+
+	for i, batch := range batches {
+		if !s.wait(ctx, started.Add(time.Duration(i)*gap).Sub(s.now())) {
+			return
+		}
+
+		s.counted.defiLlamaRequests.Add(1)
+
+		found, err := s.src.askDefiLlama(ctx, batch)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+
+			s.counted.defiLlamaFailures.Add(1)
+			failures++
+
+			if failures == 1 {
+				problems = append(problems, fmt.Sprintf("DefiLlama: %v", err))
+			}
+
+			continue
+		}
+
+		s.mu.Lock()
+		at := uint64(s.now().Unix())
+
+		for _, t := range batch {
+			entry := s.state[t.chain][t.address]
+			entry.AskedDefillama = at
+
+			if price, ok := found[t]; ok {
+				s.priced(entry, price, at, splitspb.PriceSource_PRICE_SOURCE_DEFILLAMA)
+			} else if entry.GetPriced() && entry.GetSource() == splitspb.PriceSource_PRICE_SOURCE_DEFILLAMA {
+				s.missed(entry)
+			}
+		}
+		s.mu.Unlock()
+	}
+
+	writeCtx, cancel := context.WithTimeout(ctx, writeTimeout)
+	defer cancel()
+
+	for _, info := range s.chains {
+		if err := s.writePrices(writeCtx, info.ID); err != nil {
+			problems = append(problems, fmt.Sprintf("prices of %s: %v", info.Name, err))
+		}
+
+		if err := s.writeState(writeCtx, info.ID); err != nil {
+			problems = append(problems, fmt.Sprintf("state of %s: %v", info.Name, err))
+		}
+	}
+
+	fields := logrus.Fields{
+		"requests": len(batches), "failed": failures, "took": s.now().Sub(started).Round(time.Second).String(),
+	}
+
+	if len(problems) > 0 && ctx.Err() == nil {
+		s.log.WithFields(fields).WithField("problems", problems).Warn("round of prices with problems")
+
+		return
+	}
+
+	s.log.WithFields(fields).Debug("round of prices")
+}
+
+// priced notes a price a source returned. The caller holds the lock.
+func (s *Service) priced(entry *splitspb.PriceState_Token, price float64, at uint64, source splitspb.PriceSource) {
+	if !entry.GetPriced() {
+		s.counted.promoted.Add(1)
+	}
+
+	entry.Priced = true
+	entry.Usd = price
+	entry.PriceTime = at
+	entry.Source = source
+	entry.Misses = 0
+}
+
+// missed notes that the source of a token's price answered without one.
+// The caller holds the lock.
+func (s *Service) missed(entry *splitspb.PriceState_Token) {
+	entry.Misses++
+
+	if entry.GetMisses() >= s.cfg.misses() {
+		entry.Priced = false
+		entry.Misses = 0
+
+		s.counted.demoted.Add(1)
+	}
+}
+
+// readTokens makes every token of a chain's registry known, and reads the
+// chain's stored state before the first of them.
+func (s *Service) readTokens(ctx context.Context, chainID uint64) error {
+	s.mu.Lock()
+	_, loaded := s.state[chainID]
+	s.mu.Unlock()
+
+	known := make(map[string]*splitspb.PriceState_Token, 64)
+
+	bits := uint32(0)
+
+	if !loaded {
+		// How the files are split now says which pages a later, smaller
+		// split leaves behind.
+		var written splitspb.Prices
+
+		if _, err := s.read(ctx, files.KindPrices, files.PricesKey(chainID), &written); err != nil {
+			return err
+		}
+
+		bits = written.GetPageBits()
+
+		var stored splitspb.PriceState
+
+		if found, err := s.read(ctx, files.KindPriceState, files.PriceStateKey(chainID), &stored); err != nil {
+			return err
+		} else if found {
+			for _, entry := range stored.GetTokens() {
+				known[string(entry.GetAddress())] = entry
+			}
+		}
+	}
+
+	cursor, err := journal.ReadCursor(ctx, s.store, chainID)
+	if err != nil {
+		return err
+	}
+
+	addresses := []string{nativeToken}
+
+	if cursor != nil {
+		for n := uint32(0); n < cursor.Catalog.TokenChunks; n++ {
+			var chunk splitspb.TokensChunk
+
+			key := files.TokensKey(chainID, n)
+			if found, err := s.read(ctx, files.KindTokens, key, &chunk); err != nil {
+				return err
+			} else if !found {
+				return fmt.Errorf("prices: %s is missing", key)
+			}
+
+			for _, entry := range chunk.GetTokens() {
+				if len(entry.GetAddress()) == len(nativeToken) {
+					addresses = append(addresses, string(entry.GetAddress()))
+				}
+			}
+		}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if !loaded {
+		s.state[chainID] = known
+		s.pageBits[chainID] = bits
+	}
+
+	for _, address := range addresses {
+		if _, ok := s.state[chainID][address]; !ok {
+			s.state[chainID][address] = &splitspb.PriceState_Token{Address: []byte(address)}
+		}
+	}
+
+	return nil
+}
+
+func (s *Service) read(ctx context.Context, kind files.Kind, key string, message proto.Message) (bool, error) {
+	body, _, err := s.store.Get(ctx, key)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+
+	if err != nil {
+		return false, fmt.Errorf("prices: read %s: %w", key, err)
+	}
+
+	if err := files.Decode(kind, body, message); err != nil {
+		return false, fmt.Errorf("prices: %s: %w", key, err)
+	}
+
+	return true, nil
+}
+
+// tokens returns the known tokens in a fixed order: by chain, then address.
+// The caller holds the lock.
+func (s *Service) tokens() []token {
+	out := make([]token, 0, 1024)
+
+	for _, info := range s.chains {
+		first := len(out)
+
+		for address := range s.state[info.ID] {
+			out = append(out, token{chain: info.ID, address: address})
+		}
+
+		sort.Slice(out[first:], func(i, j int) bool { return out[first+i].address < out[first+j].address })
+	}
+
+	return out
+}
+
+// dueAtDefiLlama returns the tokens to ask DefiLlama about in a round:
+// those it prices, every round; the others when they are new or were last
+// asked about an interval ago.
+func (s *Service) dueAtDefiLlama(now time.Time) []token {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	all := s.tokens()
+	out := make([]token, 0, len(all))
+	before := uint64(now.Add(-s.cfg.UnpricedDefiLlamaInterval).Unix())
+
+	for _, t := range all {
+		entry := s.state[t.chain][t.address]
+
+		if (entry.GetPriced() && entry.GetSource() == splitspb.PriceSource_PRICE_SOURCE_DEFILLAMA) ||
+			entry.GetAskedDefillama() <= before {
+			out = append(out, t)
+		}
+	}
+
+	return out
+}
+
+// coinGecko asks CoinGecko about one token at a time, at its own pace,
+// until ctx ends.
+func (s *Service) coinGecko(ctx context.Context) {
+	interval := time.Duration(float64(time.Minute) / s.cfg.CoinGeckoPerMinute)
+	pause := time.Duration(0)
+
+	for turn := 0; s.wait(ctx, interval); turn++ {
+		t, ok := s.nextAtCoinGecko(s.now(), turn%othersTurn == othersTurn-1)
+		if !ok {
+			continue
+		}
+
+		s.counted.coinGeckoRequests.Add(1)
+
+		price, found, err := s.src.askCoinGecko(ctx, t)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+
+			s.counted.coinGeckoFailures.Add(1)
+
+			if !errors.Is(err, errRefused) {
+				s.mu.Lock()
+				s.failed[t] = s.now()
+				s.mu.Unlock()
+
+				continue
+			}
+
+			pause = min(max(2*pause, refusalPause), maxRefusalPause)
+			s.log.WithField("pause", pause.String()).Debug("CoinGecko refused a request")
+
+			if !s.wait(ctx, pause) {
+				return
+			}
+
+			continue
+		}
+
+		pause = 0
+
+		s.mu.Lock()
+		entry := s.state[t.chain][t.address]
+		at := uint64(s.now().Unix())
+		entry.AskedCoingecko = at
+
+		delete(s.failed, t)
+
+		if found {
+			s.priced(entry, price, at, splitspb.PriceSource_PRICE_SOURCE_COINGECKO)
+		} else if entry.GetPriced() && entry.GetSource() == splitspb.PriceSource_PRICE_SOURCE_COINGECKO {
+			s.missed(entry)
+		}
+		s.mu.Unlock()
+	}
+}
+
+// nextAtCoinGecko picks the token CoinGecko is asked about next: first
+// those it prices, once a round each; then tokens DefiLlama was asked about
+// and has no price for and CoinGecko was never asked about; then tokens
+// without a price that it was last asked about an interval ago. Within a
+// group, the one asked about longest ago. With othersFirst the tokens
+// CoinGecko prices come last: however many they are, the others get their
+// turn.
+func (s *Service) nextAtCoinGecko(now time.Time, othersFirst bool) (token, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	const groups = 3
+
+	var (
+		best  [groups]token
+		asked [groups]uint64
+		have  [groups]bool
+	)
+
+	round := uint64(now.Add(-s.cfg.RoundInterval).Unix())
+	recheck := uint64(now.Add(-s.cfg.UnpricedCoinGeckoInterval).Unix())
+
+	for _, t := range s.tokens() {
+		if _, ok := coinGeckoChains[t.chain]; !ok || t.address == nativeToken {
+			continue
+		}
+
+		if at, ok := s.failed[t]; ok && now.Sub(at) < failedPause {
+			continue
+		}
+
+		entry := s.state[t.chain][t.address]
+		last := entry.GetAskedCoingecko()
+		group := -1
+
+		switch {
+		case entry.GetPriced() && entry.GetSource() == splitspb.PriceSource_PRICE_SOURCE_COINGECKO:
+			if last <= round {
+				group = 0
+			}
+		case entry.GetPriced() || entry.GetAskedDefillama() == 0:
+			// DefiLlama prices it, or was not asked yet.
+		case last == 0:
+			group = 1
+		case last <= recheck:
+			group = 2
+		}
+
+		if group >= 0 && (!have[group] || last < asked[group]) {
+			best[group], asked[group], have[group] = t, last, true
+		}
+	}
+
+	order := [groups]int{0, 1, 2}
+	if othersFirst {
+		order = [groups]int{1, 2, 0}
+	}
+
+	for _, group := range order {
+		if have[group] {
+			return best[group], true
+		}
+	}
+
+	return token{}, false
+}
+
+// writePrices writes the files of a chain's prices if they differ from
+// what was written last.
+func (s *Service) writePrices(ctx context.Context, chainID uint64) error {
+	now := uint64(s.now().Unix())
+
+	s.mu.Lock()
+
+	entries := make([]*splitspb.Price, 0, len(s.state[chainID]))
+
+	for _, entry := range s.state[chainID] {
+		if !entry.GetPriced() {
+			continue
+		}
+
+		age := uint64(0)
+		if now > entry.GetPriceTime() {
+			age = now - entry.GetPriceTime()
+		}
+
+		entries = append(entries, &splitspb.Price{
+			Token: entry.GetAddress(), Usd: entry.GetUsd(), Age: uint32(min(age, 1<<32-1)), Source: entry.GetSource(),
+		})
+	}
+
+	earlier, loaded := s.pageBits[chainID]
+	s.mu.Unlock()
+
+	// Nothing is written over a state that could not be read, and a chain
+	// without a price has no file.
+	if !loaded || len(entries) == 0 {
+		return nil
+	}
+
+	pages, bits, err := priceFiles(chainID, now, entries)
+	if err != nil {
+		return err
+	}
+
+	opts := store.PutOptions{Public: true, CacheControl: CachePrices}
+
+	for _, file := range pages {
+		if _, err := s.store.Put(ctx, file.key, file.body, opts); err != nil {
+			return fmt.Errorf("prices: write %s: %w", file.key, err)
+		}
+
+		s.counted.filesWritten.Add(1)
+	}
+
+	// Pages that the file no longer names.
+	for n := pageCount(bits); n < pageCount(earlier); n++ {
+		if err := s.store.Delete(ctx, files.PricesPageKey(chainID, n)); err != nil {
+			return fmt.Errorf("prices: remove %s: %w", files.PricesPageKey(chainID, n), err)
+		}
+	}
+
+	s.mu.Lock()
+	s.pageBits[chainID] = bits
+	s.mu.Unlock()
+
+	return nil
+}
+
+func pageCount(bits uint32) uint32 {
+	if bits == 0 {
+		return 0
+	}
+
+	return 1 << bits
+}
+
+// writeState stores what is known of the tokens of a chain.
+func (s *Service) writeState(ctx context.Context, chainID uint64) error {
+	s.mu.Lock()
+
+	known, ok := s.state[chainID]
+	if !ok {
+		s.mu.Unlock()
+
+		return nil
+	}
+
+	stored := &splitspb.PriceState{Tokens: make([]*splitspb.PriceState_Token, 0, len(known))}
+	for _, entry := range known {
+		stored.Tokens = append(stored.Tokens, entry)
+	}
+
+	sort.Slice(stored.Tokens, func(i, j int) bool {
+		return bytes.Compare(stored.Tokens[i].GetAddress(), stored.Tokens[j].GetAddress()) < 0
+	})
+
+	key := files.PriceStateKey(chainID)
+	body, err := files.Encode(files.KindPriceState, key, stored)
+	s.mu.Unlock()
+
+	if err != nil {
+		return err
+	}
+
+	if _, err := s.store.Put(ctx, key, body, store.PutOptions{}); err != nil {
+		return fmt.Errorf("prices: write %s: %w", key, err)
+	}
+
+	return nil
+}
+
+// Stats is what the loop did since it started and where the tokens stand.
+type Stats struct {
+	DefiLlamaRequests, DefiLlamaFailures uint64
+	CoinGeckoRequests, CoinGeckoFailures uint64
+	// Promoted and Demoted count the tokens that got a price and those
+	// that lost theirs.
+	Promoted, Demoted uint64
+	FilesWritten      uint64
+	Chains            []ChainStats
+}
+
+// ChainStats is where the tokens of one chain stand.
+type ChainStats struct {
+	Name string
+	// Priced and Unpriced count the tokens with and without a price;
+	// CoinGeckoOnly those of the priced whose price is CoinGecko's.
+	Priced, Unpriced, CoinGeckoOnly int
+}
+
+// Stats returns the figures of the loop.
+func (s *Service) Stats() Stats {
+	out := Stats{
+		DefiLlamaRequests: s.counted.defiLlamaRequests.Load(),
+		DefiLlamaFailures: s.counted.defiLlamaFailures.Load(),
+		CoinGeckoRequests: s.counted.coinGeckoRequests.Load(),
+		CoinGeckoFailures: s.counted.coinGeckoFailures.Load(),
+		Promoted:          s.counted.promoted.Load(),
+		Demoted:           s.counted.demoted.Load(),
+		FilesWritten:      s.counted.filesWritten.Load(),
+		Chains:            make([]ChainStats, 0, len(s.chains)),
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, info := range s.chains {
+		line := ChainStats{Name: info.Name}
+
+		for _, entry := range s.state[info.ID] {
+			switch {
+			case !entry.GetPriced():
+				line.Unpriced++
+			case entry.GetSource() == splitspb.PriceSource_PRICE_SOURCE_COINGECKO:
+				line.Priced++
+				line.CoinGeckoOnly++
+			default:
+				line.Priced++
+			}
+		}
+
+		out.Chains = append(out.Chains, line)
+	}
+
+	return out
+}

@@ -306,8 +306,13 @@ A page is a `Prices` with the same `time`, `page_bits` zero and its entries in o
 A reader always reads `v1/{chain}/prices` first. The pages are written before the file
 that names them.
 
+A listed price has passed these checks: it is a finite number above zero, and a price
+from DefiLlama comes with a confidence of at least 0.9 (below that DefiLlama itself
+doubts it; the token may then have CoinGecko's price, or none). The file carries no
+confidence: a reader takes every listed price as good.
+
 Prices come from the public, keyless interfaces of the two services; see the README for
-what they ask of those who use them.
+what they state about their use.
 
 ## 6. Size limits
 
