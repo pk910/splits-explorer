@@ -19,7 +19,11 @@ import {
   totalOf,
 } from '~/data/account'
 import { TokenTable, toAccountType, toAddress } from '~/data/convert'
-import { StoredLine, activityLines, eventOfLine } from '~/data/events'
+import {
+  StoredLine,
+  activityLines,
+  withDetail,
+} from '~/data/events'
 import {
   FileError,
   KIND,
@@ -92,16 +96,7 @@ export const loadLineDetail = async (
 ): Promise<ActivityLine> => {
   const stored = line as StoredLine
   if (!line.hasDetail || !stored.line) return line
-  const { chainId } = stored.owner
-  const detail = await readDetail(stored, line.seq)
-  const event = eventOfLine(
-    stored.owner,
-    stored.line,
-    stored.tokens,
-    detail,
-    new TokenTable(chainId, detail.tokens),
-  )
-  return event ? { ...line, event } : line
+  return withDetail(stored, await readDetail(stored, line.seq))
 }
 
 const viewOf = (

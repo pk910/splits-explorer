@@ -80,11 +80,14 @@ export class FileError extends Error {
 export class StoreError extends Error {
   // True when no response arrived at all, as opposed to an error status.
   unreachable: boolean
+  // The status the store answered with, if it answered.
+  status?: number
 
-  constructor(message: string, unreachable: boolean) {
+  constructor(message: string, unreachable: boolean, status?: number) {
     super(message)
     this.name = 'StoreError'
     this.unreachable = unreachable
+    this.status = status
   }
 }
 
@@ -142,6 +145,8 @@ export type ByteRange = { offset: number; length: number }
 export type Fetcher = (
   key: string,
   range?: ByteRange,
+  // Ends the request when it is aborted.
+  signal?: AbortSignal,
 ) => Promise<Uint8Array | null>
 
 const MAX_CONCURRENT_REQUESTS = 12
@@ -165,19 +170,21 @@ const withSlot = async <T>(task: () => Promise<T>): Promise<T> => {
 // The bytes of a file or of a part of it, or null if there is no such
 // file. The store answers a request for a file that does not exist with
 // 403, others with 404.
-const httpFetcher: Fetcher = (key, range) =>
+const httpFetcher: Fetcher = (key, range, signal) =>
   withSlot(async () => {
     let response: Response
     try {
-      response = await fetch(
-        `${DATA_URL}/${key}`,
-        range && {
+      response = await fetch(`${DATA_URL}/${key}`, {
+        signal,
+        ...(range && {
           headers: {
             Range: `bytes=${range.offset}-${range.offset + range.length - 1}`,
           },
-        },
-      )
+        }),
+      })
     } catch (error) {
+      // A request that was called off says nothing about the store.
+      if (signal?.aborted) throw error
       setUnreachable(true)
       throw new StoreError(`cannot reach the data store: ${error}`, true)
     }
@@ -187,6 +194,7 @@ const httpFetcher: Fetcher = (key, range) =>
       throw new StoreError(
         `data store answered ${response.status} for ${key}`,
         false,
+        response.status,
       )
     const bytes = new Uint8Array(await response.arrayBuffer())
     if (!range) return bytes
@@ -280,6 +288,12 @@ export const readRange = (
       return bytes ?? undefined
     },
   )
+
+// The bytes of the file at `key`, or of a part of it, asked for now and not
+// kept: for a reader that goes through many files once. Null if there is
+// no such file.
+export const fetchBytes: Fetcher = (key, range, signal) =>
+  fetcher(key, range, signal)
 
 // Reads a file that the file naming it says exists.
 export const requireFile = async <S extends DescMessage>(

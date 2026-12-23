@@ -451,6 +451,18 @@ export type StoredLine = ActivityLine & {
   tokens: TokenTable
 }
 
+// The line with what its detail lists filled in.
+export const withDetail = (stored: StoredLine, detail: Detail): StoredLine => {
+  const event = eventOfLine(
+    stored.owner,
+    stored.line,
+    stored.tokens,
+    detail,
+    new TokenTable(stored.owner.chainId, detail.tokens),
+  )
+  return event ? { ...stored, event } : stored
+}
+
 // Whether what a line shows before it is opened depends on its detail:
 // the sum of a withdrawal or of passed-on funds over all its tokens, what
 // a diversifier swapped. In a feed also how many recipients an update

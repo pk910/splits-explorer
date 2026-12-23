@@ -10,14 +10,13 @@ import {
   UserMinusIcon,
   UsersIcon,
 } from '@heroicons/react/20/solid'
-import { CSVLink } from 'react-csv'
-import { toast } from 'sonner'
 
 import AddressLink from '~/components/AddressLink'
 import LoadMore from '~/components/LoadMore'
 import LoadingSpinner from '~/components/LoadingSpinner'
 import SplitsAvatar from '~/components/SplitsAvatar'
 import Token from '~/components/Token'
+import CsvExportModal from '~/components/account-detail/account-history/CsvExportModal'
 import {
   HistoryEventDistributionSubrow,
   HistoryRowItem,
@@ -63,21 +62,17 @@ import { ActivityDetailContext } from '~/components/account-detail/account-histo
 import { KnownAccountTypesContext } from '~/components/knownAccountTypes'
 import Button from '~/components/ui/button'
 import { summaryNeedsDetail } from '~/data/events'
-import { forEachLimited } from '~/data/pool'
 import { eventKey } from '~/data/tail'
 import { ActivityLine } from '~/data/types'
-import { useAppSelector } from '~/hooks/redux'
 import { useAccountActivity } from '~/hooks/useAccountActivity'
 import { useActivityTail } from '~/hooks/useActivityTail'
 import { useOnScreen } from '~/hooks/useOnScreen'
 import { usePagedList } from '~/hooks/usePagedList'
 import useParseTokens from '~/hooks/useParseTokens'
 import { useTokenMetadata } from '~/hooks/useTokens'
-import { selectWeb3PublicClient } from '~/store/splitsSlice'
 import {
   IAccount,
   IAccountEvent,
-  IAccountEventCsv,
   ICreateSplitEvent,
   IDistributeDistributionEvent,
   IDistributionEvent,
@@ -92,7 +87,6 @@ import {
   IWithdrawalEvent,
   IWarehouseWithdrawEvent,
 } from '~/types'
-import { CSV_HEADERS, getCsvFormattedHistory } from '~/utils/account'
 import { displayBigNumber } from '~/utils/display'
 import { captureException } from '~/utils/errors'
 import { getPercentFromBigNumbers } from '~/utils/numbers'
@@ -102,16 +96,9 @@ const NO_TYPES = {}
 
 const FIRST_LINES = 100
 
-// How many detail files the CSV export reads at a time.
-const EXPORT_CONCURRENCY = 6
-
-type CsvLinkRef = CSVLink & HTMLAnchorElement & { link: HTMLAnchorElement }
-
 const AccountHistory = ({ account }: { account: IAccount }): JSX.Element => {
-  const { address, chainId } = account
-  const publicClient = useAppSelector(selectWeb3PublicClient)
   const view = useAccountActivity(account)
-  const { rows, total, hasMore, isLoading, loadMore, loadAll } = usePagedList(
+  const { rows, total, hasMore, isLoading, loadMore } = usePagedList(
     view?.activity,
   )
   const loadDetail = view?.loadDetail
@@ -143,44 +130,7 @@ const AccountHistory = ({ account }: { account: IAccount }): JSX.Element => {
     if (firstLoads.current++ < 4) loadMore()
   }, [hasMore, isLoading, loadMore, rows.length])
 
-  const [csvData, setCsvData] = useState<IAccountEventCsv[]>()
-  const [exportProgress, setExportProgress] = useState<string>()
-  const csvLink = useRef<CsvLinkRef>(null)
-
-  // The export needs every line and every detail. They are read when the
-  // visitor asks for the file, not before.
-  const exportCsv = useCallback(async () => {
-    if (!loadDetail || !publicClient || exportProgress) return
-    setExportProgress('Preparing...')
-    try {
-      const lines = await loadAll()
-      const events: IAccountEvent[] = lines.map((line) => line.event)
-      const wanted = lines
-        .map((line, index) => ({ line, index }))
-        .filter(({ line }) => line.hasDetail)
-      await forEachLimited(
-        wanted,
-        EXPORT_CONCURRENCY,
-        async ({ line, index }) => {
-          events[index] = (await loadDetail(line)).event
-        },
-        (done) => {
-          if (done % 10 === 0 || done === wanted.length)
-            setExportProgress(`Preparing ${done} of ${wanted.length}...`)
-        },
-      )
-      setCsvData(await getCsvFormattedHistory(chainId, publicClient, events))
-    } catch (error) {
-      captureException(error)
-      toast.error('The activity could not be loaded completely. Try again.')
-    } finally {
-      setExportProgress(undefined)
-    }
-  }, [chainId, exportProgress, loadAll, loadDetail, publicClient])
-
-  useEffect(() => {
-    if (csvData) csvLink.current?.link.click()
-  }, [csvData])
+  const [isExportOpen, setIsExportOpen] = useState(false)
 
   return (
     <div className="w-full space-y-4">
@@ -191,19 +141,15 @@ const AccountHistory = ({ account }: { account: IAccount }): JSX.Element => {
             <Button
               size={'xs'}
               variant={'secondary'}
-              isDisabled={!!exportProgress}
-              onClick={exportCsv}
+              onClick={() => setIsExportOpen(true)}
             >
-              {exportProgress ?? 'Download CSV'}
+              Download CSV
             </Button>
-            {csvData && (
-              <CSVLink
-                ref={csvLink}
-                className="hidden"
-                data={csvData}
-                headers={CSV_HEADERS}
-                filename={`0xSplits--export--${address}--network_${chainId}--${new Date().toISOString()}.csv`}
-                target={'_blank'}
+            {isExportOpen && (
+              <CsvExportModal
+                account={account}
+                activity={view.activity}
+                onClose={() => setIsExportOpen(false)}
               />
             )}
           </div>

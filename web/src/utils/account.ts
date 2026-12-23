@@ -595,6 +595,20 @@ export const CSV_HEADERS = [
   { key: 'allocatedTo', label: 'Allocated to Account' },
 ]
 
+// The rows as lines of the file: every cell in quotes, the cells of a row
+// separated by commas.
+const csvLine = (cells: unknown[]): string =>
+  cells.map((cell) => `"${cell ?? ''}"`).join(',')
+
+export const CSV_HEADER_LINE = csvLine(CSV_HEADERS.map(({ label }) => label))
+
+export const csvLines = (rows: IAccountEventCsv[]): string[] =>
+  rows.map((row) =>
+    csvLine(
+      CSV_HEADERS.map(({ key }) => (row as Record<string, unknown>)[key]),
+    ),
+  )
+
 export const getCsvFormattedHistory: (
   arg0: SupportedChainId,
   arg1: PublicClient,
