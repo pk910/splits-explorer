@@ -69,11 +69,11 @@ const getLogoUri = (chainID: SupportedChainId, address: string): string => {
 }
 
 const initialState: TokensState = {
+  // No price is asked for until something shows a token: a chain's own
+  // currency included, since its price is in a file of that chain.
   pendingCalls: FULL_CHAIN_SUPPORT_LIST.reduce(
     (acc, chain) => {
-      acc[chain.id] = {
-        [ADDRESS_ZERO]: true,
-      }
+      acc[chain.id] = {}
       return acc
     },
     {} as TokensState['pendingCalls'],

@@ -1,9 +1,9 @@
 import { displayCurrency } from '~/utils/display'
 
-// USD values are shown where a token has a price. Prices come from DefiLlama
-// (utils/prices.ts); a token it has no confident price for has the price 0,
-// which everywhere means "no price", not "worth nothing". Such a token is
-// shown by its amount, and a sum over tokens says how many it left out.
+// USD values are shown where a token has a price. Prices come from the
+// data store (data/prices.ts); a token it lists no price for has the price
+// 0, which everywhere means "no price", not "worth nothing". Such a token
+// is shown by its amount, and a sum over tokens says how many it left out.
 export const SHOW_USD_VALUES = true
 
 // A USD amount. An amount of zero is not shown at all: it is either nothing,

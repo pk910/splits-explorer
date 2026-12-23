@@ -25,6 +25,7 @@ import {
   useWarehouseWithdrawFunds,
   useWithdrawFunds,
 } from '~/hooks/useSplitAction'
+import { useTokenMetadata } from '~/hooks/useTokens'
 import { selectWeb3ConnectedAddress } from '~/store/splitsSlice'
 import styles from '~/styles/components/contract-detail/BalanceCard.module.scss'
 import { DistributeDirection, ISplit } from '~/types'
@@ -185,6 +186,9 @@ const DistributionModal = ({
     split.distributeDirection !== DistributeDirection.Push
 
   const { parseTokenToCurrency, parseTokensToCurrency } = useParseTokens()
+  // The fee is shown in dollars: that needs the price of the chain's own
+  // currency, which is asked for like any token's.
+  useTokenMetadata(ADDRESS_ZERO, chainId)
 
   const selectedBalances: { [address: string]: bigint } = pick(
     split.balances,

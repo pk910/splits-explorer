@@ -13,12 +13,12 @@ import { CHAIN_INFO, SupportedChainId } from '~/constants/chains'
 import SPLITS_ADDITIONAL_TOKENS from '~/constants/tokenList/SPLITS_ADDITIONAL_TOKEN_LIST.json'
 import UNISWAP_TOKENS from '~/constants/tokenList/UNISWAP_DEFAULT_TOKEN_LIST.json'
 import { knownToken } from '~/data/convert'
+import { loadPrice } from '~/data/prices'
 import { ITokenMetadata, tokensActions } from '~/store/tokensSlice'
 import { IAddress } from '~/types'
 import { fetchTokenData } from '~/utils/account'
 import { getAddress } from '~/utils/addresses'
 import { getReadErc20Contract } from '~/utils/erc20'
-import { fetchTokenPrices, priceKey } from '~/utils/prices'
 
 import type { AppDispatch } from '~/store/store'
 
@@ -176,26 +176,14 @@ type TokenPrice = {
   decimals?: number
 }
 
-// Prices come from DefiLlama (utils/prices.ts), all tokens of all chains in
-// one request where they fit. A token without a price, which includes every
-// token on a testnet and every token while the API cannot be reached, gets
-// the price 0: for this app that means "no price", and such a token is
-// shown by its amount (utils/pricing.ts).
+// Prices come from the price file of each chain in the data store
+// (data/prices.ts). A token without a price, which includes every token on
+// a testnet and every token while the store cannot be reached, gets the
+// price 0: for this app that means "no price" (utils/pricing.ts).
 const fetchPrices = async (
   mounted: ReturnType<typeof usePromise>,
   pendingCalls: MultichainPendingCalls,
 ): Promise<Dictionary<TokenPrice[]>> => {
-  const prices = await mounted(
-    fetchTokenPrices(
-      Object.entries(pendingCalls).flatMap(([chainId, tokensObject]) =>
-        Object.keys(tokensObject).map((token) => ({
-          chainId: parseInt(chainId),
-          token,
-        })),
-      ),
-    ),
-  )
-
   const tokenDataPerChain = await Promise.all(
     Object.entries(pendingCalls).map(
       async ([chainIdAsString, tokensObject]) => {
@@ -203,9 +191,16 @@ const fetchPrices = async (
         const tokens = Object.keys(tokensObject) as IAddress[]
         const tokenData = await mounted(fetchTokenData(tokens, chainId))
 
-        const tokenPrices = tokens.map((token) => ({
+        const prices = await mounted(
+          Promise.all(
+            tokens.map((token) =>
+              loadPrice(chainId, token).catch(() => undefined),
+            ),
+          ),
+        )
+        const tokenPrices = tokens.map((token, index) => ({
           token,
-          price: prices.get(priceKey({ chainId, token })) ?? 0,
+          price: prices[index] ?? 0,
           symbol: tokenData[token]?.symbol,
           decimals: tokenData[token]?.decimals,
         }))

@@ -190,15 +190,14 @@ featured accounts, link-preview images, and creating Swappers and Diversifiers
 or swapping their balances. Swappers and Diversifiers still display, with
 balances quoted by their oracle.
 
-USD values come from DefiLlama's public price API
-(`https://coins.llama.fi/prices/current/...`, no key), asked from the browser
-for all tokens of a page at once and kept for five minutes
-(`src/utils/prices.ts`). A token without a confident price is shown by its
-amount, never as $0.00, and a total says how many tokens it left out. A token
-DefiLlama returns nothing for is looked up at CoinGecko's keyless API, one
-address per request, at most five for the tokens of a page and eight a
-minute. While
-the API cannot be reached, and on testnets, the app shows token amounts only.
+USD values come from the data store: the indexer publishes one price file
+per chain that is not a testnet (`v1/{chain}/prices`), and the browser asks
+no price service itself (`src/data/prices.ts`). A chain's file is read when
+a page first shows a token of that chain and kept for five minutes; a price
+older than six hours counts as none. A token without a price is never shown
+as $0.00: a total says how many tokens it left out, and the balance list of
+a contract shows them when its filter says so. On testnets the app shows
+token amounts only.
 
 ## Checks
 

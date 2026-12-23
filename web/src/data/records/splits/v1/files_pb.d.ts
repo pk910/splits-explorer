@@ -504,6 +504,16 @@ export declare type Total = Message<'splits.v1.Total'> & {
    * @generated from field: bool warehouse_balance_negative = 11;
    */
   warehouseBalanceNegative: boolean
+
+  /**
+   * The token is listed because a visitor reported that the address holds
+   * it and the indexer found a balance above zero at changed_block. No
+   * event of the address has involved the token: every sum is empty. The
+   * first event that changes a sum clears the flag.
+   *
+   * @generated from field: bool hinted = 12;
+   */
+  hinted: boolean
 }
 
 /**
@@ -2530,6 +2540,13 @@ export enum PriceSource {
    * @generated from enum value: PRICE_SOURCE_COINGECKO = 2;
    */
   COINGECKO = 2,
+
+  /**
+   * api.dexscreener.com: the price in a pool of a decentralized exchange.
+   *
+   * @generated from enum value: PRICE_SOURCE_DEXSCREENER = 3;
+   */
+  DEXSCREENER = 3,
 }
 
 /**

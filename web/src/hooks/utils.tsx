@@ -610,40 +610,27 @@ export function useWatchedEarnings(): {
   }
 }
 
-export function useSplitsShowZeroBalance(): {
-  getShowZeroBalance: (address: IAddress, chainId: SupportedChainId) => boolean
-  setShowZeroBalance: (
-    address: IAddress,
-    chainId: SupportedChainId,
-    value: boolean | undefined,
-  ) => void
+// Which balances the lists of balances show, kept in the browser for all
+// pages: those worth less than a cent, and those of tokens without a
+// price. Neither by default.
+export const BALANCE_FILTER_ZERO = 'balance-zero'
+export const BALANCE_FILTER_UNPRICED = 'balance-unpriced'
+
+export function useBalanceFilters(): {
+  selected: string[]
+  setSelected: (filters: string[]) => void
+  showZero: boolean
+  showUnpriced: boolean
 } {
-  const [showZeroBalance, setState] = useLocalStorage<{
-    [key: string]: boolean
-  }>('splits.showZeroBalance', {})
-
-  const getKey = (address: IAddress, chainId: SupportedChainId) =>
-    `${address}:${chainId}`
-
-  const setShowZeroBalance = useCallback(
-    (
-      address: IAddress,
-      chainId: SupportedChainId,
-      value: boolean | undefined,
-    ) => {
-      const key = getKey(address, chainId)
-      setState((prev) => ({ ...prev, [key]: value ?? false }))
-    },
-    [setState],
+  const [stored, setSelected] = useLocalStorage<string[]>(
+    'splits.balanceFilters',
+    [],
   )
-
-  const getShowZeroBalance = useCallback(
-    (address: IAddress, chainId: SupportedChainId) => {
-      const key = getKey(address, chainId)
-      return showZeroBalance ? showZeroBalance[key] : false
-    },
-    [showZeroBalance],
-  )
-
-  return { getShowZeroBalance, setShowZeroBalance }
+  const selected = useMemo(() => stored ?? [], [stored])
+  return {
+    selected,
+    setSelected,
+    showZero: selected.includes(BALANCE_FILTER_ZERO),
+    showUnpriced: selected.includes(BALANCE_FILTER_UNPRICED),
+  }
 }

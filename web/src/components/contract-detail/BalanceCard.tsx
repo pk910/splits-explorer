@@ -1,13 +1,20 @@
 import React, { useState } from 'react'
 
-import { PaperAirplaneIcon } from '@heroicons/react/20/solid'
+import {
+  CurrencyDollarIcon,
+  PaperAirplaneIcon,
+  QuestionMarkCircleIcon,
+} from '@heroicons/react/20/solid'
 import * as Checkbox from '@radix-ui/react-checkbox'
 import { WalletIcon, SplitIcon, CheckIcon } from 'lucide-react'
 import { toast } from 'sonner'
 
+import {
+  AccountEventsFilter,
+  AccountEventsFilterDialog,
+} from '~/components/AccountEventsFilter'
 import DepositFundsModal from '~/components/DepositFundsModal'
 import Message from '~/components/Message'
-import SplitsToggle from '~/components/SplitsToggle'
 import TokenLogo from '~/components/TokenLogo'
 import Tooltip from '~/components/Tooltip'
 import LargeCurrencySmallCents from '~/components/contract-detail/LargeCurrencySmallCents'
@@ -22,7 +29,11 @@ import {
 import { useAppSelector } from '~/hooks/redux'
 import useParseTokens from '~/hooks/useParseTokens'
 import { useMultiTokenMetadata } from '~/hooks/useTokens'
-import { useSplitsShowZeroBalance } from '~/hooks/utils'
+import {
+  BALANCE_FILTER_UNPRICED,
+  BALANCE_FILTER_ZERO,
+  useBalanceFilters,
+} from '~/hooks/utils'
 import { selectWeb3ConnectedAddress } from '~/store/splitsSlice'
 import { ITokenMetadata } from '~/store/tokensSlice'
 import styles from '~/styles/components/contract-detail/BalanceCard.module.scss'
@@ -145,6 +156,21 @@ const BalanceBreakdown = ({
   )
 }
 
+const BALANCE_FILTERS: AccountEventsFilter[] = [
+  {
+    id: BALANCE_FILTER_ZERO,
+    type: 'balance',
+    name: 'Show $0.00 balances',
+    icon: <CurrencyDollarIcon className="size-[18px] shrink-0" />,
+  },
+  {
+    id: BALANCE_FILTER_UNPRICED,
+    type: 'balance',
+    name: 'Show tokens without a price',
+    icon: <QuestionMarkCircleIcon className="size-[18px] shrink-0" />,
+  },
+]
+
 const BalanceCard = ({
   balances,
   splitAddress,
@@ -180,8 +206,7 @@ const BalanceCard = ({
   distributeDisabledReason?: string
 }) => {
   const connectedAddress = useAppSelector(selectWeb3ConnectedAddress)
-  const { getShowZeroBalance, setShowZeroBalance } = useSplitsShowZeroBalance()
-  const showZeroBalance = getShowZeroBalance(splitAddress, chainId)
+  const { selected, setSelected, showZero, showUnpriced } = useBalanceFilters()
 
   const isOwner = !!connectedAddress && connectedAddress === ownerAddress
 
@@ -199,6 +224,8 @@ const BalanceCard = ({
     (t) => !t || t.price === undefined,
   )
   const computedBalances: BalanceBreakdownItem[] = []
+  // Tokens without a price that are held but not listed.
+  let hiddenUnpricedCount = 0
   tokenMetadataArray.forEach((tokenMetadata) => {
     const tokenAddress = tokenMetadata?.address
     if (tokenMetadata) {
@@ -209,18 +236,22 @@ const BalanceCard = ({
           tokenAmount,
           chainId,
         )
-        const shouldDisplay = shouldDisplayTokenInBalances(
+        const isPriced = hasPrice(tokenAddress, chainId)
+        const isDisplayable = shouldDisplayTokenInBalances(
           tokenMetadata.address,
           chainId,
           tokenMetadata,
           // A token without a price has the value 0 whatever its amount, so
           // only a token that has a price is hidden for being worth nothing.
-          SHOW_USD_VALUES &&
-            hasPrice(tokenAddress, chainId) &&
-            !showZeroBalance,
+          SHOW_USD_VALUES && isPriced && !showZero,
           amountUSD,
         )
-        if (shouldDisplay) {
+        // A token without a price is listed only when asked for.
+        const isHiddenUnpriced =
+          SHOW_USD_VALUES && isDisplayable && !isPriced && !showUnpriced
+        if (isHiddenUnpriced && tokenAmount > MIN_TOKEN_BALANCE)
+          hiddenUnpricedCount++
+        if (isDisplayable && !isHiddenUnpriced) {
           totalBalanceUSD += amountUSD
           computedBalances.push({
             tokenMetadata,
@@ -237,7 +268,13 @@ const BalanceCard = ({
     .sort((a, b) => b.amountUSD - a.amountUSD)
 
   const pricedCount = filteredBalances.filter((b) => b.amountUSD > 0).length
-  const unpricedCount = filteredBalances.length - pricedCount
+  const unpricedCount =
+    filteredBalances.length - pricedCount + hiddenUnpricedCount
+  const unpriced = unpricedNote({
+    value: 0,
+    priced: pricedCount,
+    unpriced: unpricedCount,
+  })
 
   const depositDisabled = !connectedAddress
   const handleDistribute = () => {
@@ -323,21 +360,27 @@ const BalanceCard = ({
       )}
       {SHOW_USD_VALUES && !pricesLoading && pricedCount > 0 && (
         <div className="text-center text-sm text-gray-500">
-          {unpricedNote({
-            value: 0,
-            priced: pricedCount,
-            unpriced: unpricedCount,
-          })}
+          {hiddenUnpricedCount > 0 ? (
+            // The tokens the note counts are one click away.
+            <button
+              className="underline underline-offset-2 focus:outline-none"
+              onClick={() =>
+                setSelected([...selected, BALANCE_FILTER_UNPRICED])
+              }
+            >
+              {unpriced}
+            </button>
+          ) : (
+            unpriced
+          )}
         </div>
       )}
       {!isEarnings && SHOW_USD_VALUES && (
-        <div className="my-2 flex items-center justify-end space-x-2 text-sm text-gray-500">
-          <div>Show $0.00 balances</div>
-          <SplitsToggle
-            isEnabled={showZeroBalance ?? false}
-            setValue={(enabled) => {
-              setShowZeroBalance(splitAddress, chainId, enabled)
-            }}
+        <div className="my-2 flex items-center justify-end text-sm text-gray-500">
+          <AccountEventsFilterDialog
+            allFilters={BALANCE_FILTERS}
+            selectedFilters={selected}
+            setSelectedFilters={setSelected}
           />
         </div>
       )}

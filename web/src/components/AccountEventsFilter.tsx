@@ -14,7 +14,7 @@ import {
 import { CHAIN_INFO, SupportedChainId } from '~/constants/chains'
 import { IAccountType, IAddress } from '~/types'
 
-type FilterType = 'wallet' | 'chain' | 'accountType'
+type FilterType = 'wallet' | 'chain' | 'accountType' | 'balance'
 
 interface BaseFilter {
   id: string
@@ -38,7 +38,13 @@ interface AccountTypeFilter extends BaseFilter {
   accountType: IAccountType['type']
 }
 
-export type AccountEventsFilter = WalletFilter | ChainFilter | AccountTypeFilter
+// Which balances a list of balances shows.
+export interface BalanceFilter extends BaseFilter {
+  type: 'balance'
+}
+
+export type AccountEventsFilter =
+  WalletFilter | ChainFilter | AccountTypeFilter | BalanceFilter
 
 export const getChainFilter = (chainId: SupportedChainId): ChainFilter => {
   return {
@@ -93,6 +99,7 @@ export const AccountEventsFilterDialog = ({
     wallet: 'Wallets',
     chain: 'Networks',
     accountType: 'Contract Type',
+    balance: 'Balances',
   }
 
   return (
@@ -118,7 +125,7 @@ export const AccountEventsFilterDialog = ({
         }}
       >
         <>
-          {['accountType', 'wallet', 'chain']
+          {['accountType', 'wallet', 'chain', 'balance']
             .filter((type) => allFilters.some((filter) => filter.type === type))
             .map((type) => {
               return (

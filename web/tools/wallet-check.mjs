@@ -27,7 +27,7 @@ const { values: options } = parseArgs({
       default: '0xd054d510F707db6A75659d136E670bC11212f334',
     },
     profile: { type: 'string', default: '.work/chrome-profile' },
-    // Makes the price API unreachable, to see the page without prices.
+    // Makes the price files unreachable, to see the page without prices.
     'block-prices': { type: 'boolean', default: false },
     json: { type: 'boolean', default: false },
   },
@@ -69,7 +69,7 @@ const injectWallet = `(() => {
 
 const page = await launch(options.profile)
 if (options['block-prices']) {
-  await page.send('Network.setBlockedURLs', { urls: ['*coins.llama.fi*'] })
+  await page.send('Network.setBlockedURLs', { urls: ['*/v1/*/prices*'] })
 }
 await page.send('Page.addScriptToEvaluateOnNewDocument', {
   source: injectWallet,
@@ -80,6 +80,8 @@ const statuses = new Map()
 const methods = new Map()
 const rpcHosts = new Set()
 const requestHost = new Map()
+// Requests for price files of the store.
+let priceRequests = 0
 const consoleErrors = []
 const count = (map, key) => map.set(key, (map.get(key) ?? 0) + 1)
 
@@ -92,6 +94,7 @@ page.on((message) => {
     const host = isStore ? `${url.host}/v1 (store)` : url.host
     requestHost.set(requestId, host)
     count(hosts, host)
+    if (isStore && /\/prices(\/\d+)?$/.test(url.pathname)) priceRequests++
 
     if (request.method === 'POST' && request.postData?.includes('"jsonrpc"')) {
       rpcHosts.add(host)
@@ -204,9 +207,6 @@ const newestActivity = (text.split(/\bActivity\b/)[1] ?? '')
 // The first line of the box: a USD amount or a number of tokens.
 const balanceLine = protocolBalance.split(/ (?=Available|No balances)/)[0]
 const isBalanceShown = /\$\s?[\d,.]+|\d+ tokens?/.test(balanceLine)
-const priceRequests = [...hosts.entries()]
-  .filter(([host]) => host.includes('llama.fi'))
-  .reduce((sum, [, n]) => sum + n, 0)
 
 const report = {
   connected,
