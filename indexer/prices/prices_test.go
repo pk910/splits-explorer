@@ -70,6 +70,9 @@ type services struct {
 	// "platform/0xaddress"; a DefiLlama answer is price and confidence.
 	defiLlama map[string][2]float64
 	coinGecko map[string]float64
+	// volumes is what CoinGecko says was traded of a token in 24 hours;
+	// plenty where nothing is set.
+	volumes map[string]float64
 	// dexScreener holds the pools by "chain/0xaddress".
 	dexScreener map[string]testPool
 	// down makes DefiLlama and DexScreener fail; refuse makes CoinGecko
@@ -93,7 +96,7 @@ func newServices(t *testing.T) *services {
 
 	s := &services{
 		defiLlama: map[string][2]float64{}, dexScreener: map[string]testPool{},
-		coinGecko: map[string]float64{}, asked: map[string]int{},
+		coinGecko: map[string]float64{}, volumes: map[string]float64{}, asked: map[string]int{},
 	}
 
 	s.dex = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -158,7 +161,12 @@ func newServices(t *testing.T) *services {
 		s.asked[id]++
 
 		if price, ok := s.coinGecko[id]; ok {
-			_, _ = fmt.Fprintf(w, `{%q:{"usd":%g}}`, address, price)
+			volume, set := s.volumes[id]
+			if !set {
+				volume = 250000
+			}
+
+			_, _ = fmt.Fprintf(w, `{%q:{"usd":%g,"usd_24h_vol":%g}}`, address, price, volume)
 
 			return
 		}
@@ -406,6 +414,77 @@ func TestWarehouseNativeIsNotAskedAbout(t *testing.T) {
 	run(t, fast(svc), 200*time.Millisecond)
 
 	assert.Equal(t, []ChainStats{{Name: "mainnet", Unpriced: 2}}, svc.Stats().Chains, "the native token and token 1")
+}
+
+// CoinGecko's price of a token nobody trades is none: such a listing has a
+// price all the same, and a large balance of it would show as a large sum.
+func TestCoinGeckoPriceNeedsVolume(t *testing.T) {
+	ctx := context.Background()
+
+	st, err := store.NewFS(t.TempDir())
+	require.NoError(t, err)
+
+	seedTokens(t, st, 1, 1, 2)
+
+	services := newServices(t)
+	services.coinGecko["ethereum/"+hexOf(1)] = 0.0056704
+	services.volumes["ethereum/"+hexOf(1)] = 462.7
+	services.coinGecko["ethereum/"+hexOf(2)] = 3
+	services.volumes["ethereum/"+hexOf(2)] = 10000
+
+	svc, err := New(quiet(), services.config(), st, mainnet())
+	require.NoError(t, err)
+
+	run(t, fast(svc), 300*time.Millisecond)
+
+	stored := readPrices(t, st, files.PricesKey(1)).GetPrices()
+	require.Len(t, stored, 1)
+	assert.Equal(t, addr(2), stored[0].GetToken(), "exactly what is asked for is enough")
+	assert.Equal(t, uint64(1), svc.Stats().ThinVolume)
+	services.set(func() {
+		assert.Equal(t, 1, services.asked["ethereum/"+hexOf(1)], "asked again in a week, not every round")
+	})
+
+	// A token loses CoinGecko's price at once when its volume falls below
+	// what is asked for; no waiting for answers without a price.
+	services.set(func() { services.volumes["ethereum/"+hexOf(2)] = 9999 })
+
+	again, err := New(quiet(), services.config(), st, mainnet())
+	require.NoError(t, err)
+
+	run(t, fast(again), 300*time.Millisecond)
+
+	_, _, err = st.Get(ctx, files.PricesKey(1))
+	require.NoError(t, err)
+	assert.Empty(t, readPrices(t, st, files.PricesKey(1)).GetPrices())
+	assert.Equal(t, uint64(1), again.Stats().Demoted)
+
+	// A stored price of CoinGecko that came without a volume is not kept on
+	// trust: it leaves the file with the first round and comes back once
+	// CoinGecko has said what is traded.
+	services.set(func() { services.volumes["ethereum/"+hexOf(2)] = 80000 })
+
+	state := &splitspb.PriceState{Tokens: []*splitspb.PriceState_Token{{
+		Address: addr(2), Priced: true, Usd: 3, PriceTime: uint64(fastStart.Unix()),
+		Source: splitspb.PriceSource_PRICE_SOURCE_COINGECKO, AskedCoingecko: uint64(fastStart.Unix()) + 1_000_000,
+		AskedDefillama: uint64(fastStart.Unix()) + 1_000_000, AskedDexscreener: uint64(fastStart.Unix()) + 1_000_000,
+	}}}
+
+	body, err := files.Encode(files.KindPriceState, files.PriceStateKey(1), state)
+	require.NoError(t, err)
+
+	_, err = st.Put(ctx, files.PriceStateKey(1), body, store.PutOptions{})
+	require.NoError(t, err)
+
+	third, err := New(quiet(), services.config(), st, mainnet())
+	require.NoError(t, err)
+
+	run(t, fast(third), 300*time.Millisecond)
+
+	assert.Equal(t, uint64(1), third.Stats().Demoted)
+	back := readPrices(t, st, files.PricesKey(1)).GetPrices()
+	require.Len(t, back, 1)
+	assert.Equal(t, addr(2), back[0].GetToken())
 }
 
 func TestPriceFilesSplitIntoPages(t *testing.T) {

@@ -87,6 +87,10 @@ prices:
   # CoinGecko takes one token per request without a key. Only with
   # coinGecko: true.
   coinGeckoPerMinute: 8
+  # The least that must have been traded of a token in 24 hours, in US
+  # dollars, for CoinGecko's price of it to count: a listing nobody trades
+  # has a price all the same.
+  coinGeckoMinVolume: 10000
 
 # Visitors' reports that a contract holds a token it received by a plain
 # transfer. The receiver on the web server (deploy/hints) collects them; this

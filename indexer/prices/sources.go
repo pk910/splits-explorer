@@ -268,25 +268,31 @@ func (s *sources) askDexScreener(ctx context.Context, tokens []token) (map[token
 	return out, nil
 }
 
-// askCoinGecko returns the price of one token; ok is false if CoinGecko has
-// none.
-func (s *sources) askCoinGecko(ctx context.Context, t token) (price float64, ok bool, err error) {
+// askCoinGecko returns the price of one token and what was traded of it in
+// 24 hours, in US dollars; ok is false if CoinGecko has no price.
+func (s *sources) askCoinGecko(ctx context.Context, t token) (price, volume float64, ok bool, err error) {
 	var answer map[string]struct {
-		USD float64 `json:"usd"`
+		USD    float64 `json:"usd"`
+		Volume float64 `json:"usd_24h_vol"`
 	}
 
-	url := s.coinGecko + "/" + coinGeckoChains[t.chain] + "?contract_addresses=" + t.hex() + "&vs_currencies=usd"
+	url := s.coinGecko + "/" + coinGeckoChains[t.chain] + "?contract_addresses=" + t.hex() +
+		"&vs_currencies=usd&include_24hr_vol=true"
 	if err := s.get(ctx, url, &answer); err != nil {
-		return 0, false, err
+		return 0, 0, false, err
 	}
 
 	for address, entry := range answer {
 		if strings.EqualFold(address, t.hex()) && usable(entry.USD) {
-			return entry.USD, true, nil
+			if !usable(entry.Volume) {
+				entry.Volume = 0
+			}
+
+			return entry.USD, entry.Volume, true, nil
 		}
 	}
 
-	return 0, false, nil
+	return 0, 0, false, nil
 }
 
 // usable reports whether a number is a price: finite and above zero.

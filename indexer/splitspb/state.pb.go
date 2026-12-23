@@ -411,7 +411,10 @@ type PriceState_Token struct {
 	// The token is not in the chain's registry: it is the other side of a
 	// pool a price was read from, and is priced only to judge such pools.
 	// It is in no file of prices.
-	Reference     bool `protobuf:"varint,10,opt,name=reference,proto3" json:"reference,omitempty"`
+	Reference bool `protobuf:"varint,10,opt,name=reference,proto3" json:"reference,omitempty"`
+	// What was traded of the token in 24 hours, in US dollars, as the
+	// source of the price said with it; unset where the source says none.
+	Volume        float64 `protobuf:"fixed64,11,opt,name=volume,proto3" json:"volume,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -514,6 +517,13 @@ func (x *PriceState_Token) GetReference() bool {
 		return x.Reference
 	}
 	return false
+}
+
+func (x *PriceState_Token) GetVolume() float64 {
+	if x != nil {
+		return x.Volume
+	}
+	return 0
 }
 
 type HintState_Hint struct {
@@ -692,10 +702,10 @@ const file_splits_v1_state_proto_rawDesc = "" +
 	"\x0eContractsChunk\x121\n" +
 	"\tcontracts\x18\x01 \x03(\v2\x13.splits.v1.ContractR\tcontracts\"7\n" +
 	"\vTokensChunk\x12(\n" +
-	"\x06tokens\x18\x01 \x03(\v2\x10.splits.v1.TokenR\x06tokens\"\x93\x03\n" +
+	"\x06tokens\x18\x01 \x03(\v2\x10.splits.v1.TokenR\x06tokens\"\xab\x03\n" +
 	"\n" +
 	"PriceState\x123\n" +
-	"\x06tokens\x18\x01 \x03(\v2\x1b.splits.v1.PriceState.TokenR\x06tokens\x1a\xcf\x02\n" +
+	"\x06tokens\x18\x01 \x03(\v2\x1b.splits.v1.PriceState.TokenR\x06tokens\x1a\xe7\x02\n" +
 	"\x05Token\x12\x18\n" +
 	"\aaddress\x18\x01 \x01(\fR\aaddress\x12\x10\n" +
 	"\x03usd\x18\x02 \x01(\x01R\x03usd\x12\x1d\n" +
@@ -708,7 +718,8 @@ const file_splits_v1_state_proto_rawDesc = "" +
 	"\x06misses\x18\b \x01(\rR\x06misses\x12+\n" +
 	"\x11asked_dexscreener\x18\t \x01(\x04R\x10askedDexscreener\x12\x1c\n" +
 	"\treference\x18\n" +
-	" \x01(\bR\treference\"\xb9\x02\n" +
+	" \x01(\bR\treference\x12\x16\n" +
+	"\x06volume\x18\v \x01(\x01R\x06volume\"\xb9\x02\n" +
 	"\tHintState\x123\n" +
 	"\apending\x18\x01 \x03(\v2\x19.splits.v1.HintState.HintR\apending\x125\n" +
 	"\bverified\x18\x02 \x03(\v2\x19.splits.v1.HintState.HintR\bverified\x123\n" +

@@ -57,6 +57,9 @@ message PriceState {
     // pool a price was read from, and is priced only to judge such pools.
     // It is in no file of prices.
     bool reference = 10;
+    // What was traded of the token in 24 hours, in US dollars, as the
+    // source of the price said with it; unset where the source says none.
+    double volume = 11;
   }
 
   repeated Token tokens = 1;

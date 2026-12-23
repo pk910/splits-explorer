@@ -52,6 +52,11 @@ type Config struct {
 	// DexScreenerMinLiquidity is the least a pool must hold, in US dollars,
 	// for its price to count: anyone can open a pool for a made-up token.
 	DexScreenerMinLiquidity float64 `yaml:"dexScreenerMinLiquidity"`
+	// CoinGeckoMinVolume is the least that must have been traded of a
+	// token in 24 hours, in US dollars, for CoinGecko's price of it to
+	// count. A listing nobody trades has a price all the same, and a large
+	// balance of such a token would show as a large sum.
+	CoinGeckoMinVolume float64 `yaml:"coinGeckoMinVolume"`
 	// CoinGeckoPerMinute is the pace of requests to CoinGecko, which takes
 	// one token per request without a key.
 	CoinGeckoPerMinute float64 `yaml:"coinGeckoPerMinute"`
@@ -79,6 +84,7 @@ func DefaultConfig() Config {
 		UnpricedCoinGeckoInterval:   7 * 24 * time.Hour,
 		DexScreenerPerMinute:        30,
 		DexScreenerMinLiquidity:     25000,
+		CoinGeckoMinVolume:          10000,
 		CoinGeckoPerMinute:          8,
 		DefiLlamaURL:                DefaultDefiLlamaURL,
 		DexScreenerURL:              DefaultDexScreenerURL,
@@ -122,6 +128,10 @@ func (c Config) WithDefaults() Config {
 		c.UnpricedCoinGeckoInterval = def.UnpricedCoinGeckoInterval
 	}
 
+	if c.CoinGeckoMinVolume == 0 {
+		c.CoinGeckoMinVolume = def.CoinGeckoMinVolume
+	}
+
 	if c.CoinGeckoPerMinute == 0 {
 		c.CoinGeckoPerMinute = def.CoinGeckoPerMinute
 	}
@@ -154,9 +164,8 @@ func (c Config) Validate() error {
 		problems = append(problems, errors.New("the intervals for tokens without a price must be positive"))
 	}
 
-	if c.CoinGeckoPerMinute <= 0 {
-		problems = append(problems,
-			fmt.Errorf("coinGeckoPerMinute must be positive, is %g", c.CoinGeckoPerMinute))
+	if c.CoinGeckoPerMinute <= 0 || c.CoinGeckoMinVolume <= 0 {
+		problems = append(problems, errors.New("coinGeckoPerMinute and coinGeckoMinVolume must be positive"))
 	}
 
 	if c.DexScreenerPerMinute <= 0 || c.DexScreenerMinLiquidity <= 0 {

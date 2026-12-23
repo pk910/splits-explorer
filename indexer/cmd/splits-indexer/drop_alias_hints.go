@@ -32,9 +32,10 @@ func newDropAliasHintsCommand(log *logrus.Logger) *cobra.Command {
 			"This command looks at every contract of the chains given, or of every mainnet chain " +
 			"of the configuration that has such an address, and takes those listings back: the " +
 			"hinted total leaves the contract's files, nothing else changes.\n\n" +
-			"Without --apply it only prints what it would take back. It writes files of a chain " +
-			"outside a batch: stop the indexer before running it with --apply, and run it with " +
-			"the indexer's configuration, so that it works on the same local cache.",
+			"Without --apply it only prints what it would take back; it then reads the store " +
+			"directly and needs no local cache. With --apply it writes files of a chain outside " +
+			"a batch: stop the indexer first, and run it with the indexer's configuration and " +
+			"its cache directory writable, so that the cache holds what was written.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
@@ -54,7 +55,10 @@ func newDropAliasHintsCommand(log *logrus.Logger) *cobra.Command {
 				return err
 			}
 
-			if cfg.CacheDir != "" {
+			// Only what is written has to pass through the indexer's local
+			// cache; printing needs none, and works where the cache
+			// cannot be written.
+			if cfg.CacheDir != "" && apply {
 				maxBytes := cfg.CacheMaxBytes
 				if maxBytes <= 0 {
 					maxBytes = defaultCacheBytes

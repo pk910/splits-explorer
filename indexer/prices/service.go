@@ -73,8 +73,11 @@ type counters struct {
 	// a token without a price.
 	noPool, smallPool, unpricedQuote     atomic.Uint64
 	coinGeckoRequests, coinGeckoFailures atomic.Uint64
-	promoted, demoted                    atomic.Uint64
-	filesWritten                         atomic.Uint64
+	// thinVolume counts the prices of CoinGecko that did not count because
+	// too little of the token was traded.
+	thinVolume        atomic.Uint64
+	promoted, demoted atomic.Uint64
+	filesWritten      atomic.Uint64
 }
 
 // New returns the price loop for those of the chains that can have prices.
@@ -182,7 +185,7 @@ func (s *Service) round(ctx context.Context) {
 		}
 	}
 
-	s.dropSwitchedOff()
+	s.dropUnbacked()
 
 	var (
 		group    sync.WaitGroup
@@ -393,20 +396,36 @@ func (s *Service) askDexScreener(ctx context.Context, batch []token) error {
 	return nil
 }
 
-// dropSwitchedOff takes the price from every token whose price came from a
-// service that is switched off.
-func (s *Service) dropSwitchedOff() {
+// dropUnbacked takes the price from every token whose price the settings
+// no longer stand behind: it came from a service that is switched off, or
+// from CoinGecko with less traded than is asked for now. A price of
+// CoinGecko that came without a volume is asked about again as soon as its
+// turn comes.
+func (s *Service) dropUnbacked() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	for _, known := range s.state {
 		for _, entry := range known {
-			if entry.GetPriced() && !s.cfg.uses(entry.GetSource()) {
-				entry.Priced = false
-				entry.Misses = 0
-
-				s.counted.demoted.Add(1)
+			if !entry.GetPriced() {
+				continue
 			}
+
+			thin := entry.GetSource() == splitspb.PriceSource_PRICE_SOURCE_COINGECKO &&
+				entry.GetVolume() < s.cfg.CoinGeckoMinVolume
+
+			if !thin && s.cfg.uses(entry.GetSource()) {
+				continue
+			}
+
+			if thin && entry.GetVolume() == 0 {
+				entry.AskedCoingecko = 0
+			}
+
+			entry.Priced = false
+			entry.Misses = 0
+
+			s.counted.demoted.Add(1)
 		}
 	}
 }
@@ -645,7 +664,7 @@ func (s *Service) coinGecko(ctx context.Context) {
 
 		s.counted.coinGeckoRequests.Add(1)
 
-		price, found, err := s.src.askCoinGecko(ctx, t)
+		price, volume, found, err := s.src.askCoinGecko(ctx, t)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
@@ -680,9 +699,24 @@ func (s *Service) coinGecko(ctx context.Context) {
 
 		delete(s.failed, t)
 
-		if found {
+		fromHere := entry.GetPriced() && entry.GetSource() == splitspb.PriceSource_PRICE_SOURCE_COINGECKO
+
+		switch {
+		case found && volume >= s.cfg.CoinGeckoMinVolume:
 			s.priced(entry, price, at, splitspb.PriceSource_PRICE_SOURCE_COINGECKO)
-		} else if entry.GetPriced() && entry.GetSource() == splitspb.PriceSource_PRICE_SOURCE_COINGECKO {
+			entry.Volume = volume
+		case found:
+			// A price nobody trades at is none, and is not waited out.
+			s.counted.thinVolume.Add(1)
+
+			if fromHere {
+				entry.Priced = false
+				entry.Misses = 0
+				entry.Volume = volume
+
+				s.counted.demoted.Add(1)
+			}
+		case fromHere:
 			s.missed(entry)
 		}
 		s.mu.Unlock()
@@ -895,6 +929,9 @@ type Stats struct {
 	// token, the pool holds less than asked for, or the pool trades
 	// against a token without a price.
 	NoPool, SmallPool, UnpricedQuote uint64
+	// ThinVolume counts the prices of CoinGecko that did not count because
+	// too little of the token was traded in 24 hours.
+	ThinVolume uint64
 	// Promoted and Demoted count the tokens that got a price and those
 	// that lost theirs.
 	Promoted, Demoted uint64
@@ -928,6 +965,7 @@ func (s *Service) Stats() Stats {
 		NoPool:              s.counted.noPool.Load(),
 		SmallPool:           s.counted.smallPool.Load(),
 		UnpricedQuote:       s.counted.unpricedQuote.Load(),
+		ThinVolume:          s.counted.thinVolume.Load(),
 		Promoted:            s.counted.promoted.Load(),
 		Demoted:             s.counted.demoted.Load(),
 		FilesWritten:        s.counted.filesWritten.Load(),

@@ -249,6 +249,7 @@ func (s *statsReporter) reportPrices() {
 		"dexScreenerUnpricedQuote": now.UnpricedQuote - before.UnpricedQuote,
 		"coinGeckoRequests":        now.CoinGeckoRequests - before.CoinGeckoRequests,
 		"coinGeckoFailed":          now.CoinGeckoFailures - before.CoinGeckoFailures,
+		"coinGeckoThinVolume":      now.ThinVolume - before.ThinVolume,
 		"promoted":                 now.Promoted - before.Promoted,
 		"demoted":                  now.Demoted - before.Demoted,
 		"files":                    now.FilesWritten - before.FilesWritten,

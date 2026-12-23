@@ -343,7 +343,8 @@ a finite number above zero; a price from DefiLlama comes with a confidence of at
 0.9 (below that DefiLlama itself doubts it); a price from DexScreener is that of a pool
 holding at least 25,000 US dollars (the indexer's setting) that trades the token
 against one DefiLlama or CoinGecko prices, since anyone can open a pool for a made-up
-token. The file carries no
+token; a price from CoinGecko comes with at least 10,000 US dollars traded in 24 hours
+(the indexer's setting), since a listing nobody trades has a price all the same. The file carries no
 confidence: a reader takes every listed price as good.
 
 Prices come from the public, keyless interfaces of the two services; see the README for
