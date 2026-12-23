@@ -6,6 +6,7 @@ import {
   ADDRESS_ZERO,
   TOKEN_BLACKLIST,
   getSplitsWarehouseAddress,
+  WAREHOUSE_NATIVE_TOKEN,
 } from '~/constants/addresses'
 import { SupportedChainId } from '~/constants/chains'
 import { MIN_TOKEN_BALANCE, ONE, ZERO } from '~/constants/splits'
@@ -157,6 +158,14 @@ const setAccountsBalances = async (
       const erc20LookupList = uniq(
         (transferredERC20s[account.address] ?? [])
           .concat(Object.keys(account.splitmainBalances ?? {}))
+          // The tokens the store names for the contract; the chain's own
+          // currency is read apart from the tokens.
+          .concat(
+            (account.balanceTokens ?? []).filter(
+              (token) =>
+                token.toLowerCase() !== WAREHOUSE_NATIVE_TOKEN.toLowerCase(),
+            ),
+          )
           .concat(
             isAlchemyPublicClient(rpcPublicClient)
               ? []

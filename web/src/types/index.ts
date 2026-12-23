@@ -28,7 +28,9 @@ type IAccountSharedFields = IAccount & {
   // from come first, by the time of the newest; then the others by when
   // the address got its role.
   listedOrder?: number
-  // For a partial account: the only tokens whose balance is worth reading.
+  // The tokens whose balance is worth reading: for a partial account the
+  // only ones, for a contract with its own file those the store names
+  // for it.
   balanceTokens?: string[]
   latestBlock: number
   latestActivity: number

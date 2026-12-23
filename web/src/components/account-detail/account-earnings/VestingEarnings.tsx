@@ -14,7 +14,7 @@ import { useReleaseFunds, useStartVest } from '~/hooks/useVestActions'
 import { IBalance, IVestingModule, IVestingStream } from '~/types'
 import { displayBigNumber, displayVestingPeriod } from '~/utils/display'
 import { getNumberFromBigNumber, roundToDecimals } from '~/utils/numbers'
-import { displayUsd, displayUsdTotal } from '~/utils/pricing'
+import { displayTokenValue, displayUsdTotal } from '~/utils/pricing'
 import {
   getVestingModuleEarnings,
   getVestingModulePending,
@@ -240,7 +240,7 @@ const VestingStream = ({
   vestingPeriod: number
 }) => {
   const tokenMetadata = useTokenMetadata(stream.token)
-  const { parseTokenToCurrency } = useParseTokens()
+  const { parseTokenToCurrency, hasPrice } = useParseTokens()
 
   const isActive = stream.claimedAmount < stream.totalAmount
 
@@ -277,8 +277,9 @@ const VestingStream = ({
         </div>
       </div>
       <div className={'text-gray-400 dark:text-gray-500'}>
-        {displayUsd(
+        {displayTokenValue(
           parseTokenToCurrency(stream.token, stream.totalAmount, chainId),
+          hasPrice(stream.token, chainId),
         )}
       </div>
     </div>

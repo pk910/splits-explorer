@@ -42,14 +42,23 @@ const tokens = (count: number): string =>
 export const unpricedNote = ({ unpriced }: TokenValue): string =>
   unpriced > 0 ? `+ ${tokens(unpriced)} without price` : ''
 
-// A total as text:
+// What stands in place of the value of one token that has no price.
+export const NO_PRICE = 'No price'
+
+// The value of an amount of one token, for a row that shows one token.
+export const displayTokenValue = (value: number, hasPrice: boolean): string =>
+  hasPrice ? displayCurrency(value) : NO_PRICE
+
+// A total over several tokens as text:
 //   "$12.34"                            every token has a price
 //   "$12.34 + 2 tokens without price"   some have none
-//   "2 tokens"                          none has a price
+//   "2 tokens without price"            none has a price
 //   "$0.00"                             there is nothing
 export const displayUsdTotal = (total: TokenValue): string => {
   if (total.priced === 0)
-    return total.unpriced > 0 ? tokens(total.unpriced) : displayCurrency(0)
+    return total.unpriced > 0
+      ? `${tokens(total.unpriced)} without price`
+      : displayCurrency(0)
   const note = unpricedNote(total)
   return `${displayCurrency(total.value)}${note ? ` ${note}` : ''}`
 }

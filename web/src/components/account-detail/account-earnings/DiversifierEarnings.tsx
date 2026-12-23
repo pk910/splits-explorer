@@ -22,7 +22,7 @@ import {
 import { IBalance, IPassThroughWallet, ISwapper } from '~/types'
 import { checkForBalance, validateSplit } from '~/utils/account'
 import { displayBigNumber } from '~/utils/display'
-import { SHOW_USD_VALUES, displayUsdTotal } from '~/utils/pricing'
+import { NO_PRICE, SHOW_USD_VALUES, displayUsdTotal } from '~/utils/pricing'
 import {
   getDiversifierBalances,
   getDiversifierDistributed,
@@ -360,7 +360,7 @@ const DiversifierSwapOutputDisplay = ({
               <Tooltip content={'Unable to price token'}>
                 <CircleAlert className="h-3 w-3 text-gray-400 dark:text-gray-600" />
               </Tooltip>
-              <div>$0.00</div>
+              <div>{NO_PRICE}</div>
             </div>
           )}
         </div>

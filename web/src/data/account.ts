@@ -251,6 +251,9 @@ export const accountOfHead = (
     splitmainBalances: sums.splitmainBalances,
     warehouseBalances: sums.warehouseBalances,
     distributions: sums.distributions,
+    // Every token the store names for the contract, also one it lists
+    // without any sum because the contract was seen to hold it.
+    balanceTokens: totalRows.map((total) => total.token),
   }
 
   switch (head.contract.case) {

@@ -19,11 +19,7 @@ import {
   totalOf,
 } from '~/data/account'
 import { TokenTable, toAccountType, toAddress } from '~/data/convert'
-import {
-  StoredLine,
-  activityLines,
-  withDetail,
-} from '~/data/events'
+import { StoredLine, activityLines, withDetail } from '~/data/events'
 import {
   FileError,
   KIND,
@@ -266,6 +262,7 @@ const withAllRows = async (view: AccountView): Promise<AccountView> => {
             splitmainBalances: sums.splitmainBalances,
             warehouseBalances: sums.warehouseBalances,
             distributions: sums.distributions,
+            balanceTokens: totals.rows.map((total) => total.token),
           }
   }
   return {

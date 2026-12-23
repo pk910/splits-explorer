@@ -23,7 +23,11 @@ import {
 import { IAccount, IBalance, ISwapper } from '~/types'
 import { checkForBalance, validateSwapper } from '~/utils/account'
 import { displayBigNumber } from '~/utils/display'
-import { SHOW_USD_VALUES, displayUsd, displayUsdTotal } from '~/utils/pricing'
+import {
+  SHOW_USD_VALUES,
+  displayTokenValue,
+  displayUsdTotal,
+} from '~/utils/pricing'
 import {
   getSwapBalanceId,
   getSwapBalancesOutputTotal,
@@ -251,7 +255,7 @@ const SwapDistribution = ({
   outputAmount: bigint
   chainId: SupportedChainId
 }): JSX.Element => {
-  const { parseTokenToCurrency } = useParseTokens()
+  const { parseTokenToCurrency, hasPrice } = useParseTokens()
 
   return (
     <div
@@ -264,7 +268,10 @@ const SwapDistribution = ({
         outputAmount={outputAmount}
       />
       <div>
-        {displayUsd(parseTokenToCurrency(outputToken, outputAmount, chainId))}
+        {displayTokenValue(
+          parseTokenToCurrency(outputToken, outputAmount, chainId),
+          hasPrice(outputToken, chainId),
+        )}
       </div>
     </div>
   )

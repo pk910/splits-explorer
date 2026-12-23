@@ -42,7 +42,7 @@ import {
 import { customStringify, parseChainId } from '~/utils'
 import { checkForBalance } from '~/utils/account'
 import { displayBigNumber } from '~/utils/display'
-import { displayUsdTotal, unpricedNote } from '~/utils/pricing'
+import { NO_PRICE, displayUsdTotal, unpricedNote } from '~/utils/pricing'
 import { isSplitV2Type } from '~/utils/splits'
 import { cn } from '~/utils/tailwind-utils'
 import { shouldDisplayTokenInBalances } from '~/utils/tokens'
@@ -288,7 +288,12 @@ const DisplayBalance = ({
   balance: IBalance
   chainId: SupportedChainId
 }): JSX.Element => {
-  const { parseTokensToCurrency } = useParseTokens()
+  const { parseTokensToCurrency, hasPrice } = useParseTokens()
+  // A row of one token says that the token has no price; a count is for
+  // totals.
+  const tokens = Object.keys(balance)
+  if (tokens.length === 1 && !hasPrice(tokens[0], chainId))
+    return <div className="text-gray-500 dark:text-gray-400">{NO_PRICE}</div>
   return (
     <div>
       {displayUsdTotal(parseTokensToCurrency.summary(balance, chainId))}

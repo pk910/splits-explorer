@@ -42,6 +42,7 @@ import { displayBigNumberShorthand, displayPercentage } from '~/utils/display'
 import {
   SHOW_USD_VALUES,
   displayUsd,
+  NO_PRICE,
   displayUsdTotal,
   unpricedNote,
 } from '~/utils/pricing'
@@ -119,14 +120,19 @@ const BalanceBreakdown = ({
               </div>
               <div className={styles['balance-breakdown-right']}>
                 <div className={styles['balance-breakdown-usd']}>
-                  {/* A token without a price is shown by its amount. */}
-                  {SHOW_USD_VALUES && amountUSD > 0 ? (
-                    <LargeCurrencySmallCents amount={amountUSD} percent={60} />
-                  ) : (
+                  {/* A token without a price has no value to show; without
+                      dollar values the amount stands here. */}
+                  {!SHOW_USD_VALUES ? (
                     displayBigNumberShorthand({
                       amount: tokenAmount,
                       tokenDecimals: tokenMetadata?.decimals,
                     })
+                  ) : tokenMetadata?.price ? (
+                    <LargeCurrencySmallCents amount={amountUSD} percent={60} />
+                  ) : (
+                    <span className="text-sm text-gray-500 dark:text-gray-400">
+                      {NO_PRICE}
+                    </span>
                   )}
                 </div>
                 {isClickable && (
@@ -187,6 +193,7 @@ const BalanceCard = ({
   splitType,
   totalOwnership,
   distributeDisabledReason,
+  controls,
 }: {
   balances: IBalance
   splitAddress: IAddress
@@ -204,6 +211,8 @@ const BalanceCard = ({
   totalOwnership: number
   // Set where the split cannot be distributed from here at all.
   distributeDisabledReason?: string
+  // Shown beside the filter of the balances.
+  controls?: JSX.Element
 }) => {
   const connectedAddress = useAppSelector(selectWeb3ConnectedAddress)
   const { selected, setSelected, showZero, showUnpriced } = useBalanceFilters()
@@ -376,7 +385,8 @@ const BalanceCard = ({
         </div>
       )}
       {!isEarnings && SHOW_USD_VALUES && (
-        <div className="my-2 flex items-center justify-end text-sm text-gray-500">
+        <div className="my-2 flex items-center justify-end gap-1 text-sm text-gray-500">
+          {controls}
           <AccountEventsFilterDialog
             allFilters={BALANCE_FILTERS}
             selectedFilters={selected}
