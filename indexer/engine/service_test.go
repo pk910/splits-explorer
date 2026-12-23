@@ -146,6 +146,8 @@ func TestServiceIndexesTheScenario(t *testing.T) {
 			assert.Equal(t, store.PutOptions{}, w.opts, w.key)
 		case w.key == files.StatusKey:
 			assert.Equal(t, store.PutOptions{Public: true, CacheControl: store.CacheStatus}, w.opts)
+		case w.key == files.TokenListKey(testChainID):
+			assert.Equal(t, store.PutOptions{Public: true, CacheControl: store.CacheList}, w.opts)
 		default:
 			assert.Equal(t, store.PutOptions{Public: true, CacheControl: store.CacheFile}, w.opts, w.key)
 		}

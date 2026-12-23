@@ -80,6 +80,16 @@ func FeedChunkKey(chain uint64, n uint32) string {
 	return FeedKey(chain) + "/" + strconv.FormatUint(uint64(n), 10)
 }
 
+// TokenListKey is the key of the list of a chain's tokens.
+func TokenListKey(chain uint64) string {
+	return chainPrefix(chain) + "tokens"
+}
+
+// TokenListPageKey is the key of page n of the list of a chain's tokens.
+func TokenListPageKey(chain uint64, n uint32) string {
+	return TokenListKey(chain) + "/" + strconv.FormatUint(uint64(n), 10)
+}
+
 // PricesKey is the key of the prices of a chain's tokens.
 func PricesKey(chain uint64) string {
 	return chainPrefix(chain) + "prices"

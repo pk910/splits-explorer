@@ -35,6 +35,7 @@ const (
 	// a batch back to back behind the header (see NewPack).
 	KindDetailPack Kind = 10
 	KindPrices     Kind = 11
+	KindTokenList  Kind = 12
 
 	KindContracts  Kind = 16
 	KindTokens     Kind = 17
@@ -67,6 +68,8 @@ func (k Kind) String() string {
 		return "detail pack"
 	case KindPrices:
 		return "prices"
+	case KindTokenList:
+		return "token list"
 	case KindPriceState:
 		return "price state"
 	case KindHintState:
@@ -87,7 +90,7 @@ func (k Kind) String() string {
 func Kinds() []Kind {
 	return []Kind{
 		KindHead, KindActivityChunk, KindActivityIndex, KindDetail, KindMembersPage,
-		KindRelationsChunk, KindTotalsPage, KindFeed, KindFeedChunk, KindPrices,
+		KindRelationsChunk, KindTotalsPage, KindFeed, KindFeedChunk, KindPrices, KindTokenList,
 	}
 }
 
@@ -117,7 +120,7 @@ func LimitOf(kind Kind) Limit {
 		return Limit{Target: 32 * KiB, Hard: 64 * KiB}
 	case KindActivityChunk, KindFeedChunk, KindRelationsChunk:
 		return Limit{Target: 32 * KiB, Hard: 256 * KiB}
-	case KindMembersPage, KindTotalsPage, KindPrices:
+	case KindMembersPage, KindTotalsPage, KindPrices, KindTokenList:
 		return Limit{Target: 64 * KiB, Hard: 256 * KiB}
 	case KindDetail, KindActivityIndex, KindFeed:
 		return Limit{Hard: 256 * KiB}
@@ -250,4 +253,15 @@ func PackSlice(pack []byte, offset, length uint32) ([]byte, error) {
 	}
 
 	return pack[offset:end], nil
+}
+
+// AddressPage returns the page an address is in when a list is split into
+// 2^bits pages: the first bits of the address read as a number. bits is at
+// most 16.
+func AddressPage(address []byte, bits uint32) uint32 {
+	if bits == 0 || len(address) < 2 {
+		return 0
+	}
+
+	return (uint32(address[0])<<8 | uint32(address[1])) >> (16 - bits)
 }

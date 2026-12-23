@@ -139,6 +139,8 @@ func newRunCommand(log *logrus.Logger) *cobra.Command {
 				}
 			}
 
+			go syncOtherTokenLists(ctx, log, st, targets)
+
 			log.WithField("chains", len(targets)).Info("starting the chains")
 
 			service := engine.NewService(log, loop, st, targets, newHandlers)
@@ -201,6 +203,32 @@ func newRunCommand(log *logrus.Logger) *cobra.Command {
 		"stop a chain after this block, as <chain>=<block> (repeatable)")
 
 	return cmd
+}
+
+// syncOtherTokenLists writes the public token lists of the chains the store
+// holds and this process does not index: nothing else would.
+func syncOtherTokenLists(ctx context.Context, log logrus.FieldLogger, st store.Store, own []engine.Chain) {
+	indexed := make(map[uint64]bool, len(own))
+	for i := range own {
+		indexed[own[i].Info.ID] = true
+	}
+
+	for _, info := range chain.All() {
+		if indexed[info.ID] || ctx.Err() != nil {
+			continue
+		}
+
+		var native chain.NativeToken
+
+		// A chain without a configuration has no native token to list.
+		if contracts, err := chain.LoadConfig(info.Name); err == nil {
+			native = contracts.NativeToken
+		}
+
+		if err := engine.SyncTokenList(ctx, st, info.ID, native); err != nil {
+			log.WithError(err).WithField("chain", info.Name).Warn("could not write the list of the chain's tokens")
+		}
+	}
 }
 
 // parseUntilBlocks adds the --until-block flags to the blocks of the

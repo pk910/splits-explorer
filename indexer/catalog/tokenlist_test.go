@@ -1,0 +1,147 @@
+package catalog
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"fmt"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/pk910/splits-explorer/indexer/files"
+	"github.com/pk910/splits-explorer/indexer/splitspb"
+	"github.com/pk910/splits-explorer/indexer/store"
+)
+
+const listChain = 8453
+
+func listToken(n uint32) *splitspb.Token {
+	address := make([]byte, 20)
+	binary.BigEndian.PutUint32(address[:4], n*2654435761)
+	binary.BigEndian.PutUint32(address[16:], n)
+
+	symbol := fmt.Sprintf("T%d", n)
+	decimals := int32(18)
+
+	return &splitspb.Token{Address: address, Symbol: &symbol, Decimals: &decimals}
+}
+
+// writes counts the writes of a store.
+type writes struct {
+	store.Store
+	keys []string
+}
+
+func (w *writes) Put(ctx context.Context, key string, data []byte, opts store.PutOptions) (string, error) {
+	w.keys = append(w.keys, key)
+
+	return w.Store.Put(ctx, key, data, opts)
+}
+
+func readList(t *testing.T, st store.Store, key string) *splitspb.Tokens {
+	t.Helper()
+
+	body, _, err := st.Get(context.Background(), key)
+	require.NoError(t, err)
+
+	var out splitspb.Tokens
+	require.NoError(t, files.Decode(files.KindTokenList, body, &out))
+
+	return &out
+}
+
+func TestTokenList(t *testing.T) {
+	ctx := context.Background()
+
+	backing, err := store.NewFS(t.TempDir())
+	require.NoError(t, err)
+
+	st := &writes{Store: backing}
+
+	// A chain that knows no token has no list.
+	empty := New(listChain)
+	require.NoError(t, empty.SyncTokenList(ctx, st))
+	assert.Empty(t, st.keys)
+
+	known := New(listChain)
+	known.SetNative("ETH", 18)
+
+	for n := uint32(1); n <= 3; n++ {
+		known.SetToken(listToken(n))
+	}
+
+	require.NoError(t, known.SyncTokenList(ctx, st))
+	assert.Equal(t, []string{files.TokenListKey(listChain)}, st.keys)
+
+	list := readList(t, st, files.TokenListKey(listChain))
+	assert.Zero(t, list.GetPageBits())
+	assert.Equal(t, uint32(4), list.GetCount())
+	require.Len(t, list.GetTokens(), 4)
+	assert.Equal(t, "ETH", list.GetTokens()[0].GetSymbol(), "the native token is the zero address, first in order")
+
+	for i := 1; i < len(list.GetTokens()); i++ {
+		assert.Negative(t, bytes.Compare(list.GetTokens()[i-1].GetAddress(), list.GetTokens()[i].GetAddress()))
+	}
+
+	// Nothing new, nothing written; nor by another process that finds the
+	// list as it should be.
+	require.NoError(t, known.SyncTokenList(ctx, st))
+
+	again := New(listChain)
+	again.SetNative("ETH", 18)
+
+	for n := uint32(1); n <= 3; n++ {
+		again.SetToken(listToken(n))
+	}
+
+	require.NoError(t, again.SyncTokenList(ctx, st))
+	assert.Len(t, st.keys, 1)
+
+	// More tokens than one file takes: pages by the first bits of the
+	// address, written before the file that names them.
+	for n := uint32(4); n <= 9000; n++ {
+		known.SetToken(listToken(n))
+	}
+
+	st.keys = nil
+	require.NoError(t, known.SyncTokenList(ctx, st))
+
+	first := readList(t, st, files.TokenListKey(listChain))
+	bits := first.GetPageBits()
+	require.NotZero(t, bits)
+	assert.Empty(t, first.GetTokens())
+	assert.Equal(t, uint32(9001), first.GetCount())
+	require.Len(t, st.keys, 1<<bits+1)
+	assert.Equal(t, files.TokenListKey(listChain), st.keys[len(st.keys)-1])
+
+	listed := 0
+	target := files.LimitOf(files.KindTokenList).Target
+
+	for n := uint32(0); n < 1<<bits; n++ {
+		body, _, err := st.Get(ctx, files.TokenListPageKey(listChain, n))
+		require.NoError(t, err)
+		assert.LessOrEqual(t, len(body), target)
+
+		page := readList(t, st, files.TokenListPageKey(listChain, n))
+		assert.Equal(t, uint32(9001), page.GetCount())
+		assert.Zero(t, page.GetPageBits())
+
+		for _, token := range page.GetTokens() {
+			assert.Equal(t, n, files.AddressPage(token.GetAddress(), bits))
+		}
+
+		listed += len(page.GetTokens())
+	}
+
+	assert.Equal(t, 9001, listed)
+
+	// One more token rewrites every file: each carries the count.
+	st.keys = nil
+	known.SetToken(listToken(9001))
+	require.NoError(t, known.SyncTokenList(ctx, st))
+	require.Len(t, st.keys, 1<<bits+1)
+	assert.Equal(t, files.TokenListKey(listChain), st.keys[len(st.keys)-1])
+	assert.Equal(t, uint32(9002), readList(t, st, files.TokenListPageKey(listChain, 0)).GetCount())
+}

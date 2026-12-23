@@ -31,6 +31,9 @@ const (
 	// CacheFile is for files that are rewritten: heads, the numbered files
 	// of an address that are not full, feeds.
 	CacheFile = "public, max-age=30"
+	// CacheList is for lists that change slowly and are read whole: the
+	// tokens of a chain.
+	CacheList = "public, max-age=300"
 	// CacheStatus is for the status of all chains.
 	CacheStatus = "public, max-age=10"
 )

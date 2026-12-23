@@ -48,6 +48,10 @@ type Catalog struct {
 	// zero address. No contract answers for it, so it is not looked up and
 	// not stored: the chain's configuration says what it is.
 	native *splitspb.Token
+
+	// list is the public list of the tokens, once it was compared with
+	// the store.
+	list *tokenList
 }
 
 // NativeToken returns the token entry of a chain's own currency: the zero

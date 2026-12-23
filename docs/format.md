@@ -36,6 +36,8 @@ numbers without padding.
 | `v1/{chain}/a/{addr}/m/{n}` | 5 | `MembersPage` | when members or what they earned change | 30 s |
 | `v1/{chain}/a/{addr}/r/{n}` | 6 | `RelationsChunk` | when a relation in it is added, ends or changes its share | 30 s |
 | `v1/{chain}/a/{addr}/t/{n}` | 7 | `TotalsPage` | when a total in it changes | 30 s |
+| `v1/{chain}/tokens` | 12 | `Tokens`, section 5b | when the indexer meets a new token | 5 min |
+| `v1/{chain}/tokens/{n}` | 12 | `Tokens`, section 5b | the same | 5 min |
 | `v1/{chain}/prices` | 11 | `Prices`, section 5a | after a round of price requests, if it differs | 5 min |
 | `v1/{chain}/prices/{n}` | 11 | `Prices`, section 5a | the same | 5 min |
 | `v1/{chain}/x/...` | | the indexer's own state, section 9 | | not readable without credentials |
@@ -344,6 +346,24 @@ confidence: a reader takes every listed price as good.
 Prices come from the public, keyless interfaces of the two services; see the README for
 what they state about their use.
 
+## 5b. Token list
+
+`v1/{chain}/tokens` lists every token the indexer knows on a chain, mainnet or
+testnet: each `Token` with its address and the symbol and decimals it answers, where it
+answers. The native token of the chain is the zero address. Entries are ordered by
+address. `count` is the number of tokens of the chain, the same in every file of the
+list. A chain that knows no token has no list.
+
+The list is paged like the prices: with `page_bits` zero the file lists every token;
+when that would exceed 64 KiB it lists none, sets `page_bits` to k, and a token is in
+`v1/{chain}/tokens/{n}`, n being the first k bits of its address read as a number. A
+page has `page_bits` zero and the same `count`. A reader reads `v1/{chain}/tokens`
+first; the pages are written before it.
+
+The indexer writes the files that differ from the store when it starts and after a
+batch in which it met a new token. With `v1/{chain}/prices`, which is ordered and paged
+the same way, the list gives every known token and its price where it has one.
+
 ## 6. Size limits
 
 Sizes are those of the stored file. Writing a file above the hard limit fails with its
@@ -356,7 +376,7 @@ key and size.
 | members page, totals page | 64 KiB | 256 KiB |
 | detail, activity index, feed | | 256 KiB |
 | detail pack | | 4 MiB |
-| prices | 64 KiB | 256 KiB |
+| prices, token list | 64 KiB | 256 KiB |
 
 ## 7. What an event writes
 

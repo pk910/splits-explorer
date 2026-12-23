@@ -4025,6 +4025,76 @@ func (x *Prices) GetPrices() []*Price {
 	return nil
 }
 
+// Tokens is v1/{chain}/tokens and v1/{chain}/tokens/{n}: every token the
+// indexer knows on a chain, with what the token says of itself. The native
+// token of the chain is the zero address.
+//
+// With page_bits zero, v1/{chain}/tokens lists every token. Otherwise it
+// lists none and the tokens are in 2^page_bits pages: a token is in
+// v1/{chain}/tokens/{n}, n being the first page_bits bits of its address
+// read as a number. A page has page_bits zero.
+type Tokens struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	PageBits uint32                 `protobuf:"varint,1,opt,name=page_bits,json=pageBits,proto3" json:"page_bits,omitempty"`
+	// Number of tokens of the chain, the same in every page.
+	Count uint32 `protobuf:"varint,2,opt,name=count,proto3" json:"count,omitempty"`
+	// Ordered by address, byte by byte.
+	Tokens        []*Token `protobuf:"bytes,3,rep,name=tokens,proto3" json:"tokens,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Tokens) Reset() {
+	*x = Tokens{}
+	mi := &file_splits_v1_files_proto_msgTypes[42]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Tokens) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Tokens) ProtoMessage() {}
+
+func (x *Tokens) ProtoReflect() protoreflect.Message {
+	mi := &file_splits_v1_files_proto_msgTypes[42]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Tokens.ProtoReflect.Descriptor instead.
+func (*Tokens) Descriptor() ([]byte, []int) {
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{42}
+}
+
+func (x *Tokens) GetPageBits() uint32 {
+	if x != nil {
+		return x.PageBits
+	}
+	return 0
+}
+
+func (x *Tokens) GetCount() uint32 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+func (x *Tokens) GetTokens() []*Token {
+	if x != nil {
+		return x.Tokens
+	}
+	return nil
+}
+
 type ActivityIndex_Entry struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Lowest event number and its timestamp.
@@ -4036,7 +4106,7 @@ type ActivityIndex_Entry struct {
 
 func (x *ActivityIndex_Entry) Reset() {
 	*x = ActivityIndex_Entry{}
-	mi := &file_splits_v1_files_proto_msgTypes[42]
+	mi := &file_splits_v1_files_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4048,7 +4118,7 @@ func (x *ActivityIndex_Entry) String() string {
 func (*ActivityIndex_Entry) ProtoMessage() {}
 
 func (x *ActivityIndex_Entry) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[42]
+	mi := &file_splits_v1_files_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4093,7 +4163,7 @@ type Distribution_Payment struct {
 
 func (x *Distribution_Payment) Reset() {
 	*x = Distribution_Payment{}
-	mi := &file_splits_v1_files_proto_msgTypes[43]
+	mi := &file_splits_v1_files_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4105,7 +4175,7 @@ func (x *Distribution_Payment) String() string {
 func (*Distribution_Payment) ProtoMessage() {}
 
 func (x *Distribution_Payment) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[43]
+	mi := &file_splits_v1_files_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4161,7 +4231,7 @@ type SplitChange_Entry struct {
 
 func (x *SplitChange_Entry) Reset() {
 	*x = SplitChange_Entry{}
-	mi := &file_splits_v1_files_proto_msgTypes[44]
+	mi := &file_splits_v1_files_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4173,7 +4243,7 @@ func (x *SplitChange_Entry) String() string {
 func (*SplitChange_Entry) ProtoMessage() {}
 
 func (x *SplitChange_Entry) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[44]
+	mi := &file_splits_v1_files_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4228,7 +4298,7 @@ type Calls_Call struct {
 
 func (x *Calls_Call) Reset() {
 	*x = Calls_Call{}
-	mi := &file_splits_v1_files_proto_msgTypes[45]
+	mi := &file_splits_v1_files_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4240,7 +4310,7 @@ func (x *Calls_Call) String() string {
 func (*Calls_Call) ProtoMessage() {}
 
 func (x *Calls_Call) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[45]
+	mi := &file_splits_v1_files_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4291,7 +4361,7 @@ type Swaps_Swap struct {
 
 func (x *Swaps_Swap) Reset() {
 	*x = Swaps_Swap{}
-	mi := &file_splits_v1_files_proto_msgTypes[46]
+	mi := &file_splits_v1_files_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4303,7 +4373,7 @@ func (x *Swaps_Swap) String() string {
 func (*Swaps_Swap) ProtoMessage() {}
 
 func (x *Swaps_Swap) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[46]
+	mi := &file_splits_v1_files_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4644,7 +4714,11 @@ const file_splits_v1_files_proto_rawDesc = "" +
 	"\x06Prices\x12\x12\n" +
 	"\x04time\x18\x01 \x01(\x04R\x04time\x12\x1b\n" +
 	"\tpage_bits\x18\x02 \x01(\rR\bpageBits\x12(\n" +
-	"\x06prices\x18\x03 \x03(\v2\x10.splits.v1.PriceR\x06prices*\xdd\x02\n" +
+	"\x06prices\x18\x03 \x03(\v2\x10.splits.v1.PriceR\x06prices\"e\n" +
+	"\x06Tokens\x12\x1b\n" +
+	"\tpage_bits\x18\x01 \x01(\rR\bpageBits\x12\x14\n" +
+	"\x05count\x18\x02 \x01(\rR\x05count\x12(\n" +
+	"\x06tokens\x18\x03 \x03(\v2\x10.splits.v1.TokenR\x06tokens*\xdd\x02\n" +
 	"\vAccountType\x12\x1c\n" +
 	"\x18ACCOUNT_TYPE_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11ACCOUNT_TYPE_USER\x10\x01\x12\x16\n" +
@@ -4766,7 +4840,7 @@ func file_splits_v1_files_proto_rawDescGZIP() []byte {
 }
 
 var file_splits_v1_files_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
-var file_splits_v1_files_proto_msgTypes = make([]protoimpl.MessageInfo, 47)
+var file_splits_v1_files_proto_msgTypes = make([]protoimpl.MessageInfo, 48)
 var file_splits_v1_files_proto_goTypes = []any{
 	(AccountType)(0),             // 0: splits.v1.AccountType
 	(ParentKind)(0),              // 1: splits.v1.ParentKind
@@ -4818,11 +4892,12 @@ var file_splits_v1_files_proto_goTypes = []any{
 	(*FeedChunk)(nil),            // 47: splits.v1.FeedChunk
 	(*Price)(nil),                // 48: splits.v1.Price
 	(*Prices)(nil),               // 49: splits.v1.Prices
-	(*ActivityIndex_Entry)(nil),  // 50: splits.v1.ActivityIndex.Entry
-	(*Distribution_Payment)(nil), // 51: splits.v1.Distribution.Payment
-	(*SplitChange_Entry)(nil),    // 52: splits.v1.SplitChange.Entry
-	(*Calls_Call)(nil),           // 53: splits.v1.Calls.Call
-	(*Swaps_Swap)(nil),           // 54: splits.v1.Swaps.Swap
+	(*Tokens)(nil),               // 50: splits.v1.Tokens
+	(*ActivityIndex_Entry)(nil),  // 51: splits.v1.ActivityIndex.Entry
+	(*Distribution_Payment)(nil), // 52: splits.v1.Distribution.Payment
+	(*SplitChange_Entry)(nil),    // 53: splits.v1.SplitChange.Entry
+	(*Calls_Call)(nil),           // 54: splits.v1.Calls.Call
+	(*Swaps_Swap)(nil),           // 55: splits.v1.Swaps.Swap
 }
 var file_splits_v1_files_proto_depIdxs = []int32{
 	5,  // 0: splits.v1.Line.kind:type_name -> splits.v1.EventKind
@@ -4870,7 +4945,7 @@ var file_splits_v1_files_proto_depIdxs = []int32{
 	32, // 42: splits.v1.Oracle.pairs:type_name -> splits.v1.OraclePair
 	8,  // 43: splits.v1.ActivityChunk.tokens:type_name -> splits.v1.Token
 	11, // 44: splits.v1.ActivityChunk.lines:type_name -> splits.v1.Line
-	50, // 45: splits.v1.ActivityIndex.chunks:type_name -> splits.v1.ActivityIndex.Entry
+	51, // 45: splits.v1.ActivityIndex.chunks:type_name -> splits.v1.ActivityIndex.Entry
 	8,  // 46: splits.v1.MembersPage.tokens:type_name -> splits.v1.Token
 	17, // 47: splits.v1.MembersPage.rows:type_name -> splits.v1.Member
 	19, // 48: splits.v1.RelationsChunk.rows:type_name -> splits.v1.Relation
@@ -4882,12 +4957,12 @@ var file_splits_v1_files_proto_depIdxs = []int32{
 	42, // 54: splits.v1.Detail.amounts:type_name -> splits.v1.Amounts
 	43, // 55: splits.v1.Detail.calls:type_name -> splits.v1.Calls
 	44, // 56: splits.v1.Detail.swaps:type_name -> splits.v1.Swaps
-	51, // 57: splits.v1.Distribution.payments:type_name -> splits.v1.Distribution.Payment
-	52, // 58: splits.v1.SplitChange.added:type_name -> splits.v1.SplitChange.Entry
-	52, // 59: splits.v1.SplitChange.removed:type_name -> splits.v1.SplitChange.Entry
+	52, // 57: splits.v1.Distribution.payments:type_name -> splits.v1.Distribution.Payment
+	53, // 58: splits.v1.SplitChange.added:type_name -> splits.v1.SplitChange.Entry
+	53, // 59: splits.v1.SplitChange.removed:type_name -> splits.v1.SplitChange.Entry
 	9,  // 60: splits.v1.Amounts.amounts:type_name -> splits.v1.TokenAmount
-	53, // 61: splits.v1.Calls.calls:type_name -> splits.v1.Calls.Call
-	54, // 62: splits.v1.Swaps.swaps:type_name -> splits.v1.Swaps.Swap
+	54, // 61: splits.v1.Calls.calls:type_name -> splits.v1.Calls.Call
+	55, // 62: splits.v1.Swaps.swaps:type_name -> splits.v1.Swaps.Swap
 	0,  // 63: splits.v1.FeedLine.contract_type:type_name -> splits.v1.AccountType
 	11, // 64: splits.v1.FeedLine.line:type_name -> splits.v1.Line
 	8,  // 65: splits.v1.Feed.tokens:type_name -> splits.v1.Token
@@ -4896,13 +4971,14 @@ var file_splits_v1_files_proto_depIdxs = []int32{
 	45, // 68: splits.v1.FeedChunk.lines:type_name -> splits.v1.FeedLine
 	7,  // 69: splits.v1.Price.source:type_name -> splits.v1.PriceSource
 	48, // 70: splits.v1.Prices.prices:type_name -> splits.v1.Price
-	0,  // 71: splits.v1.Distribution.Payment.recipient_type:type_name -> splits.v1.AccountType
-	0,  // 72: splits.v1.SplitChange.Entry.type:type_name -> splits.v1.AccountType
-	73, // [73:73] is the sub-list for method output_type
-	73, // [73:73] is the sub-list for method input_type
-	73, // [73:73] is the sub-list for extension type_name
-	73, // [73:73] is the sub-list for extension extendee
-	0,  // [0:73] is the sub-list for field type_name
+	8,  // 71: splits.v1.Tokens.tokens:type_name -> splits.v1.Token
+	0,  // 72: splits.v1.Distribution.Payment.recipient_type:type_name -> splits.v1.AccountType
+	0,  // 73: splits.v1.SplitChange.Entry.type:type_name -> splits.v1.AccountType
+	74, // [74:74] is the sub-list for method output_type
+	74, // [74:74] is the sub-list for method input_type
+	74, // [74:74] is the sub-list for extension type_name
+	74, // [74:74] is the sub-list for extension extendee
+	0,  // [0:74] is the sub-list for field type_name
 }
 
 func init() { file_splits_v1_files_proto_init() }
@@ -4935,7 +5011,7 @@ func file_splits_v1_files_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_splits_v1_files_proto_rawDesc), len(file_splits_v1_files_proto_rawDesc)),
 			NumEnums:      8,
-			NumMessages:   47,
+			NumMessages:   48,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

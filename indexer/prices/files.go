@@ -18,15 +18,8 @@ type page struct {
 	body []byte
 }
 
-// pageOf returns the page a token's price is in: the first bits of its
-// address read as a number.
-func pageOf(address []byte, bits uint32) uint32 {
-	if bits == 0 {
-		return 0
-	}
-
-	return (uint32(address[0])<<8 | uint32(address[1])) >> (16 - bits)
-}
+// pageOf returns the page a token's price is in.
+func pageOf(address []byte, bits uint32) uint32 { return files.AddressPage(address, bits) }
 
 // priceFiles returns the files of a chain's prices at a time, the file
 // that names the pages last, and the number of bits the pages are split

@@ -341,6 +341,10 @@ func (r *runner) load(ctx context.Context) (frozen bool, err error) {
 	}
 
 	if r.cursor.Frozen {
+		if err := SyncTokenList(ctx, r.svc.store, id, r.chain.Native); err != nil {
+			r.log.WithError(err).Warn("could not write the list of the chain's tokens")
+		}
+
 		return true, nil
 	}
 
@@ -364,6 +368,8 @@ func (r *runner) load(ctx context.Context) (frozen bool, err error) {
 
 	r.tracked = NewTracked(r.catalog)
 	r.ready = true
+
+	r.syncTokenList(ctx)
 
 	r.log.WithFields(logrus.Fields{
 		"next_block": r.next, "batch": r.cursor.Batch, "followed": r.tracked.Len(),
@@ -719,6 +725,8 @@ func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 
 	// The catalog and the feed stand as the files that were committed.
 	r.ready = true
+
+	r.syncTokenList(ctx)
 
 	fields["batch"] = batch.Number
 	countKinds(written, fields)
