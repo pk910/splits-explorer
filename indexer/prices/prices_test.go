@@ -133,7 +133,7 @@ func newServices(t *testing.T) *services {
 
 func (s *services) config() Config {
 	return Config{
-		Enabled: true, RoundInterval: 40 * time.Second, DemoteAfter: 120 * time.Second,
+		Enabled: true, CoinGecko: true, RoundInterval: 40 * time.Second, DemoteAfter: 120 * time.Second,
 		CoinGeckoPerMinute: 12, DefiLlamaURL: s.llama.URL, CoinGeckoURL: s.gecko.URL,
 	}
 }
@@ -269,6 +269,46 @@ func TestPricesOfAChain(t *testing.T) {
 	require.Len(t, left, 2)
 	assert.Equal(t, addr(2), left[1].GetToken())
 	assert.Equal(t, uint64(1), third.Stats().Demoted)
+}
+
+// With CoinGecko switched off it is not asked, and a price it gave earlier
+// leaves the file with the next round.
+func TestCoinGeckoSwitchedOff(t *testing.T) {
+	st, err := store.NewFS(t.TempDir())
+	require.NoError(t, err)
+
+	seedTokens(t, st, 1, 1, 2)
+
+	services := newServices(t)
+	services.defiLlama["ethereum:"+hexOf(1)] = [2]float64{1.5, 0.99}
+	services.coinGecko["ethereum/"+hexOf(2)] = 0.25
+
+	both, err := New(quiet(), services.config(), st, mainnet())
+	require.NoError(t, err)
+
+	run(t, fast(both), 300*time.Millisecond)
+	require.Len(t, readPrices(t, st, files.PricesKey(1)).GetPrices(), 2)
+
+	services.set(func() { services.asked = map[string]int{} })
+
+	cfg := services.config()
+	cfg.CoinGecko = false
+
+	one, err := New(quiet(), cfg, st, mainnet())
+	require.NoError(t, err)
+
+	run(t, fast(one), 300*time.Millisecond)
+
+	left := readPrices(t, st, files.PricesKey(1)).GetPrices()
+	require.Len(t, left, 1)
+	assert.Equal(t, addr(1), left[0].GetToken())
+	assert.False(t, one.Stats().CoinGecko)
+	assert.Zero(t, one.Stats().CoinGeckoRequests)
+	services.set(func() { assert.Empty(t, services.asked) })
+
+	off := false
+	cfg.DefiLlama = &off
+	require.Error(t, cfg.WithDefaults().Validate(), "prices without a service")
 }
 
 func TestPriceFilesSplitIntoPages(t *testing.T) {

@@ -12,6 +12,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/pk910/splits-explorer/indexer/splitspb"
 )
 
 // Config holds the settings of the price loop.
@@ -19,6 +21,13 @@ type Config struct {
 	// Enabled switches the loop on. It is off unless asked for: the
 	// services are an outbound dependency the indexer does not need.
 	Enabled bool `yaml:"enabled"`
+	// DefiLlama and CoinGecko switch the two services on. DefiLlama is on
+	// unless set to false. CoinGecko is off unless set to true: its terms
+	// speak about passing its data on, which is for whoever runs the
+	// indexer to read. A service that is off is not asked anything and no
+	// price of it stays in a file.
+	DefiLlama *bool `yaml:"defiLlama"`
+	CoinGecko bool  `yaml:"coinGecko"`
 	// RoundInterval is the length of a round: every token that has a price
 	// is asked about once per round, the requests spread evenly over it,
 	// and the files are written at its end.
@@ -116,6 +125,10 @@ func (c Config) Validate() error {
 			fmt.Errorf("coinGeckoPerMinute must be positive, is %g", c.CoinGeckoPerMinute))
 	}
 
+	if c.Enabled && !c.defiLlama() && !c.CoinGecko {
+		problems = append(problems, errors.New("prices are enabled and both services are off"))
+	}
+
 	if len(problems) > 0 {
 		return fmt.Errorf("prices: invalid configuration: %w", errors.Join(problems...))
 	}
@@ -127,4 +140,21 @@ func (c Config) Validate() error {
 // counts as having none.
 func (c Config) misses() uint32 {
 	return uint32(max(c.DemoteAfter/c.RoundInterval, 2))
+}
+
+// defiLlama reports whether DefiLlama is asked.
+func (c Config) defiLlama() bool {
+	return c.DefiLlama == nil || *c.DefiLlama
+}
+
+// uses reports whether the service a price came from is switched on.
+func (c Config) uses(source splitspb.PriceSource) bool {
+	switch source {
+	case splitspb.PriceSource_PRICE_SOURCE_DEFILLAMA:
+		return c.defiLlama()
+	case splitspb.PriceSource_PRICE_SOURCE_COINGECKO:
+		return c.CoinGecko
+	default:
+		return false
+	}
 }

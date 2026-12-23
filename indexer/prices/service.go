@@ -112,7 +112,7 @@ func (s *Service) Run(ctx context.Context) {
 
 	s.log.WithFields(logrus.Fields{
 		"chains": len(s.chains), "round": s.cfg.RoundInterval.String(),
-		"coinGeckoPerMinute": s.cfg.CoinGeckoPerMinute,
+		"defiLlama": s.cfg.defiLlama(), "coinGecko": s.cfg.CoinGecko,
 	}).Info("keeping token prices")
 
 	done := make(chan struct{})
@@ -120,7 +120,9 @@ func (s *Service) Run(ctx context.Context) {
 	go func() {
 		defer close(done)
 
-		s.coinGecko(ctx)
+		if s.cfg.CoinGecko {
+			s.coinGecko(ctx)
+		}
 	}()
 
 	for ctx.Err() == nil {
@@ -174,7 +176,13 @@ func (s *Service) round(ctx context.Context) {
 		}
 	}
 
-	batches := defiLlamaBatches(s.dueAtDefiLlama(started), s.src.defiLlama)
+	s.dropSwitchedOff()
+
+	var batches [][]token
+	if s.cfg.defiLlama() {
+		batches = defiLlamaBatches(s.dueAtDefiLlama(started), s.src.defiLlama)
+	}
+
 	gap := s.cfg.RoundInterval / time.Duration(len(batches)+1)
 	failures := 0
 
@@ -241,6 +249,24 @@ func (s *Service) round(ctx context.Context) {
 	}
 
 	s.log.WithFields(fields).Debug("round of prices")
+}
+
+// dropSwitchedOff takes the price from every token whose price came from a
+// service that is switched off.
+func (s *Service) dropSwitchedOff() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, known := range s.state {
+		for _, entry := range known {
+			if entry.GetPriced() && !s.cfg.uses(entry.GetSource()) {
+				entry.Priced = false
+				entry.Misses = 0
+
+				s.counted.demoted.Add(1)
+			}
+		}
+	}
 }
 
 // priced notes a price a source returned. The caller holds the lock.
@@ -555,9 +581,10 @@ func (s *Service) writePrices(ctx context.Context, chainID uint64) error {
 	earlier, loaded := s.pageBits[chainID]
 	s.mu.Unlock()
 
-	// Nothing is written over a state that could not be read, and a chain
-	// without a price has no file.
-	if !loaded || len(entries) == 0 {
+	// Nothing is written over a state that could not be read. A chain
+	// that never had a price has no file; one that lost its last gets an
+	// empty one.
+	if !loaded || (len(entries) == 0 && !s.hasFile(ctx, chainID)) {
 		return nil
 	}
 
@@ -588,6 +615,12 @@ func (s *Service) writePrices(ctx context.Context, chainID uint64) error {
 	s.mu.Unlock()
 
 	return nil
+}
+
+func (s *Service) hasFile(ctx context.Context, chainID uint64) bool {
+	_, _, err := s.store.Get(ctx, files.PricesKey(chainID))
+
+	return err == nil
 }
 
 func pageCount(bits uint32) uint32 {
@@ -641,7 +674,9 @@ type Stats struct {
 	// that lost theirs.
 	Promoted, Demoted uint64
 	FilesWritten      uint64
-	Chains            []ChainStats
+	// DefiLlama and CoinGecko say whether each service is switched on.
+	DefiLlama, CoinGecko bool
+	Chains               []ChainStats
 }
 
 // ChainStats is where the tokens of one chain stand.
@@ -662,6 +697,8 @@ func (s *Service) Stats() Stats {
 		Promoted:          s.counted.promoted.Load(),
 		Demoted:           s.counted.demoted.Load(),
 		FilesWritten:      s.counted.filesWritten.Load(),
+		DefiLlama:         s.cfg.defiLlama(),
+		CoinGecko:         s.cfg.CoinGecko,
 		Chains:            make([]ChainStats, 0, len(s.chains)),
 	}
 

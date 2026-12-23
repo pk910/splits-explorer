@@ -59,6 +59,11 @@ writeConcurrency: 32
 # those who use them before switching it on.
 prices:
   enabled: false
+  # The two services. A service that is off is asked nothing, and a price it
+  # gave earlier leaves the files with the next round. CoinGecko is off
+  # unless switched on here: read its API terms first (README).
+  defiLlama: true
+  coinGecko: false
   # Every token that has a price is asked about once per round at DefiLlama,
   # about a hundred tokens per request, the requests spread over the round.
   roundInterval: 5m
@@ -68,5 +73,6 @@ prices:
   # How often a token without a price is asked about again.
   unpricedDefiLlamaInterval: 24h
   unpricedCoinGeckoInterval: 168h
-  # CoinGecko takes one token per request without a key.
+  # CoinGecko takes one token per request without a key. Only with
+  # coinGecko: true.
   coinGeckoPerMinute: 8

@@ -205,6 +205,8 @@ func (s *statsReporter) reportPrices() {
 
 	s.log.WithFields(logrus.Fields{
 		"interval":               s.interval.String(),
+		"defiLlama":              onOff(now.DefiLlama),
+		"coinGecko":              onOff(now.CoinGecko),
 		"defiLlamaRequests":      now.DefiLlamaRequests - before.DefiLlamaRequests,
 		"defiLlamaFailed":        now.DefiLlamaFailures - before.DefiLlamaFailures,
 		"coinGeckoRequests":      now.CoinGeckoRequests - before.CoinGeckoRequests,
@@ -228,4 +230,12 @@ func (s *statsReporter) reportPrices() {
 	}
 
 	s.lastPrices = now
+}
+
+func onOff(on bool) string {
+	if on {
+		return "on"
+	}
+
+	return "off"
 }

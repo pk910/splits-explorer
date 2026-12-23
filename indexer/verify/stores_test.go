@@ -335,6 +335,7 @@ func TestTextKnowsEveryTokenField(t *testing.T) {
 		"splits.v1.Member.index": true, "splits.v1.Relations.count": true, "splits.v1.Relations.chunks": true,
 		"splits.v1.Relation.index": true, "splits.v1.Activity.chunks": true, "splits.v1.OraclePair.fee": true,
 		"splits.v1.SplitChange.Entry.index": true, "splits.v1.Feed.chunks": true,
+		"splits.v1.Price.age": true, "splits.v1.Prices.page_bits": true, "splits.v1.PriceState.Token.misses": true,
 		"splits.v1.DetailRef.pack": true, "splits.v1.DetailRef.offset": true, "splits.v1.DetailRef.length": true,
 	}
 

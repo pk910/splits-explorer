@@ -214,7 +214,9 @@ prices from your store fits their terms is yours to decide:
   not permitted to sell, rent, lease, sub-license, re-distribute or syndicate access
   to the Coingecko API".
 
-Each price in the file names its source.
+Each price in the file names its source. `prices.defiLlama` and `prices.coinGecko`
+switch the services; CoinGecko is off unless you switch it on. Without it, the tokens
+DefiLlama has no price for have none.
 
 ## 5. Run the web client
 
