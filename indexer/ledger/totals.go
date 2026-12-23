@@ -166,6 +166,40 @@ func (a *Account) HintToken(ctx context.Context, token []byte, block uint64) (bo
 	return true, nil
 }
 
+// DropHintedTotals takes back the listing of tokens that were listed for
+// the address on a visitor's report alone: every hinted total whose token
+// drop names. Totals an event has touched stay whatever drop says. It
+// returns the tokens taken back.
+func (a *Account) DropHintedTotals(ctx context.Context, drop func(token []byte) bool) ([][]byte, error) {
+	if err := a.loadTotals(ctx); err != nil {
+		return nil, err
+	}
+
+	var dropped [][]byte
+
+	for address, row := range a.totals.rows {
+		if row.GetHinted() && drop([]byte(address)) {
+			dropped = append(dropped, []byte(address))
+		}
+	}
+
+	if len(dropped) == 0 {
+		return nil, nil
+	}
+
+	sort.Slice(dropped, func(i, j int) bool { return bytes.Compare(dropped[i], dropped[j]) < 0 })
+
+	for _, address := range dropped {
+		delete(a.totals.rows, string(address))
+	}
+
+	a.totals.count = uint32(len(a.totals.rows))
+	a.totals.dirty = true
+	a.dirty = true
+
+	return dropped, nil
+}
+
 func (a *Account) totalsByToken() []*splitspb.Total {
 	rows := make([]*splitspb.Total, 0, len(a.totals.rows))
 	for _, row := range a.totals.rows {
@@ -237,6 +271,13 @@ func (a *Account) totalsFiles(ctx context.Context, source TokenSource) ([]Output
 		if !bytes.Equal(body, a.totals.stored[n]) {
 			out = append(out, Output{Key: key, Kind: files.KindTotalsPage, Body: body})
 		}
+	}
+
+	// Pages that the totals no longer fill.
+	for n := pages; n < a.totals.pages; n++ {
+		out = append(out, Output{
+			Key: files.TotalsPageKey(a.chain, a.address, n), Kind: files.KindTotalsPage, Remove: true,
+		})
 	}
 
 	a.totals.pages = pages

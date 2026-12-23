@@ -332,6 +332,14 @@ func (s *Service) pull(ctx context.Context) error {
 			continue
 		}
 
+		// An address that stands for the native currency is no token to
+		// list; no read is spent on it.
+		if chain.IsNativeAlias(row.Chain, token) {
+			s.counted.refused.Add(1)
+
+			continue
+		}
+
 		cs.pending = append(cs.pending, &splitspb.HintState_Hint{Contract: contract, Token: token, Time: now})
 		cs.dirty = true
 
@@ -517,7 +525,8 @@ func (s *Service) checkNext(ctx context.Context) bool {
 // check decides one report, at the first check that fails: the contract is
 // a contract account of the store; the token is not listed for it and it
 // has room for another hinted token; the token says a symbol and decimals;
-// the contract holds some of it at the finalized block.
+// the contract holds some of it at the finalized block; what it holds is
+// not its native balance under another name.
 func (s *Service) check(ctx context.Context, cs *chainState, hint *splitspb.HintState_Hint) (outcome, error) {
 	contract, token := hint.GetContract(), hint.GetToken()
 
@@ -591,12 +600,26 @@ func (s *Service) check(ctx context.Context, cs *chainState, hint *splitspb.Hint
 		hint.Known = said
 	}
 
-	holds, err := chainReader.holds(ctx, token, contract)
+	held, err := chainReader.balanceOf(ctx, token, contract)
 	if err != nil {
 		return tryAgain, err
 	}
 
-	if !holds {
+	if held.Sign() <= 0 {
+		return isFalse, nil
+	}
+
+	// A contract that shows an account's native balance as the balance of
+	// a token is no token the contract holds: listing it would count the
+	// native balance twice. Those the chain definitions name are refused
+	// before any read; this catches the ones nobody named. Two unrelated
+	// balances are not equal to the last unit by chance.
+	native, err := chainReader.nativeBalance(ctx, contract)
+	if err != nil {
+		return tryAgain, err
+	}
+
+	if native.Cmp(held) == 0 {
 		return isFalse, nil
 	}
 

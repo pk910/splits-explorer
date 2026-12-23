@@ -1,6 +1,7 @@
 package chain
 
 import (
+	"encoding/hex"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -57,4 +58,29 @@ func TestIsTestnet(t *testing.T) {
 
 	assert.Equal(t, []string{"holesky", "base-sepolia", "hoodi", "sepolia", "optimism-sepolia", "zora-sepolia"}, testnets)
 	assert.False(t, IsTestnet(424242), "a chain that is not known")
+}
+
+func TestIsNativeAlias(t *testing.T) {
+	address := func(text string) []byte {
+		out, err := hex.DecodeString(text)
+		require.NoError(t, err)
+
+		return out
+	}
+
+	warehouse := address("eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee")
+	legacy := address("deaddeaddeaddeaddeaddeaddeaddeaddead0000")
+	polygon := address("0000000000000000000000000000000000001010")
+
+	for _, info := range All() {
+		assert.True(t, IsNativeAlias(info.ID, warehouse), info.Name)
+		assert.False(t, IsNativeAlias(info.ID, make([]byte, 20)), "the zero address is the native token itself")
+	}
+
+	assert.True(t, IsNativeAlias(10, legacy))
+	assert.True(t, IsNativeAlias(7777777, legacy))
+	assert.False(t, IsNativeAlias(8453, legacy), "Base has no contract there")
+	assert.False(t, IsNativeAlias(1, legacy))
+	assert.True(t, IsNativeAlias(137, polygon))
+	assert.False(t, IsNativeAlias(1, polygon))
 }

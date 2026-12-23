@@ -312,6 +312,9 @@ indexer knows and a price service has a price for. The indexer asks the services
 rounds a few minutes apart and writes the file after a round if it differs. Testnets
 have no such file; a chain without any priced token has none either (403).
 
+An address that stands for the native currency under another name (see section 5b) has
+no entry: the price of the native token is that of the zero address.
+
 `Prices` carries `time`, the Unix seconds of the round, and the entries ordered by token
 address. A `Price` is:
 
@@ -350,8 +353,10 @@ what they state about their use.
 
 `v1/{chain}/tokens` lists every token the indexer knows on a chain, mainnet or
 testnet: each `Token` with its address and the symbol and decimals it answers, where it
-answers. The native token of the chain is the zero address. Entries are ordered by
-address. `count` is the number of tokens of the chain, the same in every file of the
+answers. The native token of the chain is the zero address. Another address that stands for the
+native currency (the Splits warehouse's `0xEeee…EEeE`, or a contract of the chain that
+mirrors native balances) is listed, if a file names it, with the native token's symbol
+and decimals. Entries are ordered by address. `count` is the number of tokens of the chain, the same in every file of the
 list. A chain that knows no token has no list.
 
 The list is paged like the prices: with `page_bits` zero the file lists every token;
@@ -472,7 +477,11 @@ pair, dropping it at the first check that fails: the chain is a mainnet it index
 the contract is a contract account of the store, not a user; the token is not listed
 for the contract yet and the contract has room for another hinted token; the token
 answers `symbol()` and `decimals()`; `balanceOf(contract)` at the finalized block is
-above zero. These reads go to public endpoints named in the indexer's configuration at
+above zero and is not the contract's native balance. That last check, and a list of
+known addresses per chain that is refused before any read, keep out the contracts some
+chains have that show an account's balance of the native currency as the balance of a
+token (the OP stack's `0xDeadDeAd…0000`, Polygon's `0x…1010`): such an address is the
+native token under another name, and listing it would count the native balance twice. These reads go to public endpoints named in the indexer's configuration at
 a fixed small pace, never to its keyed ones. A pair that fails is not checked again
 for a week.
 

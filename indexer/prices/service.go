@@ -13,7 +13,6 @@ import (
 	"github.com/sirupsen/logrus"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/pk910/splits-explorer/indexer/catalog"
 	"github.com/pk910/splits-explorer/indexer/chain"
 	"github.com/pk910/splits-explorer/indexer/files"
 	"github.com/pk910/splits-explorer/indexer/journal"
@@ -490,9 +489,9 @@ func (s *Service) readTokens(ctx context.Context, chainID uint64) error {
 			}
 
 			for _, entry := range chunk.GetTokens() {
-				// The warehouse's id of the native token is no contract:
-				// the zero address stands for the native token here.
-				if len(entry.GetAddress()) == len(nativeToken) && !bytes.Equal(entry.GetAddress(), catalog.WarehouseNative) {
+				// An address that stands for the native token is no token
+				// of its own: the zero address is the native token here.
+				if len(entry.GetAddress()) == len(nativeToken) && !chain.IsNativeAlias(chainID, entry.GetAddress()) {
 					addresses = append(addresses, string(entry.GetAddress()))
 				}
 			}
@@ -503,9 +502,14 @@ func (s *Service) readTokens(ctx context.Context, chainID uint64) error {
 	defer s.mu.Unlock()
 
 	if !loaded {
-		// The warehouse's id is not asked about; a state that holds it
-		// lets go of it.
-		delete(known, string(catalog.WarehouseNative))
+		// A state that holds an address standing for the native token
+		// lets go of it: it is not asked about and has no price of its
+		// own.
+		for address := range known {
+			if chain.IsNativeAlias(chainID, []byte(address)) {
+				delete(known, address)
+			}
+		}
 
 		s.state[chainID] = known
 		s.pageBits[chainID] = bits

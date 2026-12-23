@@ -18,6 +18,8 @@ import (
 
 const listChain = 8453
 
+var warehouseNative = bytes.Repeat([]byte{0xee}, 20)
+
 func listToken(n uint32) *splitspb.Token {
 	address := make([]byte, 20)
 	binary.BigEndian.PutUint32(address[:4], n*2654435761)
@@ -74,8 +76,8 @@ func TestTokenList(t *testing.T) {
 	}
 
 	// The warehouse's id of the native token carries the native token's
-	// symbol and decimals.
-	known.SetToken(&splitspb.Token{Address: WarehouseNative})
+	// symbol and decimals, whatever the registry holds for it.
+	known.SetToken(&splitspb.Token{Address: warehouseNative})
 
 	// A symbol of any length is listed by its beginning.
 	long := listToken(2)
@@ -91,7 +93,7 @@ func TestTokenList(t *testing.T) {
 			assert.Equal(t, strings.Repeat("π", 32)+"…", token.GetSymbol())
 		}
 
-		if bytes.Equal(token.GetAddress(), WarehouseNative) {
+		if bytes.Equal(token.GetAddress(), warehouseNative) {
 			assert.Equal(t, "ETH", token.GetSymbol())
 			assert.Equal(t, int32(18), token.GetDecimals())
 		}
@@ -119,7 +121,7 @@ func TestTokenList(t *testing.T) {
 	}
 
 	again.SetToken(long)
-	again.SetToken(&splitspb.Token{Address: WarehouseNative})
+	again.SetToken(&splitspb.Token{Address: warehouseNative})
 
 	require.NoError(t, again.SyncTokenList(ctx, st))
 	assert.Len(t, st.keys, 1)

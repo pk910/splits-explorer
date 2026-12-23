@@ -68,11 +68,6 @@ func (c *Catalog) SetNative(symbol string, decimals uint8) {
 	c.native = NativeToken(symbol, decimals)
 }
 
-// WarehouseNative is the id the Splits warehouse gives the chain's own
-// currency in its events: 0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE. The
-// files of accounts name it like any token; no contract answers for it.
-var WarehouseNative = bytes.Repeat([]byte{0xee}, 20)
-
 func zeroAddress(address []byte) bool {
 	for _, b := range address {
 		if b != 0 {

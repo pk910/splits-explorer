@@ -259,6 +259,11 @@ and 11). Two parts, both optional:
    `HINTS_TOKEN` in the env file, and public RPC endpoints per mainnet chain. The checks
    never use the endpoints of `rpcEnvFile`.
 
+Some chains have a contract that shows an account's native balance as the balance of a
+token. Reports naming one are refused. If one was listed before the indexer knew the
+address, `splits-indexer drop-alias-hints --config indexer.yaml` prints such listings
+and, with `--apply`, takes them back; stop the indexer before applying.
+
 ## 5. Run the web client
 
 ```sh

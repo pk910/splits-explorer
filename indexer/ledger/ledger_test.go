@@ -903,3 +903,59 @@ func TestHintToken(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, added)
 }
+
+// A hinted total that should not have been listed is taken back; nothing
+// else of the address changes.
+func TestDropHintedTotals(t *testing.T) {
+	ctx := context.Background()
+	store := newMemory()
+	account := load(t, store)
+	account.SetInfo(&splitspb.Account{Type: splitspb.AccountType_ACCOUNT_TYPE_SPLIT})
+
+	// More totals than the head takes, so that there is a page, one of
+	// them an event's total in the token to drop.
+	for n := uint32(0); n < HeadTotals; n++ {
+		require.NoError(t, account.UpdateTotal(ctx, addr(2000+n), 10, func(total *splitspb.Total) {
+			total.Distributed = amount(5)
+		}))
+	}
+
+	for _, token := range []uint32{901, 902} {
+		added, err := account.HintToken(ctx, addr(token), 20)
+		require.NoError(t, err)
+		require.True(t, added)
+	}
+
+	save(t, store, account)
+	require.Equal(t, uint32(1), readHead(t, store).GetTotals().GetPages())
+	require.Contains(t, store.objects, files.TotalsPageKey(testChain, addr(1), 0))
+
+	wrong := func(token []byte) bool {
+		return bytes.Equal(token, addr(901)) || bytes.Equal(token, addr(902)) || bytes.Equal(token, addr(2000))
+	}
+
+	again := load(t, store)
+
+	dropped, err := again.DropHintedTotals(ctx, wrong)
+	require.NoError(t, err)
+	assert.Equal(t, [][]byte{addr(901), addr(902)}, dropped, "not the total an event made")
+
+	save(t, store, again)
+
+	head := readHead(t, store)
+	assert.Equal(t, uint32(HeadTotals), head.GetTotals().GetCount())
+	assert.Zero(t, head.GetTotals().GetPages())
+	assert.NotContains(t, store.objects, files.TotalsPageKey(testChain, addr(1), 0), "the page nothing fills any more")
+
+	for _, row := range head.GetTotals().GetRows() {
+		assert.False(t, row.GetHinted())
+	}
+
+	// A second pass finds nothing.
+	clean := load(t, store)
+
+	dropped, err = clean.DropHintedTotals(ctx, wrong)
+	require.NoError(t, err)
+	assert.Empty(t, dropped)
+	assert.False(t, clean.Dirty())
+}

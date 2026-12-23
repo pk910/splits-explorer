@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http"
 	"strconv"
 	"strings"
@@ -126,9 +127,9 @@ func (r *reader) Call(ctx context.Context, to, data []byte) ([]byte, error) {
 	return hex.DecodeString(encoded[2:])
 }
 
-// holds reports whether an address has a balance of a token above zero.
-// A token that reverts or returns nothing has none.
-func (r *reader) holds(ctx context.Context, token, holder []byte) (bool, error) {
+// balanceOf returns what an address holds of a token. A token that reverts
+// or returns nothing holds nothing.
+func (r *reader) balanceOf(ctx context.Context, token, holder []byte) (*big.Int, error) {
 	data := make([]byte, 0, len(balanceOfCall)+32)
 	data = append(data, balanceOfCall...)
 	data = append(data, make([]byte, 12)...)
@@ -136,22 +137,37 @@ func (r *reader) holds(ctx context.Context, token, holder []byte) (bool, error) 
 
 	out, err := r.Call(ctx, token, data)
 	if errors.Is(err, chain.ErrReverted) {
-		return false, nil
+		return new(big.Int), nil
 	}
 
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 
 	if len(out) != 32 {
-		return false, nil
+		return new(big.Int), nil
 	}
 
-	for _, b := range out {
-		if b != 0 {
-			return true, nil
-		}
+	return new(big.Int).SetBytes(out), nil
+}
+
+// nativeBalance returns what an address holds of the chain's own currency
+// at the reader's block.
+func (r *reader) nativeBalance(ctx context.Context, holder []byte) (*big.Int, error) {
+	result, err := r.request(ctx, "eth_getBalance", "0x"+hex.EncodeToString(holder), "0x"+strconv.FormatUint(r.block, 16))
+	if err != nil {
+		return nil, err
 	}
 
-	return false, nil
+	var encoded string
+	if err := json.Unmarshal(result, &encoded); err != nil || !strings.HasPrefix(encoded, "0x") {
+		return nil, errors.New("hints: the endpoint returned no balance")
+	}
+
+	balance, ok := new(big.Int).SetString(encoded[2:], 16)
+	if !ok {
+		return nil, errors.New("hints: the endpoint returned no balance")
+	}
+
+	return balance, nil
 }

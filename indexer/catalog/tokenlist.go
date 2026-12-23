@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/pk910/splits-explorer/indexer/chain"
 	"github.com/pk910/splits-explorer/indexer/files"
 	"github.com/pk910/splits-explorer/indexer/splitspb"
 	"github.com/pk910/splits-explorer/indexer/store"
@@ -52,9 +53,9 @@ func (c *Catalog) listed() []*splitspb.Token {
 			continue
 		}
 
-		// The warehouse's id of the native token is listed as what it
-		// stands for.
-		if c.native != nil && bytes.Equal(token.GetAddress(), WarehouseNative) {
+		// An address that stands for the native token is listed as what
+		// it stands for.
+		if c.native != nil && chain.IsNativeAlias(c.chain, token.GetAddress()) {
 			token = &splitspb.Token{Address: token.GetAddress(), Symbol: c.native.Symbol, Decimals: c.native.Decimals}
 		}
 

@@ -1,6 +1,7 @@
 package prices
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"fmt"
@@ -391,7 +392,7 @@ func TestWarehouseNativeIsNotAskedAbout(t *testing.T) {
 	key := files.TokensKey(1, 0)
 
 	body, err := files.Encode(files.KindTokens, key, &splitspb.TokensChunk{
-		Tokens: []*splitspb.Token{{Address: catalog.WarehouseNative}, {Address: addr(1)}},
+		Tokens: []*splitspb.Token{{Address: bytes.Repeat([]byte{0xee}, 20)}, {Address: addr(1)}},
 	})
 	require.NoError(t, err)
 

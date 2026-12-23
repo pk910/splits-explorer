@@ -58,6 +58,11 @@ func (t *Txn) Hint(ctx context.Context, hint Hint) (bool, error) {
 		return false, nil
 	}
 
+	// An address that stands for the native currency is no token to list.
+	if chain.IsNativeAlias(t.params.Contracts.ChainID(), hint.Token) {
+		return false, nil
+	}
+
 	account, err := t.Account(ctx, hint.Contract)
 	if err != nil {
 		return false, err

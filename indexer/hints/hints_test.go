@@ -161,6 +161,13 @@ func newWorld(t *testing.T) *world {
 			return
 		}
 
+		// Every address holds 5 of the native currency.
+		if request.Method == "eth_getBalance" {
+			_, _ = io.WriteString(rw, `{"jsonrpc":"2.0","id":1,"result":"0x5"}`)
+
+			return
+		}
+
 		var call struct {
 			To   string `json:"to"`
 			Data string `json:"data"`
@@ -189,6 +196,11 @@ func newWorld(t *testing.T) *world {
 				held = 7
 			}
 
+			// A token that shows the native balance as its own.
+			if symbol == "MIRROR" {
+				held = 5
+			}
+
 			result = fmt.Sprintf("0x%064x", held)
 		}
 
@@ -206,11 +218,15 @@ func newWorld(t *testing.T) *world {
 }
 
 func (w *world) report(contract, token uint32, chainID uint64) {
+	w.reportToken(contract, hexOf(token), chainID)
+}
+
+func (w *world) reportToken(contract uint32, token string, chainID uint64) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
 	w.queue = append(w.queue, map[string]any{
-		"id": len(w.queue) + 1, "chain": chainID, "contract": hexOf(contract), "token": hexOf(token), "time": 1,
+		"id": len(w.queue) + 1, "chain": chainID, "contract": hexOf(contract), "token": token, "time": 1,
 	})
 }
 
@@ -252,6 +268,7 @@ func TestReportsAreCheckedOnChain(t *testing.T) {
 		split, user              = 0x100, 0x200
 		held, listed, absent     = 1, 2, 3
 		mute, reverting, unknown = 4, 5, 6
+		mirror                   = 7
 	)
 
 	seedAccount(t, st, addr(split), splitspb.AccountType_ACCOUNT_TYPE_SPLIT, addr(listed))
@@ -263,6 +280,7 @@ func TestReportsAreCheckedOnChain(t *testing.T) {
 	w.symbols[hexOf(listed)] = "LISTED"
 	w.symbols[hexOf(absent)] = "ABSENT"
 	w.symbols[hexOf(reverting)] = "REVERTS"
+	w.symbols[hexOf(mirror)] = "MIRROR"
 	w.balances[hexOf(held)+hexOf(split)] = true
 	w.balances[hexOf(listed)+hexOf(split)] = true
 	w.balances[hexOf(mute)+hexOf(split)] = true
@@ -278,6 +296,10 @@ func TestReportsAreCheckedOnChain(t *testing.T) {
 	w.report(unknown, held, 1)      // nothing known of the address
 	w.report(split, held, 11155111) // a testnet
 	w.report(split, held, 8453)     // a chain without endpoints
+	w.report(split, mirror, 1)      // the native balance under another name
+	// An address the chain definitions name as the native currency: refused
+	// without a read.
+	w.reportToken(split, "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", 1)
 
 	svc, err := New(quiet(), w.config(), st, chains())
 	require.NoError(t, err)
@@ -294,15 +316,15 @@ func TestReportsAreCheckedOnChain(t *testing.T) {
 	assert.Equal(t, int32(18), verified[0].Known.GetDecimals())
 
 	stats := svc.Stats()
-	assert.Equal(t, uint64(7), stats.Pulled)
+	assert.Equal(t, uint64(8), stats.Pulled)
 	assert.Equal(t, uint64(3), stats.Dropped, "the repeated one and those of chains that take none")
 	assert.Equal(t, uint64(1), stats.Verified)
-	assert.Equal(t, uint64(6), stats.Refused)
+	assert.Equal(t, uint64(8), stats.Refused)
 	assert.Zero(t, stats.Pending)
 	assert.Equal(t, 1, stats.Waiting)
 
 	w.mu.Lock()
-	assert.Equal(t, uint64(10), w.acked, "the receiver was told to let go of all of them")
+	assert.Equal(t, uint64(12), w.acked, "the receiver was told to let go of all of them")
 	calls := w.calls
 	w.mu.Unlock()
 
@@ -314,7 +336,7 @@ func TestReportsAreCheckedOnChain(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, files.Decode(files.KindHintState, body, &stored))
 	assert.Len(t, stored.GetVerified(), 1)
-	assert.Len(t, stored.GetRefused(), 6)
+	assert.Len(t, stored.GetRefused(), 7, "the named alias is not remembered: it costs nothing to refuse again")
 
 	w.mu.Lock()
 	w.acked = 0

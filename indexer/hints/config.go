@@ -29,7 +29,7 @@ type Config struct {
 	// PollInterval is how often the receiver is asked for new reports.
 	PollInterval time.Duration `yaml:"pollInterval"`
 	// ReadsPerSecond is the pace of the reads from the public endpoints,
-	// over all chains. A report costs up to four.
+	// over all chains. A report costs up to five.
 	ReadsPerSecond float64 `yaml:"readsPerSecond"`
 	// MaxPending is the number of reports of a chain that may wait to be
 	// checked; beyond it the oldest are dropped.
