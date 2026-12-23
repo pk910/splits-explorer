@@ -47,6 +47,10 @@ func newRunCommand(log *logrus.Logger) *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
 
+			// A line before anything that can take time: a start that
+			// prints nothing looks like one that hangs.
+			log.WithFields(logrus.Fields{"version": version, "config": configPath}).Info("splits-indexer starting")
+
 			cfg, err := loadConfig(configPath)
 			if err != nil {
 				return err
@@ -57,6 +61,8 @@ func newRunCommand(log *logrus.Logger) *cobra.Command {
 			if loop.UntilBlock, err = parseUntilBlocks(loop.UntilBlock, untilBlock); err != nil {
 				return err
 			}
+
+			log.WithField("store", cfg.Store.Type).Info("opening the store")
 
 			st, err := cfg.OpenStore(ctx, log)
 			if err != nil {
@@ -77,12 +83,21 @@ func newRunCommand(log *logrus.Logger) *cobra.Command {
 					maxBytes = defaultCacheBytes
 				}
 
+				log.WithField("dir", cfg.CacheDir).Info("reading the local cache")
+
+				started := time.Now()
+
 				cached, err := store.NewCached(ctx, st, cfg.CacheDir, maxBytes, engine.Cacheable)
 				if err != nil {
 					return err
 				}
 
 				st, cache = cached, cached
+
+				objects, size := cached.Stats()
+				log.WithFields(logrus.Fields{
+					"objects": objects, "bytes": size, "took": time.Since(started).Round(time.Millisecond).String(),
+				}).Info("local cache read")
 			}
 
 			statsInterval := defaultStatsInterval
@@ -123,6 +138,8 @@ func newRunCommand(log *logrus.Logger) *cobra.Command {
 					endpoints[name] = reader
 				}
 			}
+
+			log.WithField("chains", len(targets)).Info("starting the chains")
 
 			service := engine.NewService(log, loop, st, targets, newHandlers)
 

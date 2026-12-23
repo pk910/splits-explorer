@@ -170,6 +170,42 @@ func (s *FS) List(ctx context.Context, prefix string, fn func(key string) error)
 	return s.listDir(ctx, dir, prefix, fn)
 }
 
+// Sizes calls fn for every object with its size, in no particular order. It
+// reads the directories only, not the objects, which is what makes it
+// usable on a tree of hundreds of thousands of them.
+func (s *FS) Sizes(ctx context.Context, fn func(key string, size int64) error) error {
+	return filepath.WalkDir(s.root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return fmt.Errorf("store: list %s: %w", path, err)
+		}
+
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+
+		name := entry.Name()
+		if entry.IsDir() || strings.HasPrefix(name, fsTempPrefix) || !strings.HasSuffix(name, fsSuffix) {
+			return nil
+		}
+
+		info, err := entry.Info()
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+
+		if err != nil {
+			return fmt.Errorf("store: list %s: %w", path, err)
+		}
+
+		relative, err := filepath.Rel(s.root, path)
+		if err != nil {
+			return fmt.Errorf("store: list %s: %w", path, err)
+		}
+
+		return fn(strings.TrimSuffix(filepath.ToSlash(relative), fsSuffix), info.Size())
+	})
+}
+
 type fsEntry struct {
 	key   string
 	isDir bool

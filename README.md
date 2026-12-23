@@ -178,7 +178,7 @@ As a service: [`deploy/indexer/splits-indexer.service`](deploy/indexer/splits-in
 As a container, from the repository root:
 
 ```sh
-docker build -f deploy/indexer/Dockerfile -t splits-indexer .
+docker build -f deploy/indexer/Dockerfile --build-arg VERSION=$(git rev-parse --short HEAD) -t splits-indexer .
 docker run -v /etc/splits-indexer:/etc/splits-indexer -v splits-cache:/var/lib/splits-indexer splits-indexer
 ```
 

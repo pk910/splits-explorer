@@ -13,6 +13,10 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// version names the build; the image sets it to the commit it is built
+// from.
+var version = "unknown"
+
 // commands are the subcommands of the binary. Each registers itself where
 // it is defined.
 var commands []func(log *logrus.Logger) *cobra.Command

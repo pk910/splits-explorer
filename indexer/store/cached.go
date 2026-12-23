@@ -63,15 +63,12 @@ func NewCached(
 		entries:  make(map[string]*cacheEntry, 1024),
 	}
 
-	err = disk.List(ctx, "", func(key string) error {
-		data, _, getErr := disk.Get(ctx, key)
-		if getErr != nil {
-			return getErr
-		}
-
+	// Sizes come from the directories: reading every file to learn its
+	// size made a start take minutes on a cache of some hundred thousand.
+	err = disk.Sizes(ctx, func(key string, size int64) error {
 		c.clock++
-		c.entries[key] = &cacheEntry{size: int64(len(data)), used: c.clock}
-		c.used += int64(len(data))
+		c.entries[key] = &cacheEntry{size: size, used: c.clock}
+		c.used += size
 
 		return nil
 	})
