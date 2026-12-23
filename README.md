@@ -226,6 +226,13 @@ Each price in the file names its source. `prices.defiLlama`, `prices.dexScreener
 `prices.coinGecko` switch the services; the last two are off unless you switch them
 on. A token is asked about at DefiLlama first, then DexScreener, then CoinGecko.
 
+### Icons
+
+`deploy/apache/splits-explorer-icons.conf` serves token and network icons from the
+site itself, under `/icons/`: a caching mirror of the Trust Wallet asset repository
+(`assets-cdn.trustwallet.com`), so that a visitor's browser loads images from your
+host and each image is fetched from there once. Include it after the rewrites file.
+
 ### Reports of held tokens
 
 A token that reaches a contract by a plain transfer is in no event the indexer
