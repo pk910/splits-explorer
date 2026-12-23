@@ -57,7 +57,12 @@ interface TokensState {
 
 // At some point we may just want to host the images ourselves. This seems to work well for
 // now.
-const getLogoUri = (chainID: SupportedChainId, address: string): string => {
+// Where the image of a token is: the site serves its own copies of the
+// Trust Wallet images under /icons/. `address` with its checksum.
+export const getLogoUri = (
+  chainID: SupportedChainId,
+  address: string,
+): string => {
   if (address === ADDRESS_ZERO) {
     return CHAIN_INFO[chainID].nativeCurrency.logoUri
   }
@@ -65,7 +70,7 @@ const getLogoUri = (chainID: SupportedChainId, address: string): string => {
     if (address === RETH_ERC20_ADDRESS) return '/tokens/mainnet/reth.svg'
     if (address === CBETH_ERC20_ADDRESS) return '/tokens/mainnet/cbeth.png'
   }
-  return `https://assets.trustwalletapp.com/blockchains/${CHAIN_INFO[chainID].network}/assets/${address}/logo.png`
+  return `/icons/${CHAIN_INFO[chainID].network}/assets/${address}/logo.png`
 }
 
 const initialState: TokensState = {

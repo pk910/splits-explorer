@@ -120,6 +120,22 @@ createServer(async (req, res) => {
       await serveData(req, res, path)
       return
     }
+    // The token images the site serves itself: passed on to the site the
+    // data comes from; none with a store in a directory.
+    if (path.startsWith('/icons/')) {
+      if (dataRoot) {
+        res.writeHead(404).end()
+        return
+      }
+      const upstream = await fetch(new URL(dataUrl).origin + path)
+      res.writeHead(upstream.status, {
+        'content-type':
+          upstream.headers.get('content-type') ?? 'application/octet-stream',
+        'cache-control': upstream.headers.get('cache-control') ?? 'no-cache',
+      })
+      res.end(Buffer.from(await upstream.arrayBuffer()))
+      return
+    }
 
     const redirect = REDIRECTS.find(([pattern]) => pattern.test(path))
     if (redirect) {

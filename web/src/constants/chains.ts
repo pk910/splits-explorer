@@ -138,7 +138,7 @@ export const CHAIN_INFO: ChainInfo = {
       symbol: 'ETH',
       decimals: 18,
       logoUri:
-        'https://assets.trustwalletapp.com/blockchains/ethereum/info/logo.png',
+        '/icons/ethereum/info/logo.png',
       coingeckoId: 'ethereum',
     },
     ensCoinType: 60,
@@ -169,7 +169,7 @@ export const CHAIN_INFO: ChainInfo = {
       symbol: 'ETH',
       decimals: 18,
       logoUri:
-        'https://assets.trustwalletapp.com/blockchains/ethereum/info/logo.png',
+        '/icons/ethereum/info/logo.png',
       coingeckoId: 'ethereum',
     },
     ensCoinType: 60,
@@ -200,7 +200,7 @@ export const CHAIN_INFO: ChainInfo = {
       symbol: 'ETH',
       decimals: 18,
       logoUri:
-        'https://assets.trustwalletapp.com/blockchains/ethereum/info/logo.png',
+        '/icons/ethereum/info/logo.png',
       coingeckoId: 'ethereum',
     },
     ensCoinType: 60,
@@ -223,7 +223,7 @@ export const CHAIN_INFO: ChainInfo = {
       symbol: 'MATIC',
       decimals: 18,
       logoUri:
-        'https://assets.trustwalletapp.com/blockchains/polygon/info/logo.png',
+        '/icons/polygon/info/logo.png',
       coingeckoId: 'matic-network',
     },
     ensCoinType: 2147483785,
@@ -254,7 +254,7 @@ export const CHAIN_INFO: ChainInfo = {
       symbol: 'ETH',
       decimals: 18,
       logoUri:
-        'https://assets.trustwalletapp.com/blockchains/ethereum/info/logo.png',
+        '/icons/ethereum/info/logo.png',
       coingeckoId: 'ethereum',
     },
     ensCoinType: 2147483658,
@@ -286,7 +286,7 @@ export const CHAIN_INFO: ChainInfo = {
       symbol: 'ETH',
       decimals: 18,
       logoUri:
-        'https://assets.trustwalletapp.com/blockchains/ethereum/info/logo.png',
+        '/icons/ethereum/info/logo.png',
       coingeckoId: 'ethereum',
     },
     ensCoinType: 2147525809,
@@ -316,7 +316,7 @@ export const CHAIN_INFO: ChainInfo = {
       symbol: 'xDai',
       decimals: 18,
       logoUri:
-        'https://assets.trustwalletapp.com/blockchains/xdai/info/logo.png',
+        '/icons/xdai/info/logo.png',
       coingeckoId: 'xdai',
     },
     ensCoinType: 2147483748,
@@ -341,7 +341,7 @@ export const CHAIN_INFO: ChainInfo = {
       symbol: 'BNB',
       decimals: 18,
       logoUri:
-        'https://assets.trustwalletapp.com/blockchains/binance/info/logo.png',
+        '/icons/binance/info/logo.png',
       coingeckoId: 'binancecoin',
     },
     ensCoinType: 2147483704,
@@ -367,7 +367,7 @@ export const CHAIN_INFO: ChainInfo = {
       symbol: 'ETH',
       decimals: 18,
       logoUri:
-        'https://assets.trustwalletapp.com/blockchains/ethereum/info/logo.png',
+        '/icons/ethereum/info/logo.png',
       coingeckoId: 'ethereum',
     },
     ensCoinType: -1, // ens not supported
@@ -395,7 +395,7 @@ export const CHAIN_INFO: ChainInfo = {
       symbol: 'ETH',
       decimals: 18,
       logoUri:
-        'https://assets.trustwalletapp.com/blockchains/ethereum/info/logo.png',
+        '/icons/ethereum/info/logo.png',
       coingeckoId: 'ethereum',
     },
     ensCoinType: 2147492101,
@@ -427,7 +427,7 @@ export const CHAIN_INFO: ChainInfo = {
       symbol: 'ETH',
       decimals: 18,
       logoUri:
-        'https://assets.trustwalletapp.com/blockchains/ethereum/info/logo.png',
+        '/icons/ethereum/info/logo.png',
       coingeckoId: 'ethereum',
     },
     ensCoinType: 2147492101,

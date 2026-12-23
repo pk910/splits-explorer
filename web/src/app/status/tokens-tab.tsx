@@ -7,6 +7,7 @@ import { useQuery } from '@tanstack/react-query'
 import CopyableAddress from '~/components/CopyableAddress'
 import Group from '~/components/Group'
 import LoadingSpinner from '~/components/LoadingSpinner'
+import TokenLogo from '~/components/TokenLogo'
 import Input from '~/components/inputs/Input'
 import InputRow from '~/components/inputs/InputRow'
 import NetworkSelectInput from '~/components/inputs/custom/NetworkSelectInput'
@@ -19,6 +20,7 @@ import {
   loadTokenList,
 } from '~/data/prices'
 import { PriceSource } from '~/data/records/splits/v1/files_pb'
+import { getLogoUri } from '~/store/tokensSlice'
 import { IAddress } from '~/types'
 import { getAddress } from '~/utils/addresses'
 import { displayCurrency } from '~/utils/display'
@@ -187,8 +189,23 @@ const TokensTab = ({
                     className="text-xs even:bg-gray-100/40 dark:even:bg-white/[3%]"
                   >
                     <td className="whitespace-nowrap p-2">
-                      {row.symbol ??
-                        (row.address === ZERO_ADDRESS ? native : '')}
+                      <div className="flex items-center gap-2">
+                        <TokenLogo
+                          key={`${chainId}:${row.address}`}
+                          tokenMetadata={{
+                            logoUri: getLogoUri(
+                              chainId,
+                              getAddress(row.address),
+                            ),
+                            symbol: row.symbol ?? '',
+                          }}
+                          size={20}
+                        />
+                        <div>
+                          {row.symbol ??
+                            (row.address === ZERO_ADDRESS ? native : '')}
+                        </div>
+                      </div>
                     </td>
                     <td className="p-2 font-mono">
                       {row.address === ZERO_ADDRESS ? (
