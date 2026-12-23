@@ -87,3 +87,33 @@ prices:
   # CoinGecko takes one token per request without a key. Only with
   # coinGecko: true.
   coinGeckoPerMinute: 8
+
+# Visitors' reports that a contract holds a token it received by a plain
+# transfer. The receiver on the web server (deploy/hints) collects them; this
+# loop fetches them, checks each on chain and has the chain list the token
+# for the contract with its next batch. Off unless enabled. The token the
+# receiver asks for is HINTS_TOKEN in rpcEnvFile or the environment, never
+# in this file.
+hints:
+  enabled: false
+  # The site's address; /hints and /hints/ack are added to it.
+  url: https://explorer.example.org
+  pollInterval: 1m
+  # The checks read from these public endpoints, never from the endpoints
+  # of rpcEnvFile: nothing a visitor triggers uses your keys. Mainnets only;
+  # a chain without an entry takes no reports. A report costs up to four
+  # reads, all chains together stay at readsPerSecond.
+  readsPerSecond: 2
+  endpoints:
+    mainnet: [https://ethereum-rpc.publicnode.com, https://1rpc.io/eth]
+    optimism: [https://mainnet.optimism.io, https://optimism-rpc.publicnode.com]
+    bsc: [https://bsc-rpc.publicnode.com, https://bsc-dataseed.bnbchain.org]
+    xdai: [https://rpc.gnosischain.com, https://gnosis-rpc.publicnode.com]
+    matic: [https://polygon-bor-rpc.publicnode.com]
+    base: [https://mainnet.base.org, https://base-rpc.publicnode.com]
+    arbitrum-one: [https://arb1.arbitrum.io/rpc, https://arbitrum-one-rpc.publicnode.com]
+    zora: [https://rpc.zora.energy]
+  # Reports of a chain that may wait to be checked; the oldest make room.
+  maxPending: 5000
+  # A report that failed a check is not checked again for this long.
+  refusedFor: 168h

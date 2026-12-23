@@ -9,6 +9,7 @@ import (
 	"github.com/pk910/splits-explorer/indexer/chain"
 	"github.com/pk910/splits-explorer/indexer/config"
 	"github.com/pk910/splits-explorer/indexer/engine"
+	"github.com/pk910/splits-explorer/indexer/hints"
 	"github.com/pk910/splits-explorer/indexer/prices"
 	"github.com/pk910/splits-explorer/indexer/rpc"
 	"github.com/pk910/splits-explorer/indexer/store"
@@ -50,6 +51,10 @@ type Config struct {
 	// Prices configures the loop that keeps the prices of the tokens of the
 	// mainnet chains. It is off unless enabled.
 	Prices prices.Config `yaml:"prices"`
+
+	// Hints configures the loop that takes in visitors' reports that a
+	// contract holds a token. It is off unless enabled.
+	Hints hints.Config `yaml:"hints"`
 
 	// Indexer holds the loop settings: pollInterval, maxBatchBlocks,
 	// maxBatchLogs, writeConcurrency, stallTimeout, retryInterval.
@@ -105,6 +110,25 @@ func (c *Config) endpoints(chainName string) ([]rpc.EndpointConfig, error) {
 	}
 
 	return out, nil
+}
+
+// secret returns a value that must not stand in the configuration file:
+// from the env file, or else from the environment.
+func (c *Config) secret(name string) (string, error) {
+	value := os.Getenv(name)
+
+	if c.RPCEnvFile != "" {
+		env, err := store.ReadEnvFile(c.RPCEnvFile)
+		if err != nil {
+			return "", err
+		}
+
+		if fromFile := env[name]; fromFile != "" {
+			value = fromFile
+		}
+	}
+
+	return value, nil
 }
 
 func loadConfig(path string) (*Config, error) {

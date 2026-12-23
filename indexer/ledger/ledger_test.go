@@ -839,3 +839,67 @@ func TestDetailPacksStartANewPackAtTheLimit(t *testing.T) {
 	assert.LessOrEqual(t, len(out[0].Body), limit)
 	assert.Empty(t, NewDetailPacks(testChain, 4).Files())
 }
+
+// A token listed on a visitor's report is a total without sums that says
+// so, until an event of the address involves the token.
+func TestHintToken(t *testing.T) {
+	ctx := context.Background()
+	store := newMemory()
+	account := load(t, store)
+	account.SetInfo(&splitspb.Account{Type: splitspb.AccountType_ACCOUNT_TYPE_SPLIT})
+
+	require.NoError(t, account.UpdateTotal(ctx, addr(901), 10, func(total *splitspb.Total) {
+		total.Distributed = amount(5)
+	}))
+
+	added, err := account.HintToken(ctx, addr(902), 20)
+	require.NoError(t, err)
+	assert.True(t, added)
+
+	added, err = account.HintToken(ctx, addr(902), 30)
+	require.NoError(t, err)
+	assert.False(t, added, "listed already")
+
+	added, err = account.HintToken(ctx, addr(901), 30)
+	require.NoError(t, err)
+	assert.False(t, added, "an event listed it")
+
+	save(t, store, account)
+
+	head := readHead(t, store)
+	require.Len(t, head.GetTotals().GetRows(), 2)
+	assert.Equal(t, uint32(2), head.GetTotals().GetCount())
+
+	// The most recently changed first: the block the balance was read at.
+	hinted := head.GetTotals().GetRows()[0]
+	assert.Equal(t, addr(902), head.GetTokens()[hinted.GetToken()].GetAddress())
+	assert.True(t, hinted.GetHinted())
+	assert.Equal(t, uint64(20), hinted.GetChangedBlock())
+	assert.Empty(t, hinted.GetDistributed())
+	assert.Empty(t, hinted.GetEarned())
+	assert.False(t, head.GetTotals().GetRows()[1].GetHinted())
+
+	// An event that changes a sum makes it an ordinary total.
+	again := load(t, store)
+	require.NoError(t, again.UpdateTotal(ctx, addr(902), 40, func(total *splitspb.Total) {
+		total.Distributed = amount(1)
+	}))
+
+	total, err := again.Total(ctx, addr(902))
+	require.NoError(t, err)
+	assert.False(t, total.GetHinted())
+	assert.Equal(t, uint64(40), total.GetChangedBlock())
+
+	// No more than the limit, and none replaces another.
+	full := load(t, newMemory())
+
+	for n := uint32(0); n < HintedTotalsMax; n++ {
+		added, err := full.HintToken(ctx, addr(1000+n), 5)
+		require.NoError(t, err)
+		require.True(t, added)
+	}
+
+	added, err = full.HintToken(ctx, addr(5000), 5)
+	require.NoError(t, err)
+	assert.False(t, added)
+}

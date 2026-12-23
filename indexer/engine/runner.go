@@ -644,6 +644,25 @@ func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 		return 0, fmt.Errorf("engine: finish the batch of blocks %d..%d: %w", from, to, err)
 	}
 
+	// The checked reports of held tokens go with this batch, whether it
+	// has logs or not.
+	var listed, refused []Hint
+
+	if r.chain.Hints != nil {
+		for _, hint := range r.chain.Hints.Verified(r.chain.Info.ID) {
+			ok, err := txn.Hint(ctx, hint)
+			if err != nil {
+				return 0, err
+			}
+
+			if ok {
+				listed = append(listed, hint)
+			} else {
+				refused = append(refused, hint)
+			}
+		}
+	}
+
 	// The feed gets its lines in the batch that writes the logs they stand
 	// in.
 	written, err := txn.Files(ctx, r.feed, handlers.FeedLines())
@@ -674,6 +693,10 @@ func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 		}
 
 		r.log.WithFields(fields).Debug("empty range")
+
+		if len(refused) > 0 {
+			r.chain.Hints.Settled(r.chain.Info.ID, nil, refused)
+		}
 
 		return r.after(to, head), nil
 	}
@@ -727,6 +750,12 @@ func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 	r.ready = true
 
 	r.syncTokenList(ctx)
+
+	if len(listed)+len(refused) > 0 {
+		r.chain.Hints.Settled(r.chain.Info.ID, listed, refused)
+
+		fields["hinted_tokens"] = len(listed)
+	}
 
 	fields["batch"] = batch.Number
 	countKinds(written, fields)

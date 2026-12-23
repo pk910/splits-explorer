@@ -107,10 +107,15 @@ func (a *Account) UpdateTotal(
 
 	row.Token = position
 	row.ChangedBlock = before.GetChangedBlock()
+	row.Hinted = before.GetHinted()
 
 	if !created && proto.Equal(before, row) {
 		return nil
 	}
+
+	// An event has involved the token: it is no longer listed on a
+	// visitor's word alone.
+	row.Hinted = false
 
 	row.ChangedBlock = max(row.GetChangedBlock(), block)
 	a.totals.rows[string(token)] = row
@@ -119,6 +124,46 @@ func (a *Account) UpdateTotal(
 	a.dirty = true
 
 	return nil
+}
+
+// HintedTotalsMax is the number of tokens an address may have listed on
+// visitors' reports alone.
+const HintedTotalsMax = 50
+
+// HintToken lists a token for the address that no event of the address has
+// involved: a visitor reported that the address holds it, and a balance was
+// read at block. The total has no sums and says that it was hinted. It
+// reports false, and changes nothing, if the token is listed already or
+// the address has as many hinted tokens as it may.
+func (a *Account) HintToken(ctx context.Context, token []byte, block uint64) (bool, error) {
+	if err := a.loadTotals(ctx); err != nil {
+		return false, err
+	}
+
+	if a.totals.rows[string(token)] != nil {
+		return false, nil
+	}
+
+	hinted := 0
+
+	for _, row := range a.totals.rows {
+		if row.GetHinted() {
+			hinted++
+		}
+	}
+
+	if hinted >= HintedTotalsMax {
+		return false, nil
+	}
+
+	a.totals.rows[string(token)] = &splitspb.Total{
+		Token: a.table.position(token), ChangedBlock: block, Hinted: true,
+	}
+	a.totals.count = uint32(len(a.totals.rows))
+	a.totals.dirty = true
+	a.dirty = true
+
+	return true, nil
 }
 
 func (a *Account) totalsByToken() []*splitspb.Total {

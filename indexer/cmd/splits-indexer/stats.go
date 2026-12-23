@@ -8,6 +8,7 @@ import (
 	"github.com/sirupsen/logrus"
 
 	"github.com/pk910/splits-explorer/indexer/engine"
+	"github.com/pk910/splits-explorer/indexer/hints"
 	"github.com/pk910/splits-explorer/indexer/prices"
 	"github.com/pk910/splits-explorer/indexer/rpc"
 )
@@ -26,6 +27,11 @@ type priceStats interface {
 	Stats() prices.Stats
 }
 
+// hintStats is the part of the hint loop the statistics read.
+type hintStats interface {
+	Stats() hints.Stats
+}
+
 // statsReporter logs, at an interval, what the process did in it: a line
 // per endpoint, a line per chain and a line about the process. The figures
 // are those of the interval with the totals since the start beside them, so
@@ -42,10 +48,13 @@ type statsReporter struct {
 	cache cacheStats
 	// prices is the price loop, or nil.
 	prices priceStats
+	// hints is the loop of the reports of held tokens, or nil.
+	hints hintStats
 
 	lastEndpoints map[string][]rpc.EndpointStats
 	lastChains    map[string]engine.ChainStats
 	lastPrices    prices.Stats
+	lastHints     hints.Stats
 }
 
 func newStatsReporter(
@@ -118,6 +127,29 @@ func (s *statsReporter) report() {
 
 	if s.prices != nil {
 		s.reportPrices()
+	}
+
+	if s.hints != nil {
+		now, before := s.hints.Stats(), s.lastHints
+
+		s.log.WithFields(logrus.Fields{
+			"interval":     s.interval.String(),
+			"pulled":       now.Pulled - before.Pulled,
+			"dropped":      now.Dropped - before.Dropped,
+			"verified":     now.Verified - before.Verified,
+			"refused":      now.Refused - before.Refused,
+			"listed":       now.Listed - before.Listed,
+			"reads":        now.Reads - before.Reads,
+			"readFailures": now.ReadFailures - before.ReadFailures,
+			"pollFailures": now.PollFailures - before.PollFailures,
+			"pending":      now.Pending,
+			"waiting":      now.Waiting,
+			"pulledTotal":  now.Pulled,
+			"listedTotal":  now.Listed,
+			"refusedTotal": now.Refused,
+		}).Info("statistics of the reports of held tokens")
+
+		s.lastHints = now
 	}
 
 	var memory runtime.MemStats

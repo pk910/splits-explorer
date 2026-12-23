@@ -226,6 +226,31 @@ Each price in the file names its source. `prices.defiLlama`, `prices.dexScreener
 `prices.coinGecko` switch the services; the last two are off unless you switch them
 on. A token is asked about at DefiLlama first, then DexScreener, then CoinGecko.
 
+### Reports of held tokens
+
+A token that reaches a contract by a plain transfer is in no event the indexer
+follows. A visitor's browser that finds such a balance reports it, the indexer checks
+the report on chain and lists the token for the contract (`docs/format.md`, sections 4a
+and 11). Two parts, both optional:
+
+1. The receiver, `deploy/hints/hint.php`, on the web server of the site (PHP 8.1 or
+   later with `pdo_sqlite`, no other dependency). It queues the reports in an SQLite
+   file, holds no credentials of the store and makes no outbound request.
+   - Put `hint.php` outside the document root; `deploy/apache/splits-explorer-hints.conf`
+     maps `/hint`, `/hints` and `/hints/ack` to it and restricts the last two to the
+     indexer's address.
+   - Copy `config.example.php` to a place only the web server's user can read, name it
+     in `SPLITS_HINTS_CONFIG`, and set in it the path of the database, a token of at
+     least 32 characters and a salt. The script creates the database in the directory
+     you name; that directory must exist and be writable by the web server's user.
+     Until token and salt are set, every request is refused.
+   - Behind a proxy or CDN, make `REMOTE_ADDR` the visitor's address (`mod_remoteip`):
+     the pace of 20 reports per 10 minutes is counted per address.
+2. The indexer's loop, `hints.enabled: true` (settings in
+   `deploy/indexer/config.example.yaml`): the address of the site, the same token as
+   `HINTS_TOKEN` in the env file, and public RPC endpoints per mainnet chain. The checks
+   never use the endpoints of `rpcEnvFile`.
+
 ## 5. Run the web client
 
 ```sh

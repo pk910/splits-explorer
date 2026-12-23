@@ -15,6 +15,7 @@ import (
 
 	"github.com/pk910/splits-explorer/indexer/chain"
 	"github.com/pk910/splits-explorer/indexer/engine"
+	"github.com/pk910/splits-explorer/indexer/hints"
 	"github.com/pk910/splits-explorer/indexer/prices"
 	"github.com/pk910/splits-explorer/indexer/rpc"
 	"github.com/pk910/splits-explorer/indexer/store"
@@ -139,6 +140,39 @@ func newRunCommand(log *logrus.Logger) *cobra.Command {
 				}
 			}
 
+			// The reports of held tokens are a loop of their own too; the
+			// chains only take what it has checked.
+			var hintLoop *hints.Service
+
+			hintsDone := make(chan struct{})
+
+			if cfg.Hints.Enabled {
+				if cfg.Hints.Token, err = cfg.secret(hints.TokenEnv); err != nil {
+					return err
+				}
+
+				infos := make([]chain.Info, 0, len(targets))
+				for i := range targets {
+					infos = append(infos, targets[i].Info)
+				}
+
+				if hintLoop, err = hints.New(log, cfg.Hints, st, infos); err != nil {
+					return err
+				}
+
+				for i := range targets {
+					targets[i].Hints = hintLoop
+				}
+
+				go func() {
+					defer close(hintsDone)
+
+					hintLoop.Run(ctx)
+				}()
+			} else {
+				close(hintsDone)
+			}
+
 			go syncOtherTokenLists(ctx, log, st, targets)
 
 			log.WithField("chains", len(targets)).Info("starting the chains")
@@ -183,6 +217,10 @@ func newRunCommand(log *logrus.Logger) *cobra.Command {
 					reporter.prices = priceLoop
 				}
 
+				if hintLoop != nil {
+					reporter.hints = hintLoop
+				}
+
 				go reporter.run(statsCtx)
 			}
 
@@ -192,6 +230,7 @@ func newRunCommand(log *logrus.Logger) *cobra.Command {
 			err = service.Wait()
 
 			<-pricesDone
+			<-hintsDone
 
 			return err
 		},

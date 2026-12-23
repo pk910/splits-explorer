@@ -68,6 +68,9 @@ type Chain struct {
 	// It runs before the first block is indexed and again after every
 	// failure until it passes.
 	Check func(ctx context.Context) error
+	// Hints, if set, hands the chain the checked reports of visitors that
+	// a contract holds a token; they are listed with the chain's batches.
+	Hints HintSource
 	// PollInterval, if not zero, replaces Config.PollInterval for this
 	// chain.
 	PollInterval time.Duration
