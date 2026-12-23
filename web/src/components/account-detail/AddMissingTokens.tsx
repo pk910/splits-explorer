@@ -7,6 +7,7 @@ import { isAddress } from 'viem'
 import Modal from '~/components/Modal'
 import TokenLogo from '~/components/TokenLogo'
 import Button from '~/components/ui/button'
+import { isNativeAlias } from '~/constants/addresses'
 import { CHAIN_INFO } from '~/constants/chains'
 import { reportTokens } from '~/data/hint'
 import { PRICE_MAX_AGE_SECONDS, loadPriceEntries } from '~/data/prices'
@@ -109,6 +110,15 @@ const AddedRow = ({
 
 type Outcome = { text: string; isFailure?: boolean }
 
+// What the contract holds of the chain's own currency: a token that
+// reports exactly that amount is the currency under a token address.
+// Undefined if the node does not say.
+const nativeBalanceOf = (
+  client: ScanClient,
+  address: IAddress,
+): Promise<bigint | undefined> =>
+  client.getBalance({ address }).catch(() => undefined)
+
 const MissingTokensModal = ({
   account,
   added,
@@ -146,7 +156,9 @@ const MissingTokensModal = ({
           (listed?.prices ?? [])
             .filter(
               ({ token, time }) =>
-                token !== ZERO_ADDRESS && now - time <= PRICE_MAX_AGE_SECONDS,
+                token !== ZERO_ADDRESS &&
+                !isNativeAlias(chainId, token) &&
+                now - time <= PRICE_MAX_AGE_SECONDS,
             )
             .map(({ token }) => getAddress(token) as IAddress),
         )
@@ -198,12 +210,12 @@ const MissingTokensModal = ({
     setOutcome(undefined)
     setUnread([])
     setProgress({ checked: 0, total: tokens.length })
-    const result = await scanBalances(
-      getReadPublicClient(chainId) as unknown as ScanClient,
-      address,
-      tokens,
-      { signal: run.signal, onProgress: setProgress },
-    )
+    const client = getReadPublicClient(chainId) as unknown as ScanClient
+    const result = await scanBalances(client, address, tokens, {
+      signal: run.signal,
+      onProgress: setProgress,
+      nativeBalance: await nativeBalanceOf(client, address),
+    })
     const found = Object.fromEntries(
       Object.entries(result.found)
         .map(([token, balance]) => [token, usable(balance)] as const)
@@ -251,12 +263,21 @@ const MissingTokensModal = ({
     setNamedOutcome(undefined)
     try {
       const checksummed = getAddress(typed) as IAddress
-      const result = await lookUpToken(
-        getReadPublicClient(chainId) as unknown as ScanClient,
-        address,
-        checksummed,
-      )
-      if (result.kind === 'notToken')
+      const client = getReadPublicClient(chainId) as unknown as ScanClient
+      const result = isNativeAlias(chainId, checksummed)
+        ? ({ kind: 'native' } as const)
+        : await lookUpToken(
+            client,
+            address,
+            checksummed,
+            await nativeBalanceOf(client, address),
+          )
+      if (result.kind === 'native')
+        setNamedOutcome({
+          text: "This is the network's own currency.",
+          isFailure: true,
+        })
+      else if (result.kind === 'notToken')
         setNamedOutcome({
           text: 'This address is not a token.',
           isFailure: true,

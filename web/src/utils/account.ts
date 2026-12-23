@@ -6,7 +6,7 @@ import {
   ADDRESS_ZERO,
   TOKEN_BLACKLIST,
   getSplitsWarehouseAddress,
-  WAREHOUSE_NATIVE_TOKEN,
+  isNativeAlias,
 } from '~/constants/addresses'
 import { SupportedChainId } from '~/constants/chains'
 import { MIN_TOKEN_BALANCE, ONE, ZERO } from '~/constants/splits'
@@ -160,12 +160,10 @@ const setAccountsBalances = async (
           .concat(Object.keys(account.splitmainBalances ?? {}))
           // The tokens the store names for the contract; the chain's own
           // currency is read apart from the tokens.
-          .concat(
-            (account.balanceTokens ?? []).filter(
-              (token) =>
-                token.toLowerCase() !== WAREHOUSE_NATIVE_TOKEN.toLowerCase(),
-            ),
-          )
+          .concat(account.balanceTokens ?? [])
+          // The chain's own currency is read apart from the tokens, under
+          // whichever address a list names it.
+          .filter((token) => !isNativeAlias(chainId, token))
           .concat(
             isAlchemyPublicClient(rpcPublicClient)
               ? []

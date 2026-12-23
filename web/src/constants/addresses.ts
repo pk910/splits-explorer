@@ -19,6 +19,34 @@ export const ADDRESS_ZERO = '0x0000000000000000000000000000000000000000'
 export const WAREHOUSE_NATIVE_TOKEN =
   '0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE'
 
+// Some chains answer for their own currency under a token address as
+// well: a contract there returns the caller's balance of the currency and
+// calls itself by the currency's symbol. It is not a token of its own.
+const LEGACY_NATIVE_TOKENS: { [chainId: number]: string[] } = {
+  // The chains built on the OP stack.
+  10: ['0xDeadDeAddeAddEAddeadDEaDDEAdDeaDDeAD0000'],
+  8453: ['0xDeadDeAddeAddEAddeadDEaDDEAdDeaDDeAD0000'],
+  7777777: ['0xDeadDeAddeAddEAddeadDEaDDEAdDeaDDeAD0000'],
+  84532: ['0xDeadDeAddeAddEAddeadDEaDDEAdDeaDDeAD0000'],
+  // Polygon.
+  137: ['0x0000000000000000000000000000000000001010'],
+}
+
+// Whether the address is such a second face of the chain's own currency.
+// What the store or a node says about it is left out: the currency is
+// counted under its own entry already.
+export const isLegacyNativeToken = (chainId: number, token: string): boolean =>
+  (LEGACY_NATIVE_TOKENS[chainId] ?? []).some(
+    (alias) => alias.toLowerCase() === token.toLowerCase(),
+  )
+
+// Whether the address stands for the chain's own currency without being
+// the zero address the app knows it by: the warehouse's id of it, or one
+// of the chain's token faces of it.
+export const isNativeAlias = (chainId: number, token: string): boolean =>
+  token.toLowerCase() === WAREHOUSE_NATIVE_TOKEN.toLowerCase() ||
+  isLegacyNativeToken(chainId, token)
+
 export const REVERSE_RECORDS_ADDRESS =
   '0x3671aE578E63FdF66ad4F3E12CC0c0d71Ac7510C'
 export const CHAOS_LIQUID_SPLIT_ADDRESS =

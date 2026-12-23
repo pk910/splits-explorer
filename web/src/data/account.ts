@@ -1,6 +1,6 @@
 // Turns the file of an address into the account the pages show.
 
-import { ADDRESS_ZERO } from '~/constants/addresses'
+import { ADDRESS_ZERO, isLegacyNativeToken } from '~/constants/addresses'
 import { SupportedChainId } from '~/constants/chains'
 import {
   TokenTable,
@@ -46,7 +46,7 @@ import {
 
 // The scale shares are shown on: a million is the whole.
 const SCALE = 1_000_000
-export const totalOf = (total: Total, tokens: TokenTable): TokenTotal => ({
+const totalOf = (total: Total, tokens: TokenTable): TokenTotal => ({
   token: tokens.address(total.token),
   earned: toBigInt(total.earned, total.earnedNegative),
   withdrawn: toBigInt(total.withdrawn, total.withdrawnNegative),
@@ -60,6 +60,17 @@ export const totalOf = (total: Total, tokens: TokenTable): TokenTotal => ({
   ),
   distributed: toBigInt(total.distributed),
 })
+
+// The totals of the rows, without those the store may hold for a token
+// face of the chain's own currency.
+export const totalsOf = (
+  chainId: number,
+  rows: Total[],
+  tokens: TokenTable,
+): TokenTotal[] =>
+  rows
+    .map((row) => totalOf(row, tokens))
+    .filter((total) => !isLegacyNativeToken(chainId, total.token))
 
 export const memberOf = (member: MemberRecord, tokens: TokenTable): Member => ({
   address: toAddress(member.address),
@@ -229,7 +240,7 @@ export const accountOfHead = (
   const type = head.account ? toAccountType(head.account.type) : 'user'
   if (!type) return undefined
 
-  const totalRows = (head.totals?.rows ?? []).map((row) => totalOf(row, tokens))
+  const totalRows = totalsOf(chainId, head.totals?.rows ?? [], tokens)
   const memberRows = (head.members?.rows ?? []).map((row) =>
     memberOf(row, tokens),
   )

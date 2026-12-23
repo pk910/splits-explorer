@@ -28,6 +28,7 @@ export type ScanClient = {
     allowFailure: true
     batchSize: number
   }) => Promise<{ status: 'success' | 'failure'; result?: unknown }[]>
+  getBalance: (args: { address: IAddress }) => Promise<bigint>
 }
 
 export type ScanProgress = {
@@ -83,9 +84,12 @@ export const scanBalances = async (
   {
     signal,
     onProgress,
+    nativeBalance,
   }: {
     signal?: AbortSignal
     onProgress?: (progress: ScanProgress) => void
+    // What the holder has of the chain's own currency, if known.
+    nativeBalance?: bigint
   } = {},
 ): Promise<ScanResult> => {
   const found: IBalance = {}
@@ -100,7 +104,10 @@ export const scanBalances = async (
       const balances = await balancesOf(client, holder, group)
       group.forEach((token, index) => {
         const balance = balances[index]
-        if (balance !== undefined && balance > 0n) found[token] = balance
+        // A token that reports exactly the holder's balance of the
+        // chain's own currency is that currency under a token address.
+        if (balance !== undefined && balance > 0n && balance !== nativeBalance)
+          found[token] = balance
       })
       checked += group.length
     } catch {
@@ -137,6 +144,8 @@ export type TokenLookup =
   | { kind: 'held'; symbol: string; decimals: number; balance: bigint }
   | { kind: 'none'; symbol: string }
   | { kind: 'notToken' }
+  // The chain's own currency under a token address.
+  | { kind: 'native' }
 
 // What a contract holds of one token a visitor names: its symbol, its
 // decimals and the balance, in one call. Rejects if the node refuses.
@@ -144,6 +153,8 @@ export const lookUpToken = async (
   client: ScanClient,
   holder: IAddress,
   token: IAddress,
+  // What the holder has of the chain's own currency, if known.
+  nativeBalance?: bigint,
 ): Promise<TokenLookup> => {
   const call = (functionName: string, args: unknown[] = []) => ({
     address: token,
@@ -165,6 +176,8 @@ export const lookUpToken = async (
     typeof balance.result !== 'bigint'
   )
     return { kind: 'notToken' }
+  if (balance.result > 0n && balance.result === nativeBalance)
+    return { kind: 'native' }
   return balance.result > 0n
     ? {
         kind: 'held',

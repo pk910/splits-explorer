@@ -24,6 +24,7 @@ const node = (
 ) => {
   const calls: number[] = []
   const client: ScanClient = {
+    getBalance: async () => 0n,
     multicall: async ({ contracts }) => {
       const asked = contracts.map((contract) => contract.address)
       calls.push(asked.length)
@@ -90,6 +91,7 @@ test('a scan that is called off stops asking', async () => {
 test('a token named by address: held, not held, not a token', async () => {
   const answer = (results: unknown[]): ScanClient =>
     ({
+      getBalance: async () => 0n,
       multicall: async () =>
         results.map((result) =>
           result === undefined
@@ -176,4 +178,27 @@ test('found tokens are reported once, to the site itself', async () => {
     throw new TypeError('fetch failed')
   }) as typeof fetch
   await reportTokens(1, HOLDER, [token(1)])
+})
+
+test("the chain's own currency under a token address is not a find", async () => {
+  // Token 5 reports exactly what the holder has of the currency.
+  const { client } = node({ [token(5)]: 777n, [token(6)]: 778n })
+  const result = await scanBalances(client, HOLDER, tokens(10), {
+    nativeBalance: 777n,
+  })
+  assert.deepEqual(result.found, { [token(6)]: 778n })
+
+  const answer = {
+    getBalance: async () => 777n,
+    multicall: async () =>
+      ['ETH', 18, 777n].map((value) => ({
+        status: 'success' as const,
+        result: value,
+      })),
+  } as ScanClient
+  assert.deepEqual(await lookUpToken(answer, HOLDER, token(5), 777n), {
+    kind: 'native',
+  })
+  // Without knowing the holder's currency balance it is taken as a token.
+  assert.equal((await lookUpToken(answer, HOLDER, token(5))).kind, 'held')
 })

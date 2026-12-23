@@ -16,7 +16,7 @@ import {
   memberOf,
   oracleOf,
   recipientsOf,
-  totalOf,
+  totalsOf,
 } from '~/data/account'
 import { TokenTable, toAccountType, toAddress } from '~/data/convert'
 import { StoredLine, activityLines, withDetail } from '~/data/events'
@@ -120,7 +120,7 @@ const viewOf = (
     createdBlock: Number(head.account?.createdBlock ?? 0),
     totals: {
       total: head.totals?.count ?? 0,
-      first: (head.totals?.rows ?? []).map((row) => totalOf(row, tokens)),
+      first: totalsOf(chainId, head.totals?.rows ?? [], tokens),
       pages: head.totals?.pages ?? 0,
       layout: 'all',
       loadPage: async (n) => {
@@ -129,7 +129,7 @@ const viewOf = (
           KIND.totalsPage,
         )
         const table = new TokenTable(chainId, page.tokens)
-        return page.rows.map((row) => totalOf(row, table))
+        return totalsOf(chainId, page.rows, table)
       },
     },
     members: {
