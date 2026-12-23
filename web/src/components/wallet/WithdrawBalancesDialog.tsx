@@ -1,7 +1,7 @@
 import React, { useCallback, useMemo, useState } from 'react'
 
 import { compact, entries, keyBy, map, sortBy, uniq, zipObject } from 'lodash'
-import { Check } from 'lucide-react'
+import { Check, Minus } from 'lucide-react'
 
 import ChainLogo from '~/components/ChainLogo'
 import List from '~/components/List'
@@ -43,6 +43,7 @@ import { customStringify, parseChainId } from '~/utils'
 import { checkForBalance } from '~/utils/account'
 import { displayBigNumber } from '~/utils/display'
 import { NO_PRICE, displayUsdTotal, unpricedNote } from '~/utils/pricing'
+import { SelectAllRow, selectAllOf } from '~/utils/selectAll'
 import { isSplitV2Type } from '~/utils/splits'
 import { cn } from '~/utils/tailwind-utils'
 import { shouldDisplayTokenInBalances } from '~/utils/tokens'
@@ -266,10 +267,22 @@ const TokenBalance = ({
   )
 }
 
-const CheckCircle = ({ isSelected }: { isSelected: boolean }) => {
+const CheckCircle = ({
+  isSelected,
+  isPartial = false,
+}: {
+  isSelected: boolean
+  // For the box of "Select all": some of its rows are ticked.
+  isPartial?: boolean
+}) => {
   return (
     <div className="px-0.5">
-      {isSelected ? (
+      {isPartial ? (
+        <Minus
+          className="h-4 w-4 rounded bg-blue-500 p-0.5 text-white"
+          strokeWidth={3}
+        />
+      ) : isSelected ? (
         <Check
           className="h-4 w-4 rounded bg-blue-500 p-0.5 text-white"
           strokeWidth={3}
@@ -458,6 +471,15 @@ const WithdrawBalancesAccount = ({
           <DisplayBalance balance={{ [token]: amount }} chainId={chainId} />
         ),
         tooltip: upstreamSelected ? 'Pending balance selected' : '',
+        // For "Select all": the balance counts by its own tick, also while
+        // a tick on the same token waiting in a split greys its row out.
+        selectAll: {
+          isSelected: !!(
+            selectedBalances[token] || selectedWarehouseBalances[token]
+          ),
+          isSelectable: true,
+          toggle: () => onSelectBalance(user.address, token, type),
+        },
       }
     })
 
@@ -498,14 +520,76 @@ const WithdrawBalancesAccount = ({
           isProcessing: isActionProcessing,
           isDisabled: paused || isUnknown,
           tooltip: paused ? 'Upstream Split is paused' : undefined,
+          selectAll: {
+            isSelected: !!upstreamSelected,
+            isSelectable: !paused && !isUnknown,
+            toggle: () =>
+              onSelectUpstreamAccountBalance(type, address, token, direction),
+          },
         }
       },
     )
 
+  // The row at the head of a group that ticks all of the group's rows: one
+  // for the account's own balances and one for those waiting in splits, so
+  // that one click never reaches across the two.
+  const selectAllItem = (
+    group: string,
+    items: { selectAll: SelectAllRow & { toggle: () => void } }[],
+    subtitle?: string,
+  ) => {
+    const { isOffered, state, toToggle } = selectAllOf(
+      items.map((item) => item.selectAll),
+    )
+    if (!isOffered) return []
+    const toggle = () =>
+      toToggle.forEach((position) => items[position].selectAll.toggle())
+    return [
+      {
+        id: `select-all-${group}`,
+        content: (
+          <span
+            role="checkbox"
+            tabIndex={0}
+            aria-checked={
+              state === 'all' ? true : state === 'some' ? 'mixed' : false
+            }
+            className="focus:outline-none focus-visible:underline"
+            onKeyDown={(event) => {
+              if (event.key !== ' ' && event.key !== 'Enter') return
+              event.preventDefault()
+              if (!isActionProcessing) toggle()
+            }}
+          >
+            Select all
+          </span>
+        ),
+        subtitle,
+        onClick: toggle,
+        actionIcon: (
+          <CheckCircle
+            isSelected={state === 'all'}
+            isPartial={state === 'some'}
+          />
+        ),
+        isProcessing: isActionProcessing,
+      },
+    ]
+  }
+
   return (
     <List
       header={useDisplayName(account.address)}
-      items={[...balanceListItems, ...upstreamBalanceListItems]}
+      items={[
+        ...selectAllItem('own', balanceListItems),
+        ...balanceListItems,
+        ...selectAllItem(
+          'splits',
+          upstreamBalanceListItems,
+          'waiting in splits',
+        ),
+        ...upstreamBalanceListItems,
+      ]}
       emptyListText="No balances to withdraw"
     />
   )

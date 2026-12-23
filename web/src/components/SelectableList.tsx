@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { Listbox } from '@headlessui/react'
 import { CheckIcon, ChevronDownIcon } from '@heroicons/react/20/solid'
@@ -8,12 +8,14 @@ import { sortBy } from 'lodash'
 import BalanceFilter from '~/components/BalanceFilter'
 import EmptyState from '~/components/EmptyState'
 import { ChildSegment } from '~/components/Segment'
+import SelectAll from '~/components/SelectAll'
 import TokenLogo from '~/components/TokenLogo'
 import Tooltip from '~/components/Tooltip'
 import { SupportedChainId } from '~/constants/chains'
 import { useAppSelector } from '~/hooks/redux'
 import useParseTokens from '~/hooks/useParseTokens'
 import {
+  useAreTokensDisplayed,
   useShouldDisplayTokenInBalances,
   useTokenMetadata,
 } from '~/hooks/useTokens'
@@ -130,9 +132,42 @@ const SelectableList = ({
       })
     : shownListItems
 
+  // The rows that draw themselves: a token the app does not show has an
+  // entry in the list but no row.
+  const displayTokensKey = displayListItems
+    .map((listItem) => listItem.token)
+    .join(',')
+  const displayTokens = useMemo(
+    () => displayTokensKey.split(',').filter((token) => token !== ''),
+    [displayTokensKey],
+  )
+  const isDisplayed = useAreTokensDisplayed(displayTokens, chainId)
+  const selectAllRows = displayListItems.map((listItem, index) => ({
+    isSelected: !!selectedIds[listItem.id],
+    isSelectable:
+      (listItem.isSelectable ?? !!canSelectItems) && isDisplayed[index],
+  }))
+
   const listBody =
     displayListItems && displayListItems.length > 0 ? (
       <div className="divide-y divide-dotted divide-gray-200 dark:divide-gray-700">
+        {canSelectItems && (
+          <SelectAll
+            rows={selectAllRows}
+            isDisabled={isActionProcessing}
+            onToggle={(positions) =>
+              setSelectedIds((prevIds) => {
+                const newIds = { ...prevIds }
+                positions.forEach((position) => {
+                  const { id } = displayListItems[position]
+                  if (newIds[id]) delete newIds[id]
+                  else newIds[id] = true
+                })
+                return newIds
+              })
+            }
+          />
+        )}
         {displayListItems.map((listItem, index) => (
           <SelectableListItem
             key={`${title}-selectable-list-item-${index}`}

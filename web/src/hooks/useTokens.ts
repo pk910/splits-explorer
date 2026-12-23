@@ -177,6 +177,17 @@ export const useMultiTokenMetadata: (
   )
 }
 
+// For each token, whether a list of balances shows a row for it.
+export const useAreTokensDisplayed = (
+  tokens: string[],
+  chainId: SupportedChainId,
+): boolean[] => {
+  const metadata = useMultiTokenMetadata(tokens, chainId)
+  return tokens.map((token, index) =>
+    shouldDisplayTokenInBalances(token, chainId, metadata[index]),
+  )
+}
+
 export const useShouldDisplayTokenInBalances: (
   token: string,
   chainId: SupportedChainId,

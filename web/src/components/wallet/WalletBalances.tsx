@@ -4,6 +4,7 @@ import { Dictionary, sortBy } from 'lodash'
 
 import List from '~/components/List'
 import { ChildSegment } from '~/components/Segment'
+import SelectAll from '~/components/SelectAll'
 import { SelectableListItem } from '~/components/SelectableList'
 import SplitsAvatar from '~/components/SplitsAvatar'
 import {
@@ -16,6 +17,8 @@ import { MIN_TOKEN_BALANCE } from '~/constants/splits'
 import { useAppSelector } from '~/hooks/redux'
 import { useDisplayName, useDisplayNames } from '~/hooks/useENS'
 import useParseTokens from '~/hooks/useParseTokens'
+import { useAreTokensDisplayed } from '~/hooks/useTokens'
+import { useUpstreamSplitSettings } from '~/hooks/useUpstreamSplitSettings'
 import { useUpstreamBalances } from '~/hooks/utils'
 import { selectWeb3ConnectedAddress } from '~/store/splitsSlice'
 import {
@@ -28,6 +31,7 @@ import {
 import { checkForBalance } from '~/utils/account'
 import { displayPercentage } from '~/utils/display'
 import { addTokenValues, displayUsdTotal } from '~/utils/pricing'
+import { isSplitV2Type } from '~/utils/splits'
 import { cn } from '~/utils/tailwind-utils'
 import { getUpstreamAccounts } from '~/utils/users'
 
@@ -146,6 +150,18 @@ export const WithdrawBalancesAccount = ({
     ({ balance }) => checkForBalance(balance),
   )
 
+  // Whether a split of the second protocol version is paused, and whose it
+  // is, is in the split's own file.
+  const pausableKey = upstreamBalances
+    .filter(({ type }) => isSplitV2Type(type))
+    .map(({ address }) => address)
+    .join(',')
+  const pausable = useMemo(
+    () => pausableKey.split(',').filter((address) => address !== ''),
+    [pausableKey],
+  )
+  const knownSplits = useUpstreamSplitSettings(account.chainId, pausable)
+
   const upstreamAccounts = getUpstreamAccounts(user)
   const upstreamAccountDisplayNames = useDisplayNames(upstreamAccounts)
   const upstreamAccountDisplayNamesDict = upstreamAccounts.reduce(
@@ -208,7 +224,10 @@ export const WithdrawBalancesAccount = ({
             type,
             address,
             direction,
-            paused: owner !== connectedAddress && paused,
+            // A split whose own file has not been read yet may be paused.
+            paused:
+              (owner !== connectedAddress && paused) ||
+              (isSplitV2Type(type) && !knownSplits.has(address)),
             isUpstream: true,
           }
         })
@@ -221,6 +240,57 @@ export const WithdrawBalancesAccount = ({
         return -parseTokenToCurrency(token, amount, account.chainId)
       })
     : allUnsortedBalances
+
+  const rowTokensKey = allBalances.map(({ token }) => token).join(',')
+  const rowTokens = useMemo(
+    () => rowTokensKey.split(',').filter((token) => token !== ''),
+    [rowTokensKey],
+  )
+  const isDisplayed = useAreTokensDisplayed(rowTokens, account.chainId)
+  // What "Select all" sees of the rows. A balance of the account itself
+  // counts by its own tick, also while a tick on the same token waiting in
+  // a split greys its row out.
+  const selectAllRows = allBalances.map((balance, index) =>
+    'isUpstream' in balance
+      ? {
+          isSelected: !!(
+            selectedUpstreamAccountBalances[balance.address]?.tokens[
+              balance.token
+            ] ||
+            selectedUpstreamAccountBalancesV2Push[balance.address]?.tokens[
+              balance.token
+            ] ||
+            selectedUpstreamAccountBalancesV2Pull[balance.address]?.tokens[
+              balance.token
+            ]
+          ),
+          isSelectable: !balance.paused && isDisplayed[index],
+        }
+      : {
+          isSelected: !!(
+            selectedBalances[balance.token] ||
+            selectedWarehouseBalances[balance.token]
+          ),
+          isSelectable: isDisplayed[index],
+        },
+  )
+  const toggleRows = (positions: number[]) =>
+    positions.forEach((position) => {
+      const balance = allBalances[position]
+      if ('isUpstream' in balance)
+        onSelectUpstreamAccountBalance(
+          balance.type,
+          balance.address,
+          balance.token,
+          balance.direction,
+        )
+      else
+        onSelectBalance(
+          user.address,
+          balance.token,
+          balance.type as BalanceType,
+        )
+    })
 
   return (
     <ChildSegment
@@ -248,6 +318,11 @@ export const WithdrawBalancesAccount = ({
           checkForBalance(account.warehouseBalances) ||
           upstreamBalances.length > 0 ? (
             <>
+              <SelectAll
+                rows={selectAllRows}
+                isDisabled={isActionProcessing}
+                onToggle={toggleRows}
+              />
               {allBalances.map((balance, index) => {
                 if ('isUpstream' in balance) {
                   const {

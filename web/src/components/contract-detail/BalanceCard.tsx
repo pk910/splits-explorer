@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 
 import { PaperAirplaneIcon } from '@heroicons/react/20/solid'
 import * as Checkbox from '@radix-ui/react-checkbox'
-import { WalletIcon, SplitIcon, CheckIcon } from 'lucide-react'
+import { WalletIcon, SplitIcon, CheckIcon, MinusIcon } from 'lucide-react'
 import { toast } from 'sonner'
 
 import BalanceFilter from '~/components/BalanceFilter'
@@ -34,6 +34,7 @@ import {
   NO_PRICE,
   unpricedNote,
 } from '~/utils/pricing'
+import { SelectAllState, selectAllOf } from '~/utils/selectAll'
 import { cn } from '~/utils/tailwind-utils'
 import { shouldDisplayTokenInBalances } from '~/utils/tokens'
 
@@ -53,15 +54,45 @@ const BalanceBreakdown = ({
   showTokenAmount = false,
   selectedTokens = [],
   onSelectItem = () => {},
+  selectAll,
 }: {
   balances: BalanceBreakdownItem[]
   isClickable?: boolean
   showTokenAmount?: boolean
   selectedTokens?: string[]
   onSelectItem?: (item: BalanceBreakdownItem) => void
+  // The row that ticks all rows, where the list has rows to tick.
+  selectAll?: { state: SelectAllState; onToggle: () => void }
 }) => {
   return (
     <div className={styles['balance-breakdown']}>
+      {selectAll && (
+        <Checkbox.Root
+          className={styles['balance-breakdown-item']}
+          style={{ cursor: 'pointer' }}
+          checked={
+            selectAll.state === 'all'
+              ? true
+              : selectAll.state === 'some'
+                ? 'indeterminate'
+                : false
+          }
+          onCheckedChange={selectAll.onToggle}
+        >
+          <div className={styles['balance-breakdown-left']}>
+            <span className={styles['balance-breakdown-currency']}>
+              Select all
+            </span>
+          </div>
+          <div className={styles['balance-breakdown-right']}>
+            <div className={styles.checkbox}>
+              <Checkbox.Indicator className={styles['checkbox-indicator']}>
+                {selectAll.state === 'some' ? <MinusIcon /> : <CheckIcon />}
+              </Checkbox.Indicator>
+            </div>
+          </div>
+        </Checkbox.Root>
+      )}
       {balances.length ? (
         balances.map((lineItem) => {
           const { tokenMetadata, amountUSD, tokenAmount } = lineItem
@@ -258,6 +289,17 @@ const BalanceCard = ({
     unpriced: unpricedCount,
   })
 
+  // "Select all" acts on the rows the card shows.
+  const shownTokens: string[] = filteredBalances.map(
+    ({ tokenMetadata }) => tokenMetadata.address,
+  )
+  const { isOffered: isSelectAllOffered, state: selectAllState } = selectAllOf(
+    shownTokens.map((token) => ({
+      isSelected: selectedTokens.includes(token),
+      isSelectable: true,
+    })),
+  )
+
   const depositDisabled = !connectedAddress
   const handleDistribute = () => {
     if (onCTAClick && selectedTokens.length) {
@@ -357,6 +399,21 @@ const BalanceCard = ({
       <BalanceBreakdown
         balances={filteredBalances}
         isClickable={!isEarnings}
+        selectAll={
+          !isEarnings && isSelectAllOffered
+            ? {
+                state: selectAllState,
+                onToggle: () =>
+                  setSelectedTokens(
+                    selectAllState === 'all'
+                      ? selectedTokens.filter(
+                          (token) => !shownTokens.includes(token),
+                        )
+                      : [...new Set([...selectedTokens, ...shownTokens])],
+                  ),
+              }
+            : undefined
+        }
         showTokenAmount
         selectedTokens={selectedTokens}
         onSelectItem={(checkedItem: BalanceBreakdownItem) => {

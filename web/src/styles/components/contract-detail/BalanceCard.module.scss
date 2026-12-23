@@ -71,6 +71,13 @@
           background-color: $green-bg;
         }
       }
+      // The box of "Select all" while only some rows are ticked.
+      &[data-state='indeterminate'] {
+        .checkbox {
+          border: $border-width solid $green;
+          background-color: $green-bg;
+        }
+      }
       .balance-breakdown-left {
         display: flex;
         align-items: center;
