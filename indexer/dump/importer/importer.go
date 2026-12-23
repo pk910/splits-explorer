@@ -569,9 +569,15 @@ func (i *importer) writeShared(ctx context.Context, done []*imported, report *Re
 	entries := make([]status.Chain, 0, len(all))
 
 	for _, item := range all {
+		entries = append(entries, item.entry)
+
+		// Testnets stay out of the feed over all chains.
+		if chain.IsTestnet(item.info.ID) {
+			continue
+		}
+
 		feeds = append(feeds, item.feed)
 		sources[item.info.ID] = item.tokens
-		entries = append(entries, item.entry)
 	}
 
 	var mu sync.Mutex

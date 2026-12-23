@@ -10,6 +10,7 @@ import (
 
 	"github.com/sirupsen/logrus"
 
+	"github.com/pk910/splits-explorer/indexer/chain"
 	"github.com/pk910/splits-explorer/indexer/files"
 	"github.com/pk910/splits-explorer/indexer/ledger"
 	"github.com/pk910/splits-explorer/indexer/splitspb"
@@ -138,7 +139,9 @@ func (p *publisher) report(entry status.Chain, feed *feedView) {
 	p.mu.Lock()
 	p.chains[entry.ID] = entry
 
-	if feed != nil {
+	// The feed over all chains is that of the mainnets: a testnet with
+	// traffic in every block would leave no room for anything else.
+	if feed != nil && !chain.IsTestnet(entry.ID) {
 		p.feeds[entry.ID] = feed
 		p.feedDirty = true
 	}
@@ -288,6 +291,10 @@ func (p *publisher) load(ctx context.Context) error {
 	views := make(map[uint64]*feedView, len(others))
 
 	for _, entry := range others {
+		if chain.IsTestnet(entry.ID) {
+			continue
+		}
+
 		// A cache in front of the store may hold this chain's files from a
 		// time this process indexed it.
 		if err := reconcile(ctx, p.store, entry.ID); err != nil {
@@ -311,7 +318,10 @@ func (p *publisher) load(ctx context.Context) error {
 
 	for _, entry := range others {
 		p.chains[entry.ID] = entry
-		p.feeds[entry.ID] = views[entry.ID]
+
+		if view, ok := views[entry.ID]; ok {
+			p.feeds[entry.ID] = view
+		}
 	}
 
 	p.feedDirty = true

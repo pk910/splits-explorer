@@ -20,6 +20,9 @@ type Info struct {
 	// chain is shut down or Splits published no subgraph
 	// configuration for it.
 	Frozen bool
+	// Testnet chains carry test traffic. They have their own feed like any
+	// chain and stay out of the feed over all chains.
+	Testnet bool
 }
 
 // known lists every chain of the Splits dump, and Hoodi, which the dump
@@ -31,15 +34,15 @@ var known = []Info{
 	{Name: "xdai", ID: 100},
 	{Name: "matic", ID: 137},
 	{Name: "base", ID: 8453},
-	{Name: "holesky", ID: 17000, Frozen: true},
+	{Name: "holesky", ID: 17000, Frozen: true, Testnet: true},
 	{Name: "arbitrum-one", ID: 42161},
 	{Name: "blast", ID: 81457, Frozen: true},
-	{Name: "base-sepolia", ID: 84532},
-	{Name: "hoodi", ID: 560048},
+	{Name: "base-sepolia", ID: 84532, Testnet: true},
+	{Name: "hoodi", ID: 560048, Testnet: true},
 	{Name: "zora", ID: 7777777},
-	{Name: "sepolia", ID: 11155111},
-	{Name: "optimism-sepolia", ID: 11155420, Frozen: true},
-	{Name: "zora-sepolia", ID: 999999999, Frozen: true},
+	{Name: "sepolia", ID: 11155111, Testnet: true},
+	{Name: "optimism-sepolia", ID: 11155420, Frozen: true, Testnet: true},
+	{Name: "zora-sepolia", ID: 999999999, Frozen: true, Testnet: true},
 }
 
 // All returns every known chain, ordered by chain id.
@@ -59,6 +62,18 @@ func ByName(name string) (Info, error) {
 	}
 
 	return Info{}, fmt.Errorf("chain: unknown chain %q", name)
+}
+
+// IsTestnet reports whether the chain with the given id is a testnet. A
+// chain that is not known is none.
+func IsTestnet(id uint64) bool {
+	for _, info := range known {
+		if info.ID == id {
+			return info.Testnet
+		}
+	}
+
+	return false
 }
 
 // ByID returns the chain with the given chain id.

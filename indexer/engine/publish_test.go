@@ -84,8 +84,14 @@ func TestStatusAndFeedOverAllChains(t *testing.T) {
 
 	other := status.Chain{ID: 10, Name: "optimism", Block: 400, BlockTime: 77, CommitTime: 88, Frozen: true}
 
+	// A testnet with the newest line of all: it has its status and its own
+	// feed, and no line in the feed over all chains.
+	seedFeed(t, st, 11155111, addr(0x900), 900)
+
+	testnet := status.Chain{ID: 11155111, Name: "sepolia", Block: 900, BlockTime: 99, CommitTime: 99}
+
 	body, err := status.Encode([]status.Chain{
-		other, {ID: testChainID, Name: "base", Block: 50, BlockTime: 1, CommitTime: 2},
+		other, {ID: testChainID, Name: "base", Block: 50, BlockTime: 1, CommitTime: 2}, testnet,
 	})
 	require.NoError(t, err)
 
@@ -110,9 +116,11 @@ func TestStatusAndFeedOverAllChains(t *testing.T) {
 			Frozen: true,
 		},
 		{ID: testChainID, Name: "base", Block: 200, BlockTime: blockTime(200), CommitTime: fixedUnix},
+		testnet,
 	}, readStatus(t, st))
+	require.Len(t, readFeed(t, st, files.FeedKey(11155111)).GetLines(), 1)
 
-	// The lines of all three chains, the newest first.
+	// The lines of the three mainnets, the newest first.
 	global := readFeed(t, st, files.GlobalFeedKey)
 	assert.Zero(t, global.GetChunks())
 

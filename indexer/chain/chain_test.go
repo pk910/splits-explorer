@@ -43,3 +43,18 @@ func TestKnownChains(t *testing.T) {
 	_, err = ByID(2)
 	require.Error(t, err)
 }
+
+func TestIsTestnet(t *testing.T) {
+	testnets := make([]string, 0, 6)
+
+	for _, info := range All() {
+		if info.Testnet {
+			testnets = append(testnets, info.Name)
+		}
+
+		assert.Equal(t, info.Testnet, IsTestnet(info.ID), info.Name)
+	}
+
+	assert.Equal(t, []string{"holesky", "base-sepolia", "hoodi", "sepolia", "optimism-sepolia", "zora-sepolia"}, testnets)
+	assert.False(t, IsTestnet(424242), "a chain that is not known")
+}

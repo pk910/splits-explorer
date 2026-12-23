@@ -25,7 +25,7 @@ numbers without padding.
 | Key | Kind | Message | Changes | Cache |
 |---|---|---|---|---|
 | `v1/status` | | JSON, section 8 | after a commit, at most every 10 s | 10 s |
-| `v1/feed` | 8 | `Feed` | at most every 30 s | 30 s |
+| `v1/feed` | 8 | `Feed` | on events of contracts on mainnets, at most every 30 s | 30 s |
 | `v1/{chain}/feed` | 8 | `Feed` | on events of contracts | 30 s |
 | `v1/{chain}/feed/{n}` | 9 | `FeedChunk` | until it is full | 30 s, then never-changing |
 | `v1/{chain}/a/{addr}` | 1 | `Head` | on every event of the address | 30 s |
@@ -269,8 +269,11 @@ When the feed holds more than 100 lines, the oldest are moved to the open chunk 
 50 remain. Chunks fill and are numbered like those of an address's log; `chunks` is
 their number.
 
-`v1/feed` holds the newest 50 lines of all chains, each with its chain id, ordered by
-time, then chain id. It has no chunks.
+`v1/feed` holds the newest 50 lines of all mainnet chains, each with its chain id,
+ordered by time, then chain id. It has no chunks. Testnets (Sepolia, Base Sepolia,
+Hoodi, Holesky, Optimism Sepolia, Zora Sepolia) are not in it: a testnet with events in
+every block would leave no room for the rest. Their lines are in their own
+`v1/{chain}/feed`, which a client reads when it is asked for testnets.
 
 ## 6. Size limits
 
