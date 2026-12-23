@@ -10,6 +10,7 @@ import Message from '~/components/Message'
 import Modal from '~/components/Modal'
 import RelatedAccountsTable from '~/components/RelatedAccountsTable'
 import SplitsToggle from '~/components/SplitsToggle'
+import TokenCheck from '~/components/account-detail/TokenCheck'
 import BalanceCard from '~/components/contract-detail/BalanceCard'
 import ContractDetailHeader from '~/components/contract-detail/ContractDetailHeader'
 import MutabilityInfo from '~/components/contract-detail/MutabilityInfo'
@@ -244,6 +245,9 @@ const SplitDetailView = ({
                           : undefined
                       }
                     />
+                    <div className="mt-4">
+                      <TokenCheck account={split} />
+                    </div>
                     <div className={styles['contract-action-left-info']}>
                       <MutabilityInfo split={split} />
                     </div>

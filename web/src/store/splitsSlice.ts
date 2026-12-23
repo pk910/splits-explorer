@@ -1023,6 +1023,25 @@ export const splitsSlice = createSlice({
       if (!isSplit(split) || !split.isPartial) return
       Object.assign(split, settings)
     },
+    // Balances of a contract that were found after its page was loaded,
+    // in tokens the page did not ask about.
+    addFoundBalances: (
+      state,
+      action: PayloadAction<{
+        chainId: SupportedChainId
+        address: string
+        balances: IBalance
+      }>,
+    ) => {
+      const { chainId, address, balances } = action.payload
+      const account = state.accounts.accountsByAddress[chainId]?.[address]
+      if (!account || account.type === 'user') return
+      Object.entries(balances).forEach(([token, amount]) => {
+        account.balances[token] = amount
+      })
+      if (account.type === 'waterfall' && balances[account.token] !== undefined)
+        updateWaterfallTrancheBalances(account)
+    },
     // Note: This should not be used for swapper or PTW, they have custom async thunks
     receiveAccountFunds: (
       state,

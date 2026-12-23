@@ -3,6 +3,7 @@ import React from 'react'
 import RelatedAccountsTable from '~/components/RelatedAccountsTable'
 import AccountHeader from '~/components/account-detail/AccountHeader'
 import SplitRecipients from '~/components/account-detail/SplitRecipients'
+import TokenCheck from '~/components/account-detail/TokenCheck'
 import { VestingEarnings } from '~/components/account-detail/account-earnings/VestingEarnings'
 import AccountHistory from '~/components/account-detail/account-history/AccountHistory'
 import TwoColumnLayout from '~/components/page-layouts/TwoColumnLayout'
@@ -30,6 +31,7 @@ const VestingModuleDetail = ({
       leftColumn={
         <>
           <VestingEarnings vestingModule={vestingModule} />
+          <TokenCheck account={vestingModule} />
           <AccountHistory account={account} />
         </>
       }
