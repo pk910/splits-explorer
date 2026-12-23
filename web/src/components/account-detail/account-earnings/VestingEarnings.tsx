@@ -92,6 +92,8 @@ export const VestingEarnings = ({
           <SelectableList
             title={'Pending'}
             controls={<AddMissingTokens account={vestingModule} />}
+            isFiltered
+            isWide
             tooltip={'These streams have not yet started vesting'}
             count={displayUsdTotal(totalPendingSummary)}
             listItems={Object.keys(pendingEarnings).map((token) => {

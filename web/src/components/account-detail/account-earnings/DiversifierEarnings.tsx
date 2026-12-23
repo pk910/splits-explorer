@@ -231,6 +231,7 @@ const DiversifierBalances = ({
         title={'Balances'}
         tooltip={tooltipText}
         controls={<AddMissingTokens account={passThroughWallet} />}
+        isFiltered
         count={displayUsdTotal(totalBalancesSummary)}
         listItems={Object.keys(passThroughWallet.balanceQuoteAmounts).map(
           (inputToken) => {

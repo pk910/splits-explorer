@@ -47,7 +47,6 @@ const WaterfallEarnings = ({
   const { parseTokensToCurrency } = useParseTokens()
   const { funded: totalWaterfallFunding } = getWaterfallTotals(waterfallModule)
 
-
   if (render)
     return render(waterfallModule.distributions, waterfallModule.balances)
 
@@ -117,7 +116,6 @@ const WaterfallBalances = ({
           ? 'the residual tranche'
           : `tranche ${recoverTrancheIndex + 1}`
         : shortenAddress(waterfallModule.nonWaterfallRecipient)
-
 
   const trancheAccounts = waterfallModule.tranches.map((tranche) => {
     return { address: tranche.recipient, chainId: waterfallModule.chainId }
@@ -377,6 +375,7 @@ const WaterfallBalances = ({
     <SelectableList
       title={'Balance'}
       controls={<AddMissingTokens account={waterfallModule} />}
+      isFiltered
       tooltip={'These funds are waiting to be distributed'}
       count={displayUsdTotal(
         parseTokensToCurrency.summary(

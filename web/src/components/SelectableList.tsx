@@ -43,6 +43,7 @@ const SelectableList = ({
   sortByUsd = true,
   chainId,
   isFiltered = false,
+  isWide = false,
   controls,
 }: {
   title: string
@@ -70,6 +71,9 @@ const SelectableList = ({
   // The list follows the filter of the balances and offers it beside its
   // action.
   isFiltered?: boolean
+  // The card is wide enough for the filter and the controls to stand in
+  // the row of the title, beside the action.
+  isWide?: boolean
   // Shown beside the action, before it.
   controls?: JSX.Element
 }): JSX.Element => {
@@ -148,6 +152,20 @@ const SelectableList = ({
       (listItem.isSelectable ?? !!canSelectItems) && isDisplayed[index],
   }))
 
+  // Nothing that is not shown is acted on: a tick on a row that a change
+  // of the filter hides is dropped.
+  const shownIdsKey = displayListItems.map((listItem) => listItem.id).join(',')
+  useEffect(() => {
+    const shownIds = new Set(shownIdsKey.split(','))
+    setSelectedIds((prevIds) => {
+      const hidden = Object.keys(prevIds).filter((id) => !shownIds.has(id))
+      if (hidden.length === 0) return prevIds
+      const newIds = { ...prevIds }
+      hidden.forEach((id) => delete newIds[id])
+      return newIds
+    })
+  }, [shownIdsKey])
+
   const listBody =
     displayListItems && displayListItems.length > 0 ? (
       <div className="divide-y divide-dotted divide-gray-200 dark:divide-gray-700">
@@ -206,6 +224,11 @@ const SelectableList = ({
       <></>
     )
 
+  // Whether the controls stand in the row of the title.
+  const hasTitleControls = isWide
+    ? !!controls || isFiltered
+    : !isFiltered && !!controls
+
   return (
     <ChildSegment
       title={title}
@@ -213,9 +236,10 @@ const SelectableList = ({
       showTooltipOnContentHover={showTooltipOnContentHover}
       count={count}
       titleButton={
-        isActionable || (controls && !isFiltered) ? (
+        isActionable || hasTitleControls ? (
           <div className="flex items-center gap-1">
-            {!isFiltered && controls}
+            {hasTitleControls && controls}
+            {hasTitleControls && isFiltered && <BalanceFilter />}
             {isActionable && (
               <SelectableListSubmit
                 canSelectItems={!!canSelectItems}
@@ -231,10 +255,10 @@ const SelectableList = ({
       }
       body={
         <>
-          {/* With the filter there are two controls, more than the row of
-              the title holds in a narrow card: they get a row of their
+          {/* The filter and another control are more than the row of the
+              title holds in a narrow card: there they get a row of their
               own above the list. */}
-          {isFiltered && (
+          {isFiltered && !isWide && (
             <div className="mb-1 flex items-center justify-end gap-1 text-gray-500">
               {controls}
               <BalanceFilter />

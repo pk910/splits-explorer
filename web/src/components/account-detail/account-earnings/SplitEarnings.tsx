@@ -371,6 +371,7 @@ const SplitBalances = ({ account }: { account: IAccount }): JSX.Element => {
         title={'Balances'}
         tooltip={'Anyone can distribute these balances'}
         controls={<AddMissingTokens account={displaySplit} />}
+        isFiltered
         count={displayUsdTotal(totalBalancesSummary)}
         listItems={Object.keys(displaySplit.balances)
           .map((token) => {

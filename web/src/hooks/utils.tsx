@@ -9,7 +9,6 @@ import {
   mergeWith,
   sum,
 } from 'lodash'
-import useLocalStorage from 'react-use/lib/useLocalStorage'
 import { toast } from 'sonner'
 import { UserRejectedRequestError } from 'viem'
 import { useSwitchChain } from 'wagmi'
@@ -616,20 +615,60 @@ export function useWatchedEarnings(): {
 export const BALANCE_FILTER_ZERO = 'balance-zero'
 export const BALANCE_FILTER_UNPRICED = 'balance-unpriced'
 
+// The choice has one home for the whole page, so that every list follows
+// a change at once: it is kept here, written to the browser's storage, and
+// read from there once.
+const BALANCE_FILTERS_KEY = 'splits.balanceFilters'
+const NO_FILTERS: string[] = []
+let balanceFilters: string[] | undefined
+const balanceFilterListeners = new Set<() => void>()
+
+const readBalanceFilters = (): string[] => {
+  if (balanceFilters) return balanceFilters
+  try {
+    const stored = JSON.parse(
+      window.localStorage.getItem(BALANCE_FILTERS_KEY) ?? '[]',
+    )
+    balanceFilters = Array.isArray(stored) ? stored.map(String) : NO_FILTERS
+  } catch {
+    balanceFilters = NO_FILTERS
+  }
+  return balanceFilters
+}
+
+const writeBalanceFilters = (filters: string[]): void => {
+  balanceFilters = filters
+  try {
+    window.localStorage.setItem(BALANCE_FILTERS_KEY, JSON.stringify(filters))
+  } catch {
+    // The choice then lasts for this visit.
+  }
+  balanceFilterListeners.forEach((listener) => listener())
+}
+
+const subscribeBalanceFilters = (listener: () => void): (() => void) => {
+  balanceFilterListeners.add(listener)
+  return () => {
+    balanceFilterListeners.delete(listener)
+  }
+}
+
 export function useBalanceFilters(): {
   selected: string[]
   setSelected: (filters: string[]) => void
   showZero: boolean
   showUnpriced: boolean
 } {
-  const [stored, setSelected] = useLocalStorage<string[]>(
-    'splits.balanceFilters',
-    [],
-  )
-  const selected = useMemo(() => stored ?? [], [stored])
+  // The stored choice is read once the page is in the browser.
+  const [selected, setShown] = useState<string[]>(NO_FILTERS)
+  useEffect(() => {
+    const follow = () => setShown(readBalanceFilters())
+    follow()
+    return subscribeBalanceFilters(follow)
+  }, [])
   return {
     selected,
-    setSelected,
+    setSelected: writeBalanceFilters,
     showZero: selected.includes(BALANCE_FILTER_ZERO),
     showUnpriced: selected.includes(BALANCE_FILTER_UNPRICED),
   }

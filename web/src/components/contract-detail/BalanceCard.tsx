@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 
 import { PaperAirplaneIcon } from '@heroicons/react/20/solid'
 import * as Checkbox from '@radix-ui/react-checkbox'
@@ -299,6 +299,19 @@ const BalanceCard = ({
       isSelectable: true,
     })),
   )
+
+  // A tick on a row that a change of the filter hides is dropped: nothing
+  // that is not shown is distributed. Not while the prices are loading,
+  // when no row shows yet.
+  const hiddenSelection = pricesLoading
+    ? ''
+    : selectedTokens.filter((token) => !shownTokens.includes(token)).join(',')
+  useEffect(() => {
+    if (hiddenSelection === '') return
+    const hidden = hiddenSelection.split(',')
+    setSelectedTokens(selectedTokens.filter((token) => !hidden.includes(token)))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hiddenSelection])
 
   const depositDisabled = !connectedAddress
   const handleDistribute = () => {

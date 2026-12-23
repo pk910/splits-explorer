@@ -188,6 +188,7 @@ const SwapperBalances = ({ address, chainId }: IAccount): JSX.Element => {
         title={'Balances'}
         tooltip={tooltipText}
         controls={<AddMissingTokens account={swapper} />}
+        isFiltered
         count={displayUsdTotal(totalBalancesSummary)}
         listItems={Object.keys(swapper.balanceQuoteAmounts)
           .concat(unsupportedTokens)
