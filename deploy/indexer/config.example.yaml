@@ -103,7 +103,7 @@ hints:
   # of rpcEnvFile: nothing a visitor triggers uses your keys. Mainnets only;
   # a chain without an entry takes no reports. An endpoint must answer
   # eth_call at the finalized block; one that fails is passed over for the
-  # next, and a report no endpoint could check is let go, not refused. A report costs up to four
+  # next, and a report no endpoint could check is let go, not refused. A report costs up to five
   # reads, all chains together stay at readsPerSecond.
   readsPerSecond: 2
   endpoints:
