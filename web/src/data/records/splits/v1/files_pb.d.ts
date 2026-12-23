@@ -1761,6 +1761,84 @@ export declare type FeedChunk = Message<'splits.v1.FeedChunk'> & {
 export declare const FeedChunkSchema: GenMessage<FeedChunk>
 
 /**
+ * Price is the price of one token in US dollars.
+ *
+ * @generated from message splits.v1.Price
+ */
+export declare type Price = Message<'splits.v1.Price'> & {
+  /**
+   * Address of the token; 20 zero bytes for the native token of the chain.
+   *
+   * @generated from field: bytes token = 1;
+   */
+  token: Uint8Array
+
+  /**
+   * Price of one whole token (10^decimals of its smallest unit), above zero.
+   *
+   * @generated from field: double usd = 2;
+   */
+  usd: number
+
+  /**
+   * Seconds between the time the price was read and the time of the file;
+   * zero for a price read in the file's own round.
+   *
+   * @generated from field: uint32 age = 3;
+   */
+  age: number
+
+  /**
+   * @generated from field: splits.v1.PriceSource source = 4;
+   */
+  source: PriceSource
+}
+
+/**
+ * Describes the message splits.v1.Price.
+ * Use `create(PriceSchema)` to create a new message.
+ */
+export declare const PriceSchema: GenMessage<Price>
+
+/**
+ * Prices is v1/{chain}/prices and v1/{chain}/prices/{n}: the tokens of a
+ * chain that have a price. A token that is not listed has none.
+ *
+ * With page_bits zero, v1/{chain}/prices lists every price. Otherwise it
+ * lists none and the prices are in 2^page_bits pages: the price of a token
+ * is in v1/{chain}/prices/{n}, n being the first page_bits bits of its
+ * address read as a number. A page has page_bits zero.
+ *
+ * @generated from message splits.v1.Prices
+ */
+export declare type Prices = Message<'splits.v1.Prices'> & {
+  /**
+   * Unix seconds of the round of requests the file was written after.
+   *
+   * @generated from field: uint64 time = 1;
+   */
+  time: bigint
+
+  /**
+   * @generated from field: uint32 page_bits = 2;
+   */
+  pageBits: number
+
+  /**
+   * Ordered by token address, byte by byte.
+   *
+   * @generated from field: repeated splits.v1.Price prices = 3;
+   */
+  prices: Price[]
+}
+
+/**
+ * Describes the message splits.v1.Prices.
+ * Use `create(PricesSchema)` to create a new message.
+ */
+export declare const PricesSchema: GenMessage<Prices>
+
+/**
  * @generated from enum splits.v1.AccountType
  */
 export enum AccountType {
@@ -2427,3 +2505,34 @@ export enum Variant {
  * Describes the enum splits.v1.Variant.
  */
 export declare const VariantSchema: GenEnum<Variant>
+
+/**
+ * PriceSource is the service a price was read from.
+ *
+ * @generated from enum splits.v1.PriceSource
+ */
+export enum PriceSource {
+  /**
+   * @generated from enum value: PRICE_SOURCE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * coins.llama.fi
+   *
+   * @generated from enum value: PRICE_SOURCE_DEFILLAMA = 1;
+   */
+  DEFILLAMA = 1,
+
+  /**
+   * api.coingecko.com
+   *
+   * @generated from enum value: PRICE_SOURCE_COINGECKO = 2;
+   */
+  COINGECKO = 2,
+}
+
+/**
+ * Describes the enum splits.v1.PriceSource.
+ */
+export declare const PriceSourceSchema: GenEnum<PriceSource>

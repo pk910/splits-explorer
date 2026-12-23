@@ -18,6 +18,7 @@ import {
   FeedSchema,
   HeadSchema,
   MembersPageSchema,
+  PricesSchema,
   RelationsChunkSchema,
   TotalsPageSchema,
 } from '~/data/records/splits/v1/files_pb'
@@ -35,6 +36,7 @@ export const KIND = {
   totalsPage: { id: 7, schema: TotalsPageSchema },
   feed: { id: 8, schema: FeedSchema },
   feedChunk: { id: 9, schema: FeedChunkSchema },
+  prices: { id: 11, schema: PricesSchema },
 } as const
 
 export type Kind<S extends DescMessage = DescMessage> = {
@@ -68,6 +70,8 @@ export const keys = {
     `${address(chainId, addr)}/r/${n}`,
   totalsPage: (chainId: number, addr: string, n: number) =>
     `${address(chainId, addr)}/t/${n}`,
+  prices: (chainId: number) => `${chainId}/prices`,
+  pricesPage: (chainId: number, n: number) => `${chainId}/prices/${n}`,
 }
 
 export class FileError extends Error {
@@ -260,15 +264,17 @@ export type ReadOptions = {
   immutable?: boolean
   // Do not reuse a copy read earlier.
   fresh?: boolean
+  // How long a copy is reused, for a file that changes at its own pace.
+  ttl?: number
 }
 
 // Reads the file at `key`. Resolves to undefined if there is no such file.
 export const readFile = <S extends DescMessage>(
   key: string,
   kind: Kind<S>,
-  { immutable = false, fresh = false }: ReadOptions = {},
+  { immutable = false, fresh = false, ttl = CHANGING_TTL_MS }: ReadOptions = {},
 ): Promise<MessageShape<S> | undefined> =>
-  cached(key, immutable ? Infinity : CHANGING_TTL_MS, fresh, async () => {
+  cached(key, immutable ? Infinity : ttl, fresh, async () => {
     const bytes = await fetcher(key)
     return bytes === null ? undefined : decodeFile(bytes, kind)
   })
