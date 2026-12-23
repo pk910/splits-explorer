@@ -68,9 +68,13 @@ type Service struct {
 type counters struct {
 	defiLlamaRequests, defiLlamaFailures     atomic.Uint64
 	dexScreenerRequests, dexScreenerFailures atomic.Uint64
-	coinGeckoRequests, coinGeckoFailures     atomic.Uint64
-	promoted, demoted                        atomic.Uint64
-	filesWritten                             atomic.Uint64
+	// Why DexScreener had no price for a token it was asked about: it
+	// knows no pool, the pool holds too little, or the pool trades against
+	// a token without a price.
+	noPool, smallPool, unpricedQuote     atomic.Uint64
+	coinGeckoRequests, coinGeckoFailures atomic.Uint64
+	promoted, demoted                    atomic.Uint64
+	filesWritten                         atomic.Uint64
 }
 
 // New returns the price loop for those of the chains that can have prices.
@@ -352,6 +356,13 @@ func (s *Service) askDexScreener(ctx context.Context, batch []token) error {
 		pool, ok := found[t]
 		accepted := false
 
+		switch {
+		case !ok:
+			s.counted.noPool.Add(1)
+		case pool.liquidity < s.cfg.DexScreenerMinLiquidity:
+			s.counted.smallPool.Add(1)
+		}
+
 		if ok && pool.liquidity >= s.cfg.DexScreenerMinLiquidity {
 			quote, known := s.state[t.chain][pool.quote]
 
@@ -365,6 +376,9 @@ func (s *Service) askDexScreener(ctx context.Context, batch []token) error {
 			}
 
 			accepted = quote.GetPriced() && quote.GetSource() != splitspb.PriceSource_PRICE_SOURCE_DEXSCREENER
+			if !accepted {
+				s.counted.unpricedQuote.Add(1)
+			}
 		}
 
 		entry.AskedDexscreener = at
@@ -866,6 +880,10 @@ type Stats struct {
 	DefiLlamaRequests, DefiLlamaFailures     uint64
 	DexScreenerRequests, DexScreenerFailures uint64
 	CoinGeckoRequests, CoinGeckoFailures     uint64
+	// Answers of DexScreener that gave no price: it knows no pool of the
+	// token, the pool holds less than asked for, or the pool trades
+	// against a token without a price.
+	NoPool, SmallPool, UnpricedQuote uint64
 	// Promoted and Demoted count the tokens that got a price and those
 	// that lost theirs.
 	Promoted, Demoted uint64
@@ -896,6 +914,9 @@ func (s *Service) Stats() Stats {
 		DexScreenerFailures: s.counted.dexScreenerFailures.Load(),
 		CoinGeckoRequests:   s.counted.coinGeckoRequests.Load(),
 		CoinGeckoFailures:   s.counted.coinGeckoFailures.Load(),
+		NoPool:              s.counted.noPool.Load(),
+		SmallPool:           s.counted.smallPool.Load(),
+		UnpricedQuote:       s.counted.unpricedQuote.Load(),
 		Promoted:            s.counted.promoted.Load(),
 		Demoted:             s.counted.demoted.Load(),
 		FilesWritten:        s.counted.filesWritten.Load(),
