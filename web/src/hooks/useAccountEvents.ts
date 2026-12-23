@@ -3,13 +3,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { SupportedChainId } from '~/constants/chains'
 import { loadAccountView, loadFeed, loadLineDetail } from '~/data'
 import { summaryNeedsDetail } from '~/data/events'
-import { MergedPager } from '~/data/merge'
+import { ContinuedPager, MergedPager, RowPager } from '~/data/merge'
 import { PagedSource } from '~/data/paging'
 import { ActivityLine, FeedLine } from '~/data/types'
 import { useAppSelector } from '~/hooks/redux'
 import { useActivityTail } from '~/hooks/useActivityTail'
 import { selectWeb3ConnectedChain } from '~/store/splitsSlice'
 import { IAccount, IAccountEvent, IAccountType } from '~/types'
+import { getAllChainIds } from '~/utils'
 import { captureException } from '~/utils/errors'
 
 const PAGE_SIZE = 40
@@ -19,7 +20,7 @@ export type AccountEventFilters = {
   // contracts.
   accountFilters?: IAccount[]
   // The chains to show. For the activity of all contracts, none means the
-  // newest activity over all chains.
+  // chains that are not testnets.
   chainIdFilters?: SupportedChainId[]
   // For the activity of all contracts: only contracts of these types.
   accountTypeFilters?: IAccountType['type'][]
@@ -40,13 +41,45 @@ const only = <T>(
   loadPage: async (n) => (await source.loadPage(n)).filter(keep),
 })
 
-// The lists the filters ask for: the activity of each address on each of
-// its chains, or the feed of each chain, or the feed over all chains.
-const sourcesOf = async ({
+const sameLine = (line: ActivityLine): string =>
+  `${line.event.chainId}-${line.event.transaction}-${line.event.logIndex}-${line.event.type}`
+
+// The activity of all contracts on the chains that are not testnets. The
+// newest lines come from the store's feed over all chains, which is one
+// file; lines of other chains in it are left out. When they are used up,
+// the list goes on with the feeds of the chains themselves, from where
+// the first file ends.
+const mainnetFeed = async (
+  wanted: (line: FeedLine) => boolean,
+): Promise<RowPager<ActivityLine>> => {
+  const chains = getAllChainIds(false)
+  const newest = (await loadFeed()).first.filter(
+    (line) => chains.includes(line.event.chainId) && wanted(line),
+  )
+  return new ContinuedPager<ActivityLine>(newest, async () => {
+    const last = newest.at(-1)
+    const shown = new Set(newest.map(sameLine))
+    const isOlder = (line: ActivityLine): boolean =>
+      !last ||
+      line.event.timestamp < last.event.timestamp ||
+      (line.event.timestamp === last.event.timestamp &&
+        !shown.has(sameLine(line)))
+    const feeds = await Promise.all(chains.map((chainId) => loadFeed(chainId)))
+    return new MergedPager<ActivityLine>(
+      feeds.map((feed) => only(feed, (line) => wanted(line) && isOlder(line))),
+      newerFirst,
+    )
+  })
+}
+
+// The list the filters ask for: the activity of each address on each of
+// its chains, or the feed of each chain, or the activity of all contracts
+// on the chains that are not testnets.
+const pagerOf = async ({
   accountFilters = [],
   chainIdFilters = [],
   accountTypeFilters = [],
-}: AccountEventFilters): Promise<PagedSource<ActivityLine>[]> => {
+}: AccountEventFilters): Promise<RowPager<ActivityLine>> => {
   if (accountFilters.length > 0) {
     const views = await Promise.all(
       accountFilters
@@ -56,18 +89,25 @@ const sourcesOf = async ({
         )
         .map(({ chainId, address }) => loadAccountView(chainId, address)),
     )
-    return views.flatMap((view) => (view ? [view.activity] : []))
+    return new MergedPager(
+      views.flatMap((view) => (view ? [view.activity] : [])),
+      newerFirst,
+    )
   }
 
-  const feeds: PagedSource<FeedLine>[] =
-    chainIdFilters.length === 0
-      ? [await loadFeed()]
-      : await Promise.all(chainIdFilters.map((chainId) => loadFeed(chainId)))
-  return accountTypeFilters.length === 0
-    ? feeds
-    : feeds.map((feed) =>
-        only(feed, (line) => accountTypeFilters.includes(line.contractType)),
-      )
+  const wanted = (line: FeedLine): boolean =>
+    accountTypeFilters.length === 0 ||
+    accountTypeFilters.includes(line.contractType)
+  if (chainIdFilters.length === 0) return mainnetFeed(wanted)
+  const feeds = await Promise.all(
+    chainIdFilters.map((chainId) => loadFeed(chainId)),
+  )
+  return new MergedPager<ActivityLine>(
+    accountTypeFilters.length === 0
+      ? feeds
+      : feeds.map((feed) => only(feed, wanted)),
+    newerFirst,
+  )
 }
 
 // The line an event of a feed came from.
@@ -110,16 +150,14 @@ const useAccountEvents = (
   // The filters of a feed do not change: a feed with other filters is
   // another component.
   const initialFilters = useRef(filters)
-  const merged = useRef<Promise<MergedPager<ActivityLine>>>()
+  const merged = useRef<Promise<RowPager<ActivityLine>>>()
   const pending = useRef<Promise<IAccountEvent[] | undefined>>()
 
   const fetchNextPage = useCallback(() => {
     if (skip) return Promise.resolve(undefined)
     if (pending.current) return pending.current
 
-    merged.current ??= sourcesOf(initialFilters.current).then(
-      (sources) => new MergedPager(sources, newerFirst),
-    )
+    merged.current ??= pagerOf(initialFilters.current)
     pending.current = merged.current
       .then((pager) => pager.next(pageSize))
       .then((page) => {

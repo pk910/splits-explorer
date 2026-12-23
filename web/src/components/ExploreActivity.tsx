@@ -12,7 +12,9 @@ import {
 import SplitsAvatar from '~/components/SplitsAvatar'
 import { FeedItem } from '~/components/wallet/ActivityFeed'
 import { ADDRESS_ZERO } from '~/constants/addresses'
+import { useAppSelector } from '~/hooks/redux'
 import { useAllChainIds } from '~/hooks/utils'
+import { selectTestnetMode } from '~/store/settingsSlice'
 import { IAccountType } from '~/types'
 import { customStringify } from '~/utils'
 
@@ -63,13 +65,13 @@ const typeFilters: AccountEventsFilter[] = CONTRACT_TYPES.map(
   }),
 )
 
-// "Recent activity": the newest events of all contracts, newest first.
-// Without a chain filter it is the data store's feed over all chains, which
-// holds the newest lines only; with chains selected it is the feeds of
-// those chains, which continue as the visitor scrolls. A contract type
-// filter shows the lines of that type among them.
+// "Recent activity": the newest events of all contracts, newest first, on
+// the chains that are not testnets; in testnet mode, on the testnets. The
+// chain filter offers the chains of the mode and narrows the list to the
+// chosen ones; a contract type filter shows the lines of that type.
 const ExploreActivity = (): JSX.Element => {
   const chainIds = useAllChainIds()
+  const testnetMode = useAppSelector(selectTestnetMode)
   const allFilters = useMemo(
     () => [...typeFilters, ...chainIds.map(getChainFilter)],
     [chainIds],
@@ -99,11 +101,13 @@ const ExploreActivity = (): JSX.Element => {
     return {
       // No account filters: the feed over all contracts.
       accountFilters: [],
-      chainIdFilters: chains,
+      // In testnet mode the chains are the testnets, and with none chosen
+      // the list is the activity of all of them.
+      chainIdFilters: chains.length === 0 && testnetMode ? chainIds : chains,
       accountTypeFilters: types,
       pageSize: PAGE_SIZE,
     }
-  }, [allFilters, storedFilters])
+  }, [allFilters, chainIds, storedFilters, testnetMode])
 
   return (
     <div className="flex flex-col gap-6">

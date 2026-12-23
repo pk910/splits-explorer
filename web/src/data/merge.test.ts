@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { MergedPager } from '~/data/merge'
+import { ContinuedPager, MergedPager } from '~/data/merge'
 import { PagedSource } from '~/data/paging'
 
 const list = (
@@ -43,4 +43,23 @@ test('lists are merged newest first and files are read only when needed', async 
   assert.deepEqual(rest.rows, [30, 10])
   assert.equal(rest.hasMore, false)
   assert.deepEqual(requested, ['a1', 'a0'])
+})
+
+test('older rows are asked for when the rows at hand are used up', async () => {
+  const requested: string[] = []
+  let asked = 0
+  const list_ = new ContinuedPager([90, 80, 70], async () => {
+    asked++
+    return new MergedPager(
+      [list([60, 50], [[40]], requested, 'a')],
+      (a, b) => b - a,
+    )
+  })
+  assert.deepEqual(await list_.next(2), { rows: [90, 80], hasMore: true })
+  assert.equal(asked, 0)
+  // The last row at hand and the first older ones.
+  assert.deepEqual((await list_.next(2)).rows, [70, 60])
+  assert.deepEqual((await list_.next(5)).rows, [50, 40])
+  assert.deepEqual(await list_.next(5), { rows: [], hasMore: false })
+  assert.deepEqual([asked, requested], [1, ['a0']])
 })
