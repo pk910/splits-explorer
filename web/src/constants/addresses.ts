@@ -23,11 +23,9 @@ export const WAREHOUSE_NATIVE_TOKEN =
 // well: a contract there returns the caller's balance of the currency and
 // calls itself by the currency's symbol. It is not a token of its own.
 const LEGACY_NATIVE_TOKENS: { [chainId: number]: string[] } = {
-  // The chains built on the OP stack.
+  // Optimism and Zora. Base has no contract at this address.
   10: ['0xDeadDeAddeAddEAddeadDEaDDEAdDeaDDeAD0000'],
-  8453: ['0xDeadDeAddeAddEAddeadDEaDDEAdDeaDDeAD0000'],
   7777777: ['0xDeadDeAddeAddEAddeadDEaDDEAdDeaDDeAD0000'],
-  84532: ['0xDeadDeAddeAddEAddeadDEaDDEAdDeaDDeAD0000'],
   // Polygon.
   137: ['0x0000000000000000000000000000000000001010'],
 }
