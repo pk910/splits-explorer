@@ -43,6 +43,7 @@ import {
 
 import type { RootState } from '~/store/store'
 import type {
+  DistributeDirection,
   IAccount,
   IAccountEvent,
   IAccountType,
@@ -1004,6 +1005,23 @@ export const splitsSlice = createSlice({
       if (!split) return
       split.controller = controller
       split.newPotentialController = ADDRESS_ZERO
+    },
+    // What the file of a split says about a split that is known only as
+    // the source of somebody's share.
+    setUpstreamSplitSettings: (
+      state,
+      action: PayloadAction<{
+        chainId: SupportedChainId
+        address: string
+        distributionsPaused: boolean
+        controller: IAddress
+        distributeDirection: DistributeDirection
+      }>,
+    ) => {
+      const { chainId, address, ...settings } = action.payload
+      const split = state.accounts.accountsByAddress[chainId]?.[address]
+      if (!isSplit(split) || !split.isPartial) return
+      Object.assign(split, settings)
     },
     // Note: This should not be used for swapper or PTW, they have custom async thunks
     receiveAccountFunds: (

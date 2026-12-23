@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react'
+import React, { useCallback, useMemo, useState } from 'react'
 
 import { compact, entries, keyBy, map, sortBy, uniq, zipObject } from 'lodash'
 import { Check } from 'lucide-react'
@@ -18,6 +18,7 @@ import { useAppSelector } from '~/hooks/redux'
 import { useDisplayName, useDisplayNames } from '~/hooks/useENS'
 import useParseTokens from '~/hooks/useParseTokens'
 import { useMultiTokenMetadata, useTokenMetadata } from '~/hooks/useTokens'
+import { useUpstreamSplitSettings } from '~/hooks/useUpstreamSplitSettings'
 import { useWithdrawBalances } from '~/hooks/useWithdrawBalances'
 import {
   useDashboardAccounts,
@@ -38,10 +39,11 @@ import {
   IUser,
   UserBalance,
 } from '~/types'
-import { parseChainId } from '~/utils'
+import { customStringify, parseChainId } from '~/utils'
 import { checkForBalance } from '~/utils/account'
 import { displayBigNumber } from '~/utils/display'
 import { displayUsdTotal, unpricedNote } from '~/utils/pricing'
+import { isSplitV2Type } from '~/utils/splits'
 import { cn } from '~/utils/tailwind-utils'
 import { shouldDisplayTokenInBalances } from '~/utils/tokens'
 import { getUpstreamAccounts } from '~/utils/users'
@@ -332,6 +334,22 @@ const WithdrawBalancesAccount = ({
 
   const { userBalances } = useUpstreamBalances({ users: [user] })
 
+  // Only a split of the second protocol version can be paused. Whether one
+  // is, and whose it is, is read from the split's own file; until then its
+  // balance cannot be chosen.
+  const pausable = useMemo(
+    () =>
+      userBalances[0].accountBalances
+        .filter(
+          ({ balance, type }) =>
+            isSplitV2Type(type) && checkForBalance(balance),
+        )
+        .map(({ address }) => address),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [customStringify(userBalances[0].accountBalances)],
+  )
+  const knownSplits = useUpstreamSplitSettings(chainId, pausable)
+
   const upstreamBalances = userBalances[0].accountBalances
     .filter(({ balance }) => checkForBalance(balance))
     .flatMap(
@@ -355,6 +373,7 @@ const WithdrawBalancesAccount = ({
               address,
               direction,
               paused: owner !== connectedAddress && paused,
+              isUnknown: isSplitV2Type(type) && !knownSplits.has(address),
             }
           })
       },
@@ -446,32 +465,37 @@ const WithdrawBalancesAccount = ({
     .filter(({ token }) =>
       shouldDisplayTokenInBalances(token, chainId, tokenMetadata[token]),
     )
-    .map(({ token, amount, type, address, direction, paused }, index) => {
-      const upstreamSelected =
-        selectedUpstreamAccountBalances[address]?.tokens[token] ||
-        selectedUpstreamAccountBalancesV2Push[address]?.tokens[token] ||
-        selectedUpstreamAccountBalancesV2Pull[address]?.tokens[token]
+    .map(
+      (
+        { token, amount, type, address, direction, paused, isUnknown },
+        index,
+      ) => {
+        const upstreamSelected =
+          selectedUpstreamAccountBalances[address]?.tokens[token] ||
+          selectedUpstreamAccountBalancesV2Push[address]?.tokens[token] ||
+          selectedUpstreamAccountBalancesV2Pull[address]?.tokens[token]
 
-      return {
-        id: `selectable-list-item-${address}-${token}-${index}`,
-        content: (
-          <TokenBalance token={token} amount={amount} chainId={chainId} />
-        ),
-        image: (
-          <TokenWithoutMetadata token={token} size={20} chainId={chainId} />
-        ),
-        onClick: () =>
-          onSelectUpstreamAccountBalance(type, address, token, direction),
-        actionIcon: <CheckCircle isSelected={upstreamSelected} />,
-        subtitle: upstreamAccountDisplayNamesDict[address],
-        meta: (
-          <DisplayBalance balance={{ [token]: amount }} chainId={chainId} />
-        ),
-        isProcessing: isActionProcessing,
-        isDisabled: paused,
-        tooltip: paused ? 'Upstream Split is paused' : undefined,
-      }
-    })
+        return {
+          id: `selectable-list-item-${address}-${token}-${index}`,
+          content: (
+            <TokenBalance token={token} amount={amount} chainId={chainId} />
+          ),
+          image: (
+            <TokenWithoutMetadata token={token} size={20} chainId={chainId} />
+          ),
+          onClick: () =>
+            onSelectUpstreamAccountBalance(type, address, token, direction),
+          actionIcon: <CheckCircle isSelected={upstreamSelected} />,
+          subtitle: upstreamAccountDisplayNamesDict[address],
+          meta: (
+            <DisplayBalance balance={{ [token]: amount }} chainId={chainId} />
+          ),
+          isProcessing: isActionProcessing,
+          isDisabled: paused || isUnknown,
+          tooltip: paused ? 'Upstream Split is paused' : undefined,
+        }
+      },
+    )
 
   return (
     <List
