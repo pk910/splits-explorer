@@ -101,11 +101,13 @@ hints:
   pollInterval: 1m
   # The checks read from these public endpoints, never from the endpoints
   # of rpcEnvFile: nothing a visitor triggers uses your keys. Mainnets only;
-  # a chain without an entry takes no reports. A report costs up to four
+  # a chain without an entry takes no reports. An endpoint must answer
+  # eth_call at the finalized block; one that fails is passed over for the
+  # next, and a report no endpoint could check is let go, not refused. A report costs up to four
   # reads, all chains together stay at readsPerSecond.
   readsPerSecond: 2
   endpoints:
-    mainnet: [https://ethereum-rpc.publicnode.com, https://1rpc.io/eth]
+    mainnet: [https://ethereum-rpc.publicnode.com]
     optimism: [https://mainnet.optimism.io, https://optimism-rpc.publicnode.com]
     bsc: [https://bsc-rpc.publicnode.com, https://bsc-dataseed.bnbchain.org]
     xdai: [https://rpc.gnosischain.com, https://gnosis-rpc.publicnode.com]

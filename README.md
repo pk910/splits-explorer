@@ -236,14 +236,15 @@ and 11). Two parts, both optional:
 1. The receiver, `deploy/hints/hint.php`, on the web server of the site (PHP 8.1 or
    later with `pdo_sqlite`, no other dependency). It queues the reports in an SQLite
    file, holds no credentials of the store and makes no outbound request.
-   - Put `hint.php` outside the document root; `deploy/apache/splits-explorer-hints.conf`
-     maps `/hint`, `/hints` and `/hints/ack` to it and restricts the last two to the
-     indexer's address.
-   - Copy `config.example.php` to a place only the web server's user can read, name it
-     in `SPLITS_HINTS_CONFIG`, and set in it the path of the database, a token of at
-     least 32 characters and a salt. The script creates the database in the directory
-     you name; that directory must exist and be writable by the web server's user.
-     Until token and salt are set, every request is refused.
+   - The site's directory has the document root in `www/`; put `hint.php` into a
+     sibling directory such as `hints/`, never below `www/`.
+     `deploy/apache/splits-explorer-hints.conf` maps `/hint`, `/hints` and `/hints/ack`
+     to it and restricts the last two to the indexer's address.
+   - Copy `config.example.php` next to it as `config.php`, readable by the web server's
+     user only, and set in it the path of the database, a token of at least 32
+     characters and a salt. The script creates the database in the directory you name;
+     that directory must exist, be writable by the web server's user and lie outside
+     the document root. Until token and salt are set, every request is refused.
    - Behind a proxy or CDN, make `REMOTE_ADDR` the visitor's address (`mod_remoteip`):
      the pace of 20 reports per 10 minutes is counted per address.
 2. The indexer's loop, `hints.enabled: true` (settings in
@@ -278,7 +279,10 @@ Serve `out/` with any web server and make the store reachable on the same host
 under `/v1/`, for example by proxying that path to the bucket.
 [`deploy/apache/`](deploy/apache) has a configuration that does both, with the
 rewrite rules the site's routes need and caching of the store's files by their
-`Cache-Control` headers. `NEXT_PUBLIC_DATA_URL` changes where the site looks
+`Cache-Control` headers. It takes the export in the subdirectory `www/` of the
+site's directory (copy `out/` there); what is not the export, such as the receiver
+of reports below, lives beside `www/`, so that replacing the export touches nothing
+else. `NEXT_PUBLIC_DATA_URL` changes where the site looks
 for the store if it is not `/v1` on its own host.
 
 RPC endpoints for the browser (`NEXT_PUBLIC_RPC_URL_<chain id>`) are built into

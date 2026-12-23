@@ -339,7 +339,7 @@ func TestReportsAreCheckedOnChain(t *testing.T) {
 }
 
 // An endpoint that fails does not make a report false: it is tried again,
-// and given up only after several failures.
+// then let go without being remembered as refused.
 func TestReportsWaitForAnEndpoint(t *testing.T) {
 	st, err := store.NewFS(t.TempDir())
 	require.NoError(t, err)
@@ -360,7 +360,17 @@ func TestReportsWaitForAnEndpoint(t *testing.T) {
 
 	assert.Empty(t, svc.Verified(1))
 	assert.Equal(t, uint64(maxAttempts), svc.Stats().ReadFailures)
-	assert.Equal(t, uint64(1), svc.Stats().Refused)
+	assert.Zero(t, svc.Stats().Refused)
+	assert.Equal(t, uint64(1), svc.Stats().Dropped)
+
+	// The same report, sent again once the endpoint answers, is checked.
+	w.mu.Lock()
+	w.down = false
+	w.acked = 0
+	w.mu.Unlock()
+
+	run(t, svc, 150*time.Millisecond)
+	assert.Len(t, svc.Verified(1), 1)
 }
 
 func TestConfig(t *testing.T) {

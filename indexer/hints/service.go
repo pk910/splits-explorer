@@ -30,8 +30,8 @@ import (
 const (
 	// pullLimit is the number of reports taken from the receiver at once.
 	pullLimit = 500
-	// maxAttempts is how often a report is tried again after an endpoint
-	// failed before it is given up.
+	// maxAttempts is how often a report is tried, each time at the next
+	// endpoint, before it is given up.
 	maxAttempts = 5
 	// finalizedFor is how long the finalized block of a chain is taken as
 	// read before it is asked for again.
@@ -482,7 +482,15 @@ func (s *Service) checkNext(ctx context.Context) bool {
 			return true
 		}
 
-		result = isFalse
+		// Endpoints that fail say nothing about the report: it is let go
+		// without being remembered, so that the same report, sent again,
+		// is checked.
+		delete(cs.attempts, key)
+		s.counted.dropped.Add(1)
+
+		s.log.WithError(err).WithField("chain", cs.info.Name).Warn("gave up a report of a held token, the endpoints fail")
+
+		return true
 	}
 
 	delete(cs.attempts, key)
