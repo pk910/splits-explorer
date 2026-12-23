@@ -5,7 +5,7 @@
 
 import { TESTNETS } from '~/constants/chains'
 import { KIND, keys, readFile } from '~/data/file'
-import { Price, Prices } from '~/data/records/splits/v1/files_pb'
+import { Price, PriceSource, Prices } from '~/data/records/splits/v1/files_pb'
 
 // A price read longer ago than this is no price.
 export const PRICE_MAX_AGE_SECONDS = 6 * 60 * 60
@@ -87,14 +87,27 @@ export const loadPrice = async (
   return page && fresh(find(page.prices, address), page.time, now)
 }
 
-// Every token of the chain that has a price, with the price: all pages.
-export const loadAllPrices = async (
+const toHex = (bytes: Uint8Array): `0x${string}` =>
+  `0x${[...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('')}`
+
+// A price as the file of a chain lists it.
+export type PriceEntry = {
+  // Lower case; the zero address for the chain's own currency.
+  token: `0x${string}`
+  usd: number
+  // When the price was read, in seconds since 1970.
+  time: number
+  source: PriceSource
+}
+
+// Every price of the chain as its file lists them, all pages, and the time
+// of the round that wrote them. Undefined if the chain has no prices.
+export const loadPriceEntries = async (
   chainId: number,
-  now = Date.now() / 1000,
-): Promise<{ token: `0x${string}`; usd: number }[]> => {
-  if (isTestnet(chainId)) return []
+): Promise<{ time: number; prices: PriceEntry[] } | undefined> => {
+  if (isTestnet(chainId)) return undefined
   const file = await read(keys.prices(chainId))
-  if (!file) return []
+  if (!file) return undefined
   const pages =
     file.pageBits === 0
       ? [file]
@@ -103,13 +116,50 @@ export const loadAllPrices = async (
             read(keys.pricesPage(chainId, n)),
           ),
         )
+  return {
+    time: Number(file.time),
+    prices: pages.flatMap((page) =>
+      (page?.prices ?? []).map((price) => ({
+        token: toHex(price.token),
+        usd: price.usd,
+        time: Number(page?.time ?? 0n) - price.age,
+        source: price.source,
+      })),
+    ),
+  }
+}
+
+// A token as the store's list of a chain's tokens names it.
+export type ListedToken = {
+  // Lower case; the zero address for the chain's own currency.
+  address: `0x${string}`
+  symbol?: string
+  decimals?: number
+}
+
+const TOKENS_TTL_MS = PRICES_TTL_MS
+
+// Every token the store knows on the chain, ordered by address: all pages
+// of the chain's token list. Empty if the chain has none.
+export const loadTokenList = async (
+  chainId: number,
+): Promise<ListedToken[]> => {
+  const options = { ttl: TOKENS_TTL_MS }
+  const file = await readFile(keys.tokens(chainId), KIND.tokens, options)
+  if (!file) return []
+  const pages =
+    file.pageBits === 0
+      ? [file]
+      : await Promise.all(
+          Array.from({ length: 2 ** file.pageBits }, (_, n) =>
+            readFile(keys.tokensPage(chainId, n), KIND.tokens, options),
+          ),
+        )
   return pages.flatMap((page) =>
-    (page?.prices ?? []).flatMap((price) => {
-      const usd = fresh(price, page?.time ?? 0n, now)
-      const token = `0x${[...price.token]
-        .map((byte) => byte.toString(16).padStart(2, '0'))
-        .join('')}` as const
-      return usd === undefined ? [] : [{ token, usd }]
-    }),
+    (page?.tokens ?? []).map((token) => ({
+      address: toHex(token.address),
+      symbol: token.symbol,
+      decimals: token.decimals,
+    })),
   )
 }

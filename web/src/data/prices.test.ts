@@ -4,7 +4,8 @@ import { test } from 'node:test'
 import { KIND } from '~/data/file'
 import {
   PRICE_MAX_AGE_SECONDS,
-  loadAllPrices,
+  loadPriceEntries,
+  loadTokenList,
   loadPrice,
   pageOf,
 } from '~/data/prices'
@@ -81,17 +82,62 @@ test('a chain with pages: the first bits of the address name the page', async ()
   // A page that does not exist has no prices.
   assert.equal(await loadPrice(8453, hex(token(0x40)), now), undefined)
 
-  // Every priced token of the chain: all pages, without the ones too old.
-  assert.deepEqual(await loadAllPrices(8453, now), [
-    { token: hex(NATIVE), usd: 3000 },
-    { token: hex(token(0x12)), usd: 1.5 },
-    { token: hex(token(0x80)), usd: 0.25 },
-  ])
+  // Every price of the chain: all pages.
+  const all = await loadPriceEntries(8453)
+  assert.equal(all?.time, TIME)
+  assert.deepEqual(
+    all?.prices.map((entry) => [entry.token, entry.usd, entry.time]),
+    [
+      [hex(NATIVE), 3000, TIME],
+      [hex(token(0x12)), 1.5, TIME],
+      [hex(token(0x80)), 0.25, TIME],
+      [hex(token(0xff)), 42, TIME - PRICE_MAX_AGE_SECONDS - 1],
+    ],
+  )
   assert.deepEqual(requested.slice().sort(), [
     '8453/prices',
     '8453/prices/0',
     '8453/prices/1',
     '8453/prices/2',
     '8453/prices/3',
+  ])
+})
+
+test("the list of a chain's tokens, in one file or in pages", async () => {
+  const listed = (first: number, symbol?: string) => ({
+    address: token(first),
+    symbol,
+    decimals: symbol ? 18 : undefined,
+  })
+  const requested = serveFiles({
+    '10/tokens': encodeFile(KIND.tokens, {
+      count: 2,
+      tokens: [{ address: NATIVE, symbol: 'ETH', decimals: 18 }, listed(0x12)],
+    }),
+    '8453/tokens': encodeFile(KIND.tokens, { pageBits: 1, count: 2 }),
+    '8453/tokens/0': encodeFile(KIND.tokens, {
+      count: 2,
+      tokens: [listed(0x12, 'AAA')],
+    }),
+    '8453/tokens/1': encodeFile(KIND.tokens, {
+      count: 2,
+      tokens: [listed(0xff, 'ZZZ')],
+    }),
+  })
+  assert.deepEqual(await loadTokenList(10), [
+    { address: hex(NATIVE), symbol: 'ETH', decimals: 18 },
+    { address: hex(token(0x12)), symbol: undefined, decimals: undefined },
+  ])
+  assert.deepEqual(
+    (await loadTokenList(8453)).map((entry) => entry.symbol),
+    ['AAA', 'ZZZ'],
+  )
+  assert.deepEqual(await loadTokenList(56), [])
+  assert.deepEqual(requested.slice().sort(), [
+    '10/tokens',
+    '56/tokens',
+    '8453/tokens',
+    '8453/tokens/0',
+    '8453/tokens/1',
   ])
 })

@@ -4,13 +4,17 @@ import React from 'react'
 
 import { useQuery } from '@tanstack/react-query'
 import Image from 'next/image'
+import { useRouter, useSearchParams } from 'next/navigation'
+import { mainnet } from 'viem/chains'
 
+import TokensTab from '~/app/status/tokens-tab'
 import LoadingSpinner from '~/components/LoadingSpinner'
 import OneColumnLayout from '~/components/page-layouts/OneColumnLayout'
+import Button from '~/components/ui/button'
 import { CHAIN_INFO, SUPPORTED_CHAINS } from '~/constants/chains'
 import { loadStatus } from '~/data'
 import { ChainStatus } from '~/data/types'
-import { isTestnet } from '~/utils'
+import { isSupportedChainId, isTestnet } from '~/utils'
 import { describeAge } from '~/utils/indexedAge'
 import {
   INDEXER_STATE_LABELS,
@@ -103,7 +107,7 @@ const ChainRow = ({
 
 // How far the stored data of every chain reaches, from the status file of
 // the store alone.
-export default function Status(): JSX.Element {
+const IndexerTab = (): JSX.Element => {
   const {
     data: chains,
     dataUpdatedAt,
@@ -119,51 +123,105 @@ export default function Status(): JSX.Element {
   const sorted = chains?.slice().sort((a, b) => rankOf(a) - rankOf(b))
 
   return (
+    <div className="space-y-6">
+      <div className="text-sm">
+        The stored data covers final blocks only, so even a chain that is
+        followed without delay is some minutes behind. With a wallet connected,
+        pages add the newest blocks themselves.
+      </div>
+      {sorted ? (
+        <div className="no-scrollbar overflow-x-scroll">
+          <table className="w-full">
+            <thead>
+              <tr className="text-left text-xs">
+                {[
+                  'Chain',
+                  'Block',
+                  'Time of the block',
+                  'Written',
+                  'State',
+                ].map((title) => (
+                  <th
+                    key={title}
+                    className={cn(
+                      'border-b border-black/10 p-2 font-normal dark:border-white/10',
+                      title === 'Block' && 'text-right',
+                    )}
+                  >
+                    {title}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {sorted.map((chain) => (
+                <ChainRow key={chain.chainId} chain={chain} now={now} />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : isError ? (
+        <div className="text-sm">The status could not be loaded.</div>
+      ) : (
+        <LoadingSpinner />
+      )}
+    </div>
+  )
+}
+
+const TABS = [
+  { id: 'indexer', label: 'Indexer' },
+  { id: 'tokens', label: 'Tokens' },
+] as const
+
+// The state of the indexer per chain, and the tokens it knows per network.
+// The address says which of the two is open, and for the tokens which
+// network.
+export default function Status(): JSX.Element {
+  const router = useRouter()
+  const searchParams = useSearchParams()
+  const tab = searchParams?.get('tab') === 'tokens' ? 'tokens' : 'indexer'
+  const network = Number(searchParams?.get('network'))
+  const chainId = isSupportedChainId(network) ? network : mainnet.id
+
+  const open = (next: { tab: string; network?: number }) => {
+    const params = new URLSearchParams()
+    if (next.tab !== 'indexer') params.set('tab', next.tab)
+    if (next.network) params.set('network', String(next.network))
+    const query = params.toString()
+    router.replace(`/status/${query ? `?${query}` : ''}`, { scroll: false })
+  }
+
+  return (
     <OneColumnLayout>
       <div className="space-y-6 rounded-3xl bg-white p-6 dark:bg-black">
-        <div className="space-y-6">
+        <div className="flex items-center justify-between">
           <div className="text-xl font-medium">Status</div>
-          <div className="text-sm">
-            The stored data covers final blocks only, so even a chain that is
-            followed without delay is some minutes behind. With a wallet
-            connected, pages add the newest blocks themselves.
+          <div className="flex items-center gap-2">
+            {TABS.map(({ id, label }) => (
+              <Button
+                key={id}
+                size="xs"
+                variant={tab === id ? 'default' : 'secondary'}
+                onClick={() =>
+                  open({
+                    tab: id,
+                    ...(id === 'tokens' && { network: chainId }),
+                  })
+                }
+              >
+                {label}
+              </Button>
+            ))}
           </div>
         </div>
-        {sorted ? (
-          <div className="no-scrollbar overflow-x-scroll">
-            <table className="w-full">
-              <thead>
-                <tr className="text-left text-xs">
-                  {[
-                    'Chain',
-                    'Block',
-                    'Time of the block',
-                    'Written',
-                    'State',
-                  ].map((title) => (
-                    <th
-                      key={title}
-                      className={cn(
-                        'border-b border-black/10 p-2 font-normal dark:border-white/10',
-                        title === 'Block' && 'text-right',
-                      )}
-                    >
-                      {title}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {sorted.map((chain) => (
-                  <ChainRow key={chain.chainId} chain={chain} now={now} />
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : isError ? (
-          <div className="text-sm">The status could not be loaded.</div>
+        {tab === 'tokens' ? (
+          <TokensTab
+            chainId={chainId}
+            setChainId={(next) => open({ tab: 'tokens', network: next })}
+          />
         ) : (
-          <LoadingSpinner />
+          <IndexerTab />
         )}
       </div>
     </OneColumnLayout>

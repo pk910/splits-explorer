@@ -19,6 +19,7 @@ import {
   HeadSchema,
   MembersPageSchema,
   PricesSchema,
+  TokensSchema,
   RelationsChunkSchema,
   TotalsPageSchema,
 } from '~/data/records/splits/v1/files_pb'
@@ -37,6 +38,7 @@ export const KIND = {
   feed: { id: 8, schema: FeedSchema },
   feedChunk: { id: 9, schema: FeedChunkSchema },
   prices: { id: 11, schema: PricesSchema },
+  tokens: { id: 12, schema: TokensSchema },
 } as const
 
 export type Kind<S extends DescMessage = DescMessage> = {
@@ -72,6 +74,8 @@ export const keys = {
     `${address(chainId, addr)}/t/${n}`,
   prices: (chainId: number) => `${chainId}/prices`,
   pricesPage: (chainId: number, n: number) => `${chainId}/prices/${n}`,
+  tokens: (chainId: number) => `${chainId}/tokens`,
+  tokensPage: (chainId: number, n: number) => `${chainId}/tokens/${n}`,
 }
 
 export class FileError extends Error {

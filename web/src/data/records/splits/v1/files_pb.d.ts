@@ -1849,6 +1849,45 @@ export declare type Prices = Message<'splits.v1.Prices'> & {
 export declare const PricesSchema: GenMessage<Prices>
 
 /**
+ * Tokens is v1/{chain}/tokens and v1/{chain}/tokens/{n}: every token the
+ * indexer knows on a chain, with what the token says of itself. The native
+ * token of the chain is the zero address.
+ *
+ * With page_bits zero, v1/{chain}/tokens lists every token. Otherwise it
+ * lists none and the tokens are in 2^page_bits pages: a token is in
+ * v1/{chain}/tokens/{n}, n being the first page_bits bits of its address
+ * read as a number. A page has page_bits zero.
+ *
+ * @generated from message splits.v1.Tokens
+ */
+export declare type Tokens = Message<'splits.v1.Tokens'> & {
+  /**
+   * @generated from field: uint32 page_bits = 1;
+   */
+  pageBits: number
+
+  /**
+   * Number of tokens of the chain, the same in every page.
+   *
+   * @generated from field: uint32 count = 2;
+   */
+  count: number
+
+  /**
+   * Ordered by address, byte by byte.
+   *
+   * @generated from field: repeated splits.v1.Token tokens = 3;
+   */
+  tokens: Token[]
+}
+
+/**
+ * Describes the message splits.v1.Tokens.
+ * Use `create(TokensSchema)` to create a new message.
+ */
+export declare const TokensSchema: GenMessage<Tokens>
+
+/**
  * @generated from enum splits.v1.AccountType
  */
 export enum AccountType {
