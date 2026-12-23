@@ -12,6 +12,11 @@ import (
 	"github.com/pk910/splits-explorer/indexer/store"
 )
 
+// maxListSymbol is the number of characters of a symbol the list carries. A
+// token may answer symbol() with anything, thousands of characters
+// included; the list is read whole and shows one line per token.
+const maxListSymbol = 32
+
 // maxListBits bounds the number of pages a chain's token list is split
 // into.
 const maxListBits = 12
@@ -43,9 +48,16 @@ func (c *Catalog) listed() []*splitspb.Token {
 	}
 
 	for _, token := range c.tokens {
-		if !zeroAddress(token.GetAddress()) || c.native == nil {
-			out = append(out, token)
+		if zeroAddress(token.GetAddress()) && c.native != nil {
+			continue
 		}
+
+		if symbol := []rune(token.GetSymbol()); len(symbol) > maxListSymbol {
+			short := string(symbol[:maxListSymbol]) + "…"
+			token = &splitspb.Token{Address: token.GetAddress(), Symbol: &short, Decimals: token.Decimals}
+		}
+
+		out = append(out, token)
 	}
 
 	sort.Slice(out, func(i, j int) bool { return bytes.Compare(out[i].GetAddress(), out[j].GetAddress()) < 0 })

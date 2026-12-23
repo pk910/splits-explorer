@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -72,8 +73,20 @@ func TestTokenList(t *testing.T) {
 		known.SetToken(listToken(n))
 	}
 
+	// A symbol of any length is listed by its beginning.
+	long := listToken(2)
+	symbol := strings.Repeat("π", 5000)
+	long.Symbol = &symbol
+	known.SetToken(long)
+
 	require.NoError(t, known.SyncTokenList(ctx, st))
 	assert.Equal(t, []string{files.TokenListKey(listChain)}, st.keys)
+
+	for _, token := range readList(t, st, files.TokenListKey(listChain)).GetTokens() {
+		if bytes.Equal(token.GetAddress(), long.GetAddress()) {
+			assert.Equal(t, strings.Repeat("π", 32)+"…", token.GetSymbol())
+		}
+	}
 
 	list := readList(t, st, files.TokenListKey(listChain))
 	assert.Zero(t, list.GetPageBits())
@@ -95,6 +108,8 @@ func TestTokenList(t *testing.T) {
 	for n := uint32(1); n <= 3; n++ {
 		again.SetToken(listToken(n))
 	}
+
+	again.SetToken(long)
 
 	require.NoError(t, again.SyncTokenList(ctx, st))
 	assert.Len(t, st.keys, 1)
