@@ -1511,8 +1511,13 @@ type Total struct {
 	WithdrawnNegative        bool   `protobuf:"varint,9,opt,name=withdrawn_negative,json=withdrawnNegative,proto3" json:"withdrawn_negative,omitempty"`
 	SplitMainBalanceNegative bool   `protobuf:"varint,10,opt,name=split_main_balance_negative,json=splitMainBalanceNegative,proto3" json:"split_main_balance_negative,omitempty"`
 	WarehouseBalanceNegative bool   `protobuf:"varint,11,opt,name=warehouse_balance_negative,json=warehouseBalanceNegative,proto3" json:"warehouse_balance_negative,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// The token is listed because a visitor reported that the address holds
+	// it and the indexer found a balance above zero at changed_block. No
+	// event of the address has involved the token: every sum is empty. The
+	// first event that changes a sum clears the flag.
+	Hinted        bool `protobuf:"varint,12,opt,name=hinted,proto3" json:"hinted,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Total) Reset() {
@@ -1618,6 +1623,13 @@ func (x *Total) GetSplitMainBalanceNegative() bool {
 func (x *Total) GetWarehouseBalanceNegative() bool {
 	if x != nil {
 		return x.WarehouseBalanceNegative
+	}
+	return false
+}
+
+func (x *Total) GetHinted() bool {
+	if x != nil {
+		return x.Hinted
 	}
 	return false
 }
@@ -4407,7 +4419,7 @@ const file_splits_v1_files_proto_rawDesc = "" +
 	"\x06Totals\x12\x14\n" +
 	"\x05count\x18\x01 \x01(\rR\x05count\x12\x14\n" +
 	"\x05pages\x18\x02 \x01(\rR\x05pages\x12$\n" +
-	"\x04rows\x18\x03 \x03(\v2\x10.splits.v1.TotalR\x04rows\"\xca\x03\n" +
+	"\x04rows\x18\x03 \x03(\v2\x10.splits.v1.TotalR\x04rows\"\xe2\x03\n" +
 	"\x05Total\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\rR\x05token\x12\x16\n" +
 	"\x06earned\x18\x02 \x01(\fR\x06earned\x12\x1c\n" +
@@ -4420,7 +4432,8 @@ const file_splits_v1_files_proto_rawDesc = "" +
 	"\x12withdrawn_negative\x18\t \x01(\bR\x11withdrawnNegative\x12=\n" +
 	"\x1bsplit_main_balance_negative\x18\n" +
 	" \x01(\bR\x18splitMainBalanceNegative\x12<\n" +
-	"\x1awarehouse_balance_negative\x18\v \x01(\bR\x18warehouseBalanceNegative\"\x97\x01\n" +
+	"\x1awarehouse_balance_negative\x18\v \x01(\bR\x18warehouseBalanceNegative\x12\x16\n" +
+	"\x06hinted\x18\f \x01(\bR\x06hinted\"\x97\x01\n" +
 	"\aMembers\x12\x14\n" +
 	"\x05count\x18\x01 \x01(\rR\x05count\x12\x14\n" +
 	"\x05pages\x18\x02 \x01(\rR\x05pages\x12\x18\n" +

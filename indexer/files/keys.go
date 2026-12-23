@@ -120,6 +120,12 @@ func PriceStateKey(chain uint64) string {
 	return PrivatePrefix(chain) + "prices"
 }
 
+// HintStateKey is the key of the reports of held tokens the indexer has
+// taken over for a chain.
+func HintStateKey(chain uint64) string {
+	return PrivatePrefix(chain) + "hints"
+}
+
 // JournalKey is the key of the journal of a batch.
 func JournalKey(chain uint64, batch uint64) string {
 	return PrivatePrefix(chain) + "j/" + strconv.FormatUint(batch, 10)

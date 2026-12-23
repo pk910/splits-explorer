@@ -40,6 +40,7 @@ const (
 	KindTokens     Kind = 17
 	KindJournal    Kind = 18
 	KindPriceState Kind = 19
+	KindHintState  Kind = 20
 )
 
 func (k Kind) String() string {
@@ -68,6 +69,8 @@ func (k Kind) String() string {
 		return "prices"
 	case KindPriceState:
 		return "price state"
+	case KindHintState:
+		return "hint state"
 	case KindContracts:
 		return "contracts"
 	case KindTokens:

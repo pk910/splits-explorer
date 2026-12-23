@@ -57,6 +57,30 @@ message PriceState {
   repeated Token tokens = 1;
 }
 
+// HintState is v1/{chain}/x/hints: the reports of visitors that a contract
+// holds a token, as far as the indexer has taken them from the receiver.
+message HintState {
+  message Hint {
+    bytes contract = 1;
+    bytes token = 2;
+    // When the indexer took the hint over, or, in refused, when it was
+    // turned down; Unix seconds.
+    uint64 time = 3;
+    // Set in verified: the finalized block at which the contract held the
+    // token, and what the token says of itself if the registry does not
+    // know it yet.
+    uint64 block = 4;
+    Token known = 5;
+  }
+
+  // Waiting to be checked, the oldest first.
+  repeated Hint pending = 1;
+  // Checked and found true, waiting for the chain's next batch.
+  repeated Hint verified = 2;
+  // Turned down; the same pair is not checked again for a while.
+  repeated Hint refused = 3;
+}
+
 // Journal is v1/{chain}/x/j/{batch}: everything one batch writes. It is
 // stored before any of its objects, so that a batch that was interrupted
 // can be applied again. Every entry replaces a whole object, which makes

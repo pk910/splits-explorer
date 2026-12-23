@@ -375,6 +375,11 @@ message Total {
   bool withdrawn_negative = 9;
   bool split_main_balance_negative = 10;
   bool warehouse_balance_negative = 11;
+  // The token is listed because a visitor reported that the address holds
+  // it and the indexer found a balance above zero at changed_block. No
+  // event of the address has involved the token: every sum is empty. The
+  // first event that changes a sum clears the flag.
+  bool hinted = 12;
 }
 
 // Members are the recipients of a split or the holders of a liquid split.

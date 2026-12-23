@@ -62,6 +62,8 @@ func messageOf(kind files.Kind) (proto.Message, error) {
 		return &splitspb.Prices{}, nil
 	case files.KindPriceState:
 		return &splitspb.PriceState{}, nil
+	case files.KindHintState:
+		return &splitspb.HintState{}, nil
 	case files.KindContracts:
 		return &splitspb.ContractsChunk{}, nil
 	case files.KindTokens:

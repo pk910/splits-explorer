@@ -277,6 +277,32 @@ Hoodi, Holesky, Optimism Sepolia, Zora Sepolia) are not in it: a testnet with ev
 every block would leave no room for the rest. Their lines are in their own
 `v1/{chain}/feed`, which a client reads when it is asked for testnets.
 
+## 4a. Hinted tokens
+
+A token that reaches a contract by a plain transfer appears in no event the indexer
+follows. A visitor whose browser finds such a balance reports it (section 11); the
+indexer checks the report on chain and then lists the token for the contract:
+
+- The contract gets a `Total` for the token with every sum empty, `hinted` (field 12)
+  set and `changed_block` the finalized block at which the indexer read a balance above
+  zero. It counts in `totals.count` and sorts like any total: by `changed_block`, the
+  most recent first, so it stands in the head among the totals changed around the time
+  it was verified.
+- "Held, nothing recorded" is exactly that: `hinted` set, no `earned`, `withdrawn`,
+  `distributed` or balance. The file says that the contract held the token at that
+  block, not how much; a page reads the balance from the chain as it does for every
+  token the file names.
+- Once listed, the token stays, also when the balance goes back to zero. The first
+  event of the contract that changes a sum of the token clears `hinted`; the row is
+  then an ordinary total.
+- A token the chain's registry did not know is registered with the symbol and decimals
+  it answers, like a token met in an event, and is asked about in the price loop from
+  then on. Whether it has a price plays no part.
+- A contract holds at most 50 totals with `hinted` set. A report beyond that is turned
+  down; none replaces another.
+- The row is written with the next batch of the chain, so it appears when the chain
+  next advances: within a poll interval plus the time to the next finalized block.
+
 ## 5a. Prices
 
 `v1/{chain}/prices` holds the US dollar prices of the tokens of a mainnet chain that the
@@ -396,3 +422,36 @@ of the table in section 2.
 Scrolling a log reads chunk `chunks - 1`, then `chunks - 2`, and so on. A list of all
 members replaces the head's rows by the `m/` files from 0 up; a list of all totals by
 the `t/` files.
+
+## 11. Reporting a held token
+
+The web server of the site takes reports at `POST /hint`, same origin as the pages. The
+script is in `deploy/hints/`.
+
+```
+POST /hint
+Content-Type: application/json
+
+{"chain": 1, "contract": "0x<40 hex digits>", "tokens": ["0x<40 hex digits>", ...]}
+```
+
+- `chain`: the id of a mainnet chain the site is configured with. `tokens`: 1 to 50
+  addresses. The body is at most 8 KiB. Hex digits in either case.
+- `204` with no body for every well-formed report, whether it was new, known or
+  dropped because the queue is full: the answer says nothing about the store.
+- `400` malformed body or values, `405` another method, `413` body too large, `415`
+  another content type, `429` with `Retry-After` when the caller is over the pace (20
+  reports per 10 minutes per client address).
+
+A report is a claim, not data. The indexer takes the reports over and checks each
+pair, dropping it at the first check that fails: the chain is a mainnet it indexes;
+the contract is a contract account of the store, not a user; the token is not listed
+for the contract yet and the contract has room for another hinted token; the token
+answers `symbol()` and `decimals()`; `balanceOf(contract)` at the finalized block is
+above zero. These reads go to public endpoints named in the indexer's configuration at
+a fixed small pace, never to its keyed ones. A pair that fails is not checked again
+for a week.
+
+The indexer reads the queue with `GET /hints?after=<id>&limit=<n>` and removes what it
+has taken with `POST /hints/ack`; both need the shared token of the receiver's
+configuration and are meant to be reachable from the indexer's host only.

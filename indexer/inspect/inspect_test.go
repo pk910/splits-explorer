@@ -155,7 +155,7 @@ func TestFile(t *testing.T) {
 
 // Every kind of file has its message.
 func TestDecodeKinds(t *testing.T) {
-	kinds := append(files.Kinds(), files.KindContracts, files.KindTokens, files.KindJournal, files.KindPriceState)
+	kinds := append(files.Kinds(), files.KindContracts, files.KindTokens, files.KindJournal, files.KindPriceState, files.KindHintState)
 
 	for _, kind := range kinds {
 		message, err := messageOf(kind)
