@@ -13,6 +13,7 @@ import (
 	"github.com/sirupsen/logrus"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/pk910/splits-explorer/indexer/catalog"
 	"github.com/pk910/splits-explorer/indexer/chain"
 	"github.com/pk910/splits-explorer/indexer/files"
 	"github.com/pk910/splits-explorer/indexer/journal"
@@ -489,7 +490,9 @@ func (s *Service) readTokens(ctx context.Context, chainID uint64) error {
 			}
 
 			for _, entry := range chunk.GetTokens() {
-				if len(entry.GetAddress()) == len(nativeToken) {
+				// The warehouse's id of the native token is no contract:
+				// the zero address stands for the native token here.
+				if len(entry.GetAddress()) == len(nativeToken) && !bytes.Equal(entry.GetAddress(), catalog.WarehouseNative) {
 					addresses = append(addresses, string(entry.GetAddress()))
 				}
 			}
@@ -500,6 +503,10 @@ func (s *Service) readTokens(ctx context.Context, chainID uint64) error {
 	defer s.mu.Unlock()
 
 	if !loaded {
+		// The warehouse's id is not asked about; a state that holds it
+		// lets go of it.
+		delete(known, string(catalog.WarehouseNative))
+
 		s.state[chainID] = known
 		s.pageBits[chainID] = bits
 	}

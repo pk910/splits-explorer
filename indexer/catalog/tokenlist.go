@@ -52,6 +52,12 @@ func (c *Catalog) listed() []*splitspb.Token {
 			continue
 		}
 
+		// The warehouse's id of the native token is listed as what it
+		// stands for.
+		if c.native != nil && bytes.Equal(token.GetAddress(), WarehouseNative) {
+			token = &splitspb.Token{Address: token.GetAddress(), Symbol: c.native.Symbol, Decimals: c.native.Decimals}
+		}
+
 		if symbol := []rune(token.GetSymbol()); len(symbol) > maxListSymbol {
 			short := string(symbol[:maxListSymbol]) + "…"
 			token = &splitspb.Token{Address: token.GetAddress(), Symbol: &short, Decimals: token.Decimals}

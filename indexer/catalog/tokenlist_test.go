@@ -73,6 +73,10 @@ func TestTokenList(t *testing.T) {
 		known.SetToken(listToken(n))
 	}
 
+	// The warehouse's id of the native token carries the native token's
+	// symbol and decimals.
+	known.SetToken(&splitspb.Token{Address: WarehouseNative})
+
 	// A symbol of any length is listed by its beginning.
 	long := listToken(2)
 	symbol := strings.Repeat("π", 5000)
@@ -86,12 +90,17 @@ func TestTokenList(t *testing.T) {
 		if bytes.Equal(token.GetAddress(), long.GetAddress()) {
 			assert.Equal(t, strings.Repeat("π", 32)+"…", token.GetSymbol())
 		}
+
+		if bytes.Equal(token.GetAddress(), WarehouseNative) {
+			assert.Equal(t, "ETH", token.GetSymbol())
+			assert.Equal(t, int32(18), token.GetDecimals())
+		}
 	}
 
 	list := readList(t, st, files.TokenListKey(listChain))
 	assert.Zero(t, list.GetPageBits())
-	assert.Equal(t, uint32(4), list.GetCount())
-	require.Len(t, list.GetTokens(), 4)
+	assert.Equal(t, uint32(5), list.GetCount())
+	require.Len(t, list.GetTokens(), 5)
 	assert.Equal(t, "ETH", list.GetTokens()[0].GetSymbol(), "the native token is the zero address, first in order")
 
 	for i := 1; i < len(list.GetTokens()); i++ {
@@ -110,6 +119,7 @@ func TestTokenList(t *testing.T) {
 	}
 
 	again.SetToken(long)
+	again.SetToken(&splitspb.Token{Address: WarehouseNative})
 
 	require.NoError(t, again.SyncTokenList(ctx, st))
 	assert.Len(t, st.keys, 1)
@@ -127,7 +137,7 @@ func TestTokenList(t *testing.T) {
 	bits := first.GetPageBits()
 	require.NotZero(t, bits)
 	assert.Empty(t, first.GetTokens())
-	assert.Equal(t, uint32(9001), first.GetCount())
+	assert.Equal(t, uint32(9002), first.GetCount())
 	require.Len(t, st.keys, 1<<bits+1)
 	assert.Equal(t, files.TokenListKey(listChain), st.keys[len(st.keys)-1])
 
@@ -140,7 +150,7 @@ func TestTokenList(t *testing.T) {
 		assert.LessOrEqual(t, len(body), target)
 
 		page := readList(t, st, files.TokenListPageKey(listChain, n))
-		assert.Equal(t, uint32(9001), page.GetCount())
+		assert.Equal(t, uint32(9002), page.GetCount())
 		assert.Zero(t, page.GetPageBits())
 
 		for _, token := range page.GetTokens() {
@@ -150,7 +160,7 @@ func TestTokenList(t *testing.T) {
 		listed += len(page.GetTokens())
 	}
 
-	assert.Equal(t, 9001, listed)
+	assert.Equal(t, 9002, listed)
 
 	// One more token rewrites every file: each carries the count.
 	st.keys = nil
@@ -158,5 +168,5 @@ func TestTokenList(t *testing.T) {
 	require.NoError(t, known.SyncTokenList(ctx, st))
 	require.Len(t, st.keys, 1<<bits+1)
 	assert.Equal(t, files.TokenListKey(listChain), st.keys[len(st.keys)-1])
-	assert.Equal(t, uint32(9002), readList(t, st, files.TokenListPageKey(listChain, 0)).GetCount())
+	assert.Equal(t, uint32(9003), readList(t, st, files.TokenListPageKey(listChain, 0)).GetCount())
 }

@@ -380,6 +380,33 @@ func TestCoinGeckoSwitchedOff(t *testing.T) {
 	require.Error(t, cfg.WithDefaults().Validate(), "prices without a service")
 }
 
+// The warehouse's id of the native token is no token to ask about: the
+// zero address stands for the native token.
+func TestWarehouseNativeIsNotAskedAbout(t *testing.T) {
+	ctx := context.Background()
+
+	st, err := store.NewFS(t.TempDir())
+	require.NoError(t, err)
+
+	key := files.TokensKey(1, 0)
+
+	body, err := files.Encode(files.KindTokens, key, &splitspb.TokensChunk{
+		Tokens: []*splitspb.Token{{Address: catalog.WarehouseNative}, {Address: addr(1)}},
+	})
+	require.NoError(t, err)
+
+	_, err = st.Put(ctx, key, body, store.PutOptions{})
+	require.NoError(t, err)
+	require.NoError(t, journal.WriteCursor(ctx, st, 1, &status.Cursor{Catalog: catalog.Size{TokenChunks: 1}}))
+
+	svc, err := New(quiet(), newServices(t).config(), st, mainnet())
+	require.NoError(t, err)
+
+	run(t, fast(svc), 200*time.Millisecond)
+
+	assert.Equal(t, []ChainStats{{Name: "mainnet", Unpriced: 2}}, svc.Stats().Chains, "the native token and token 1")
+}
+
 func TestPriceFilesSplitIntoPages(t *testing.T) {
 	entries := make([]*splitspb.Price, 0, 12000)
 
