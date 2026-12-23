@@ -4,6 +4,7 @@ import Segment, { ChildSegment } from '~/components/Segment'
 import SelectableList from '~/components/SelectableList'
 import TokenLogo from '~/components/TokenLogo'
 import VestingGraph from '~/components/VestingGraph'
+import AddMissingTokens from '~/components/account-detail/AddMissingTokens'
 import { SupportedChainId } from '~/constants/chains'
 import { useEventHandlers } from '~/hooks/useEventHandler'
 import { useMulticall } from '~/hooks/useMulticall'
@@ -90,6 +91,7 @@ export const VestingEarnings = ({
           </p>
           <SelectableList
             title={'Pending'}
+            controls={<AddMissingTokens account={vestingModule} />}
             tooltip={'These streams have not yet started vesting'}
             count={displayUsdTotal(totalPendingSummary)}
             listItems={Object.keys(pendingEarnings).map((token) => {

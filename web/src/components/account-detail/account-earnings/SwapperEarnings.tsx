@@ -6,6 +6,10 @@ import { ChildSegment, SecondarySegment } from '~/components/Segment'
 import SelectableList from '~/components/SelectableList'
 import TokenLogo from '~/components/TokenLogo'
 import Tooltip from '~/components/Tooltip'
+import UsdTotal from '~/components/UsdTotal'
+import AddMissingTokens, {
+  NoBalances,
+} from '~/components/account-detail/AddMissingTokens'
 import { SupportedChainId } from '~/constants/chains'
 import {
   MIN_TOKEN_BALANCE,
@@ -60,9 +64,12 @@ export const SwapperEarnings = ({
   return (
     <SecondarySegment
       title={'Earnings'}
-      count={displayUsdTotal(totalEarningsSummary)}
+      count={<UsdTotal total={totalEarningsSummary} />}
       body={
         <div className="space-y-6">
+          {!checkForBalance(swapper.balances) && (
+            <NoBalances account={swapper} />
+          )}
           {checkForBalance(swapper.balances) || checkForBalance(distributed) ? (
             <>
               {checkForBalance(swapper.balances) && (
@@ -180,6 +187,7 @@ const SwapperBalances = ({ address, chainId }: IAccount): JSX.Element => {
       <SelectableList
         title={'Balances'}
         tooltip={tooltipText}
+        controls={<AddMissingTokens account={swapper} />}
         count={displayUsdTotal(totalBalancesSummary)}
         listItems={Object.keys(swapper.balanceQuoteAmounts)
           .concat(unsupportedTokens)

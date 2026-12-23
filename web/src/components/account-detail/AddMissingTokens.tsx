@@ -5,6 +5,7 @@ import { PlusIcon, XMarkIcon } from '@heroicons/react/20/solid'
 import { isAddress } from 'viem'
 
 import Modal from '~/components/Modal'
+import { ChildSegment } from '~/components/Segment'
 import TokenLogo from '~/components/TokenLogo'
 import Button from '~/components/ui/button'
 import { isNativeAlias } from '~/constants/addresses'
@@ -490,6 +491,9 @@ const AddMissingTokens = ({ account }: { account: Contract }): JSX.Element => {
     <>
       <Button
         variant="tertiary"
+        // Narrower than the app's buttons are by default: it shares the
+        // row of a card's title with that card's action.
+        className="px-2"
         prefix={<PlusIcon />}
         onClick={() => setIsOpen(true)}
       >
@@ -506,5 +510,15 @@ const AddMissingTokens = ({ account }: { account: Contract }): JSX.Element => {
     </>
   )
 }
+
+// The header of a balances section for a contract that shows no balance,
+// so that a token it holds can still be added.
+export const NoBalances = ({ account }: { account: Contract }): JSX.Element => (
+  <ChildSegment
+    title="Balances"
+    titleButton={<AddMissingTokens account={account} />}
+    body={<></>}
+  />
+)
 
 export default AddMissingTokens

@@ -5,6 +5,10 @@ import { getAddress } from 'viem'
 
 import { SecondarySegment } from '~/components/Segment'
 import SelectableList from '~/components/SelectableList'
+import UsdTotal from '~/components/UsdTotal'
+import AddMissingTokens, {
+  NoBalances,
+} from '~/components/account-detail/AddMissingTokens'
 import { ADDRESS_ZERO } from '~/constants/addresses'
 import { useAppSelector } from '~/hooks/redux'
 import { useEventHandlers } from '~/hooks/useEventHandler'
@@ -43,9 +47,12 @@ export const PassThroughWalletEarnings = ({
   return (
     <SecondarySegment
       title={'Earnings'}
-      count={displayUsdTotal(totalEarningsSummary)}
+      count={<UsdTotal total={totalEarningsSummary} />}
       body={
         <div className="space-y-6">
+          {!checkForBalance(balanceDict) && (
+            <NoBalances account={passThroughWallet} />
+          )}
           {checkForBalance(balanceDict) || checkForBalance(distributedDict) ? (
             <>
               {checkForBalance(balanceDict) && (
@@ -221,6 +228,8 @@ const PassThroughWalletBalances = ({
         isWithdrawingAndPassingThrough ||
         isPassingThroughWhilePaused
       }
+      isFiltered
+      controls={<AddMissingTokens account={passThroughWallet} />}
     />
   )
 }

@@ -13,7 +13,6 @@ import {
 import TokenLogo from '~/components/TokenLogo'
 import YouTag from '~/components/YouTag'
 import AccountHeader from '~/components/account-detail/AccountHeader'
-import AddMissingTokens from '~/components/account-detail/AddMissingTokens'
 import ContractDetailContainer from '~/components/account-detail/ContractDetailContainer'
 import { DiversifierEarnings } from '~/components/account-detail/account-earnings/DiversifierEarnings'
 import AccountHistory from '~/components/account-detail/account-history/AccountHistory'
@@ -80,12 +79,7 @@ const DiversifierDetail = ({ account }: { account: IAccount }): JSX.Element => {
         </>
       }
       rightColumn={
-        <div className="space-y-4">
-          <DiversifierEarnings passThroughWallet={passThroughWallet} />
-          <div className="flex justify-end">
-            <AddMissingTokens account={passThroughWallet} />
-          </div>
-        </div>
+        <DiversifierEarnings passThroughWallet={passThroughWallet} />
       }
     />
   )

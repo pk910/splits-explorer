@@ -90,7 +90,11 @@ import {
 import { displayBigNumber } from '~/utils/display'
 import { captureException } from '~/utils/errors'
 import { getPercentFromBigNumbers } from '~/utils/numbers'
-import { displayUsd, displayUsdSuffix, displayUsdTotal } from '~/utils/pricing'
+import {
+  displayUsd,
+  displayUsdSuffix,
+  displayUsdTotalInText,
+} from '~/utils/pricing'
 
 const NO_TYPES = {}
 
@@ -385,7 +389,7 @@ const HistoryEventWithdrawal = ({
     <HistoryRowItem
       icon={<ArrowDownTrayIcon />}
       color={`text-green-500`}
-      text={`Withdrew ${displayUsdTotal(currencyAmountSummary)}`.trim()}
+      text={`Withdrew ${displayUsdTotalInText(currencyAmountSummary)}`.trim()}
       transactionId={event.transaction}
       timestamp={event.timestamp}
       subrows={

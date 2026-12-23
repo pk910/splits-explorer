@@ -5,6 +5,10 @@ import { round } from 'lodash'
 import Message from '~/components/Message'
 import { SecondarySegment } from '~/components/Segment'
 import SelectableList from '~/components/SelectableList'
+import UsdTotal from '~/components/UsdTotal'
+import AddMissingTokens, {
+  NoBalances,
+} from '~/components/account-detail/AddMissingTokens'
 import { CHAOS_LIQUID_SPLIT_ADDRESS } from '~/constants/addresses'
 import { MIN_TOKEN_BALANCE } from '~/constants/splits'
 import { useAppSelector } from '~/hooks/redux'
@@ -72,7 +76,7 @@ export const SplitEarnings = ({
   return (
     <SecondarySegment
       title={'Total earned'}
-      count={displayUsdTotal(totalEarningsSummary)}
+      count={<UsdTotal total={totalEarningsSummary} />}
       body={
         <div className="space-y-6">
           {split.distributorFee > 0 && checkForBalance(split.balances) && (
@@ -90,6 +94,7 @@ export const SplitEarnings = ({
               </>
             </Message>
           )}
+          {!checkForBalance(split.balances) && <NoBalances account={split} />}
           {checkForBalance(split.balances) ||
           checkForBalance(split.distributions) ? (
             <>
@@ -365,6 +370,7 @@ const SplitBalances = ({ account }: { account: IAccount }): JSX.Element => {
       <SelectableList
         title={'Balances'}
         tooltip={'Anyone can distribute these balances'}
+        controls={<AddMissingTokens account={displaySplit} />}
         count={displayUsdTotal(totalBalancesSummary)}
         listItems={Object.keys(displaySplit.balances)
           .map((token) => {

@@ -1,18 +1,11 @@
 import React, { useState } from 'react'
 
-import {
-  CurrencyDollarIcon,
-  PaperAirplaneIcon,
-  QuestionMarkCircleIcon,
-} from '@heroicons/react/20/solid'
+import { PaperAirplaneIcon } from '@heroicons/react/20/solid'
 import * as Checkbox from '@radix-ui/react-checkbox'
 import { WalletIcon, SplitIcon, CheckIcon } from 'lucide-react'
 import { toast } from 'sonner'
 
-import {
-  AccountEventsFilter,
-  AccountEventsFilterDialog,
-} from '~/components/AccountEventsFilter'
+import BalanceFilter from '~/components/BalanceFilter'
 import DepositFundsModal from '~/components/DepositFundsModal'
 import Message from '~/components/Message'
 import TokenLogo from '~/components/TokenLogo'
@@ -29,11 +22,7 @@ import {
 import { useAppSelector } from '~/hooks/redux'
 import useParseTokens from '~/hooks/useParseTokens'
 import { useMultiTokenMetadata } from '~/hooks/useTokens'
-import {
-  BALANCE_FILTER_UNPRICED,
-  BALANCE_FILTER_ZERO,
-  useBalanceFilters,
-} from '~/hooks/utils'
+import { BALANCE_FILTER_UNPRICED, useBalanceFilters } from '~/hooks/utils'
 import { selectWeb3ConnectedAddress } from '~/store/splitsSlice'
 import { ITokenMetadata } from '~/store/tokensSlice'
 import styles from '~/styles/components/contract-detail/BalanceCard.module.scss'
@@ -43,7 +32,6 @@ import {
   SHOW_USD_VALUES,
   displayUsd,
   NO_PRICE,
-  displayUsdTotal,
   unpricedNote,
 } from '~/utils/pricing'
 import { cn } from '~/utils/tailwind-utils'
@@ -161,21 +149,6 @@ const BalanceBreakdown = ({
     </div>
   )
 }
-
-const BALANCE_FILTERS: AccountEventsFilter[] = [
-  {
-    id: BALANCE_FILTER_ZERO,
-    type: 'balance',
-    name: 'Show $0.00 balances',
-    icon: <CurrencyDollarIcon className="size-[18px] shrink-0" />,
-  },
-  {
-    id: BALANCE_FILTER_UNPRICED,
-    type: 'balance',
-    name: 'Show tokens without a price',
-    icon: <QuestionMarkCircleIcon className="size-[18px] shrink-0" />,
-  },
-]
 
 const BalanceCard = ({
   balances,
@@ -353,21 +326,12 @@ const BalanceCard = ({
         >
           {pricesLoading ? (
             <div className="mx-auto h-10 w-32 animate-pulse rounded bg-black/5 dark:bg-white/5" />
-          ) : pricedCount === 0 ? (
-            // Without any price, the number of tokens stands in for the sum.
-            <span className="text-3xl">
-              {displayUsdTotal({
-                value: 0,
-                priced: 0,
-                unpriced: unpricedCount,
-              }) || '0 tokens'}
-            </span>
           ) : (
             <LargeCurrencySmallCents amount={totalBalanceUSD} align="center" />
           )}
         </h1>
       )}
-      {SHOW_USD_VALUES && !pricesLoading && pricedCount > 0 && (
+      {SHOW_USD_VALUES && !pricesLoading && unpricedCount > 0 && (
         <div className="text-center text-sm text-gray-500">
           {hiddenUnpricedCount > 0 ? (
             // The tokens the note counts are one click away.
@@ -387,11 +351,7 @@ const BalanceCard = ({
       {!isEarnings && SHOW_USD_VALUES && (
         <div className="my-2 flex items-center justify-end gap-1 text-sm text-gray-500">
           {controls}
-          <AccountEventsFilterDialog
-            allFilters={BALANCE_FILTERS}
-            selectedFilters={selected}
-            setSelectedFilters={setSelected}
-          />
+          <BalanceFilter />
         </div>
       )}
       <BalanceBreakdown

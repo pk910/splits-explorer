@@ -5,6 +5,7 @@ import { CheckIcon, ChevronDownIcon } from '@heroicons/react/20/solid'
 import { useConnectModal } from '@rainbow-me/rainbowkit'
 import { sortBy } from 'lodash'
 
+import BalanceFilter from '~/components/BalanceFilter'
 import EmptyState from '~/components/EmptyState'
 import { ChildSegment } from '~/components/Segment'
 import TokenLogo from '~/components/TokenLogo'
@@ -16,15 +17,16 @@ import {
   useShouldDisplayTokenInBalances,
   useTokenMetadata,
 } from '~/hooks/useTokens'
-import { useSwitchConnectedNetwork } from '~/hooks/utils'
+import { useBalanceFilters, useSwitchConnectedNetwork } from '~/hooks/utils'
 import {
   selectIsChainMismatch,
   selectWeb3Chain,
   selectWeb3ConnectedAddress,
 } from '~/store/splitsSlice'
+import { selectTokensMultichain } from '~/store/tokensSlice'
 import { IBalance } from '~/types'
 import { displayBigNumber } from '~/utils/display'
-import { displayUsdTotal } from '~/utils/pricing'
+import { NO_PRICE, displayUsdTotal } from '~/utils/pricing'
 import { cn } from '~/utils/tailwind-utils'
 
 const SelectableList = ({
@@ -38,6 +40,8 @@ const SelectableList = ({
   isActionProcessing,
   sortByUsd = true,
   chainId,
+  isFiltered = false,
+  controls,
 }: {
   title: string
   tooltip?: string | JSX.Element
@@ -61,8 +65,23 @@ const SelectableList = ({
   isActionProcessing?: boolean
   sortByUsd?: boolean
   chainId: SupportedChainId
+  // The list follows the filter of the balances and offers it beside its
+  // action.
+  isFiltered?: boolean
+  // Shown beside the action, before it.
+  controls?: JSX.Element
 }): JSX.Element => {
-  const { parseTokenToCurrency } = useParseTokens()
+  const { parseTokenToCurrency, hasPrice } = useParseTokens()
+  const tokens = useAppSelector(selectTokensMultichain)
+  const { showZero, showUnpriced } = useBalanceFilters()
+  // Whether the filter keeps the token of a row from showing. A token
+  // whose price is not known yet shows until it is.
+  const isHidden = (token: string, amount: bigint): boolean => {
+    if (!isFiltered || tokens[chainId]?.[token]?.price === undefined)
+      return false
+    if (!hasPrice(token, chainId)) return !showUnpriced
+    return !showZero && parseTokenToCurrency(token, amount, chainId) < 0.01
+  }
   const connectedAddress = useAppSelector(selectWeb3ConnectedAddress)
 
   const chainMismatch = useAppSelector(selectIsChainMismatch)
@@ -102,11 +121,55 @@ const SelectableList = ({
     isActionProcessingPrev.current = isActionProcessing
   }, [isActionProcessing])
 
+  const shownListItems = listItems.filter(
+    (listItem) => !isHidden(listItem.token, listItem.amount),
+  )
   const displayListItems = sortByUsd
-    ? sortBy(listItems, (listItem) => {
+    ? sortBy(shownListItems, (listItem) => {
         return -parseTokenToCurrency(listItem.token, listItem.amount, chainId)
       })
-    : listItems
+    : shownListItems
+
+  const listBody =
+    displayListItems && displayListItems.length > 0 ? (
+      <div className="divide-y divide-dotted divide-gray-200 dark:divide-gray-700">
+        {displayListItems.map((listItem, index) => (
+          <SelectableListItem
+            key={`${title}-selectable-list-item-${index}`}
+            id={listItem.id}
+            token={listItem.token}
+            amount={listItem.amount}
+            leftDisplay={listItem.leftDisplay}
+            bottomDisplay={listItem.bottomDisplay}
+            outputs={listItem.outputs}
+            isActionable={listItem.isSelectable ?? !!canSelectItems}
+            isRequestProcessing={isActionProcessing}
+            isSelected={selectedIds[listItem.id]}
+            onSelect={(id) => {
+              if (selectedIds[id]) {
+                setSelectedIds((prevIds) => {
+                  const newIds = { ...prevIds }
+                  delete newIds[id]
+                  return newIds
+                })
+              } else {
+                setSelectedIds((prevIds) => {
+                  return {
+                    ...prevIds,
+                    [id]: true,
+                  }
+                })
+              }
+            }}
+            chainId={chainId}
+          />
+        ))}
+      </div>
+    ) : emptyListMessage ? (
+      <EmptyState>{emptyListMessage}</EmptyState>
+    ) : (
+      <></>
+    )
 
   return (
     <ChildSegment
@@ -115,57 +178,35 @@ const SelectableList = ({
       showTooltipOnContentHover={showTooltipOnContentHover}
       count={count}
       titleButton={
-        isActionable ? (
-          <SelectableListSubmit
-            canSelectItems={!!canSelectItems}
-            isDisabled={isActionDisabled}
-            isProcessing={isActionProcessing ?? false}
-            selectedIdsArray={Object.keys(selectedIds)}
-            submitOptions={submitOptions}
-            performAction={performAction}
-          />
+        isActionable || (controls && !isFiltered) ? (
+          <div className="flex items-center gap-1">
+            {!isFiltered && controls}
+            {isActionable && (
+              <SelectableListSubmit
+                canSelectItems={!!canSelectItems}
+                isDisabled={isActionDisabled}
+                isProcessing={isActionProcessing ?? false}
+                selectedIdsArray={Object.keys(selectedIds)}
+                submitOptions={submitOptions}
+                performAction={performAction}
+              />
+            )}
+          </div>
         ) : undefined
       }
       body={
-        displayListItems && displayListItems.length > 0 ? (
-          <div className="divide-y divide-dotted divide-gray-200 dark:divide-gray-700">
-            {displayListItems.map((listItem, index) => (
-              <SelectableListItem
-                key={`${title}-selectable-list-item-${index}`}
-                id={listItem.id}
-                token={listItem.token}
-                amount={listItem.amount}
-                leftDisplay={listItem.leftDisplay}
-                bottomDisplay={listItem.bottomDisplay}
-                outputs={listItem.outputs}
-                isActionable={listItem.isSelectable ?? !!canSelectItems}
-                isRequestProcessing={isActionProcessing}
-                isSelected={selectedIds[listItem.id]}
-                onSelect={(id) => {
-                  if (selectedIds[id]) {
-                    setSelectedIds((prevIds) => {
-                      const newIds = { ...prevIds }
-                      delete newIds[id]
-                      return newIds
-                    })
-                  } else {
-                    setSelectedIds((prevIds) => {
-                      return {
-                        ...prevIds,
-                        [id]: true,
-                      }
-                    })
-                  }
-                }}
-                chainId={chainId}
-              />
-            ))}
-          </div>
-        ) : emptyListMessage ? (
-          <EmptyState>{emptyListMessage}</EmptyState>
-        ) : (
-          <></>
-        )
+        <>
+          {/* With the filter there are two controls, more than the row of
+              the title holds in a narrow card: they get a row of their
+              own above the list. */}
+          {isFiltered && (
+            <div className="mb-1 flex items-center justify-end gap-1 text-gray-500">
+              {controls}
+              <BalanceFilter />
+            </div>
+          )}
+          {listBody}
+        </>
       }
     />
   )
@@ -353,6 +394,10 @@ export const SelectableListItem = ({
   const totalBalances =
     Object.keys(outputs).length > 0 ? outputs : { [token]: amount }
 
+  const value = displayUsdTotal(
+    parseTokensToCurrency.summary(totalBalances, chainId),
+  )
+
   if (!shouldDisplayToken) return <></>
 
   return (
@@ -407,10 +452,12 @@ export const SelectableListItem = ({
               </>
             )}
           </div>
-          <div>
-            {displayUsdTotal(
-              parseTokensToCurrency.summary(totalBalances, chainId),
+          <div
+            className={cn(
+              value === NO_PRICE && 'text-gray-500 dark:text-gray-400',
             )}
+          >
+            {value}
           </div>
         </div>
         {bottomDisplay && (

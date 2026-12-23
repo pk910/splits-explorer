@@ -26,7 +26,7 @@ import {
   IUpdatePassThroughAccountEvent,
 } from '~/types'
 import { displayBigNumber } from '~/utils/display'
-import { displayUsdSuffix, displayUsdTotal } from '~/utils/pricing'
+import { displayUsdSuffix, displayUsdTotalInText } from '~/utils/pricing'
 
 export const HistoryEventCreatePassThroughWallet = ({
   event,
@@ -120,7 +120,7 @@ export const HistoryEventPassThroughFunds = ({
     <HistoryRowItem
       icon={<BanknotesIcon />}
       color={`text-purple-500`}
-      text={`Distributed ${displayUsdTotal(currencyAmountSummary)}`.trim()}
+      text={`Distributed ${displayUsdTotalInText(currencyAmountSummary)}`.trim()}
       transactionId={event.transaction}
       timestamp={event.timestamp}
       subrows={
@@ -195,7 +195,7 @@ export const HistoryEventReceivePassThroughFunds = ({
     <HistoryRowItem
       icon={<BanknotesIcon />}
       color={`text-purple-500`}
-      text={`Received ${displayUsdTotal(currencyAmountSummary)}`.trim()}
+      text={`Received ${displayUsdTotalInText(currencyAmountSummary)}`.trim()}
       transactionId={event.transaction}
       timestamp={event.timestamp}
       subrows={
@@ -271,7 +271,7 @@ export const HistoryEventOwnerSwapDiversifierFunds = ({
     <HistoryRowItem
       icon={<BanknotesIcon />}
       color={`text-purple-500`}
-      text={`Owner distributed ${displayUsdTotal(currencyAmountSummary)}`.trim()}
+      text={`Owner distributed ${displayUsdTotalInText(currencyAmountSummary)}`.trim()}
       transactionId={event.transaction}
       timestamp={event.timestamp}
       subrows={
@@ -338,7 +338,7 @@ export const HistoryEventReceiveOwnerSwappedDiversifierFunds = ({
     <HistoryRowItem
       icon={<BanknotesIcon />}
       color={`text-purple-500`}
-      text={`Received ${displayUsdTotal(currencyAmountSummary)}`.trim()}
+      text={`Received ${displayUsdTotalInText(currencyAmountSummary)}`.trim()}
       transactionId={event.transaction}
       timestamp={event.timestamp}
       subrows={

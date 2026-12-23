@@ -3,6 +3,7 @@ import React from 'react'
 import EmptyState from '~/components/EmptyState'
 import { SecondarySegment } from '~/components/Segment'
 import SelectableList from '~/components/SelectableList'
+import UsdTotal from '~/components/UsdTotal'
 import WithdrawFundsSection from '~/components/WithdrawFundsSection'
 import useParseTokens from '~/hooks/useParseTokens'
 import { useUpstreamBalances } from '~/hooks/utils'
@@ -44,9 +45,11 @@ export const UserEarnings = ({
   return (
     <SecondarySegment
       title={'Total earned'}
-      count={displayUsdTotal(
-        addTokenValues(totalEarningsSummary, upstreamSummary),
-      )}
+      count={
+        <UsdTotal
+          total={addTokenValues(totalEarningsSummary, upstreamSummary)}
+        />
+      }
       body={
         <>
           {checkForBalance(user.splitmainBalances) ||

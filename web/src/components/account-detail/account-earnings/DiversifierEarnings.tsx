@@ -7,6 +7,10 @@ import { ChildSegment, SecondarySegment } from '~/components/Segment'
 import SelectableList from '~/components/SelectableList'
 import TokenLogo from '~/components/TokenLogo'
 import Tooltip from '~/components/Tooltip'
+import UsdTotal from '~/components/UsdTotal'
+import AddMissingTokens, {
+  NoBalances,
+} from '~/components/account-detail/AddMissingTokens'
 import { ZERO } from '~/constants/splits'
 import { useAppDispatch, useAppSelector } from '~/hooks/redux'
 import useParseTokens from '~/hooks/useParseTokens'
@@ -88,9 +92,12 @@ export const DiversifierEarnings = ({
   return (
     <SecondarySegment
       title={'Earnings'}
-      count={displayUsdTotal(totalEarningsSummary)}
+      count={<UsdTotal total={totalEarningsSummary} />}
       body={
         <div className="space-y-6">
+          {!checkForBalance(balanceDict) && (
+            <NoBalances account={passThroughWallet} />
+          )}
           {checkForBalance(balanceDict) || checkForBalance(distributedDict) ? (
             <>
               {checkForBalance(balanceDict) && (
@@ -223,6 +230,7 @@ const DiversifierBalances = ({
       <SelectableList
         title={'Balances'}
         tooltip={tooltipText}
+        controls={<AddMissingTokens account={passThroughWallet} />}
         count={displayUsdTotal(totalBalancesSummary)}
         listItems={Object.keys(passThroughWallet.balanceQuoteAmounts).map(
           (inputToken) => {

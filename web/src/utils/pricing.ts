@@ -49,12 +49,20 @@ export const NO_PRICE = 'No price'
 export const displayTokenValue = (value: number, hasPrice: boolean): string =>
   hasPrice ? displayCurrency(value) : NO_PRICE
 
-// A total over several tokens as text:
+// A total as text, for a figure that stands by itself:
 //   "$12.34"                            every token has a price
 //   "$12.34 + 2 tokens without price"   some have none
 //   "2 tokens without price"            none has a price
+//   "No price"                          it is one token, without a price
 //   "$0.00"                             there is nothing
 export const displayUsdTotal = (total: TokenValue): string => {
+  if (total.priced === 0 && total.unpriced === 1) return NO_PRICE
+  return displayUsdTotalInText(total)
+}
+
+// The same total as part of a sentence ("Withdrew ..."), where one token
+// without a price is still counted: "Withdrew 1 token without price".
+export const displayUsdTotalInText = (total: TokenValue): string => {
   if (total.priced === 0)
     return total.unpriced > 0
       ? `${tokens(total.unpriced)} without price`

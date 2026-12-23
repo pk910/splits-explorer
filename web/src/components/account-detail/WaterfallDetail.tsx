@@ -7,7 +7,6 @@ import AddressLink from '~/components/AddressLink'
 import SplitsAvatar from '~/components/SplitsAvatar'
 import StatusPill from '~/components/StatusPill'
 import AccountHeader from '~/components/account-detail/AccountHeader'
-import AddMissingTokens from '~/components/account-detail/AddMissingTokens'
 import ContractDetailContainer from '~/components/account-detail/ContractDetailContainer'
 import SplitRecipients from '~/components/account-detail/SplitRecipients'
 import WaterfallEarnings from '~/components/account-detail/account-earnings/WaterfallEarnings'
@@ -55,14 +54,7 @@ const WaterfallDetail = ({ account }: { account: IAccount }): JSX.Element => {
           <AccountHistory account={account} />
         </>
       }
-      rightColumn={
-        <div className="space-y-4">
-          <WaterfallEarnings waterfallModule={waterfallModule} />
-          <div className="flex justify-end">
-            <AddMissingTokens account={waterfallModule} />
-          </div>
-        </div>
-      }
+      rightColumn={<WaterfallEarnings waterfallModule={waterfallModule} />}
     />
   )
 }

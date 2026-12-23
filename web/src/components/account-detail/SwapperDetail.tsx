@@ -12,7 +12,6 @@ import {
 } from '~/components/SwapperDisplay'
 import TokenLogo from '~/components/TokenLogo'
 import AccountHeader from '~/components/account-detail/AccountHeader'
-import AddMissingTokens from '~/components/account-detail/AddMissingTokens'
 import ContractDetailContainer from '~/components/account-detail/ContractDetailContainer'
 import { SwapperEarnings } from '~/components/account-detail/account-earnings/SwapperEarnings'
 import AccountHistory from '~/components/account-detail/account-history/AccountHistory'
@@ -62,14 +61,7 @@ const SwapperDetail = ({ account }: { account: IAccount }): JSX.Element => {
           <AccountHistory account={account} />
         </>
       }
-      rightColumn={
-        <div className="space-y-4">
-          <SwapperEarnings swapper={swapper} />
-          <div className="flex justify-end">
-            <AddMissingTokens account={swapper} />
-          </div>
-        </div>
-      }
+      rightColumn={<SwapperEarnings swapper={swapper} />}
     />
   )
 }

@@ -8,6 +8,7 @@ import { SecondarySegment } from '~/components/Segment'
 import SelectableList from '~/components/SelectableList'
 import TokenLogo from '~/components/TokenLogo'
 import Tooltip from '~/components/Tooltip'
+import AddMissingTokens from '~/components/account-detail/AddMissingTokens'
 import { ADDRESS_ZERO } from '~/constants/addresses'
 import { SupportedChainId } from '~/constants/chains'
 import { MIN_TOKEN_BALANCE, ONE, ZERO } from '~/constants/splits'
@@ -375,6 +376,7 @@ const WaterfallBalances = ({
   return (
     <SelectableList
       title={'Balance'}
+      controls={<AddMissingTokens account={waterfallModule} />}
       tooltip={'These funds are waiting to be distributed'}
       count={displayUsdTotal(
         parseTokensToCurrency.summary(
