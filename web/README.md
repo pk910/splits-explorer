@@ -182,14 +182,14 @@ asked and the pages show the stored data with its age.
 - With a wallet connected: the wallet's balances and activity on the home
   page, and the contract actions: distribute, withdraw (including from the
   Warehouse), vesting releases, waterfall and pass-through actions, editing
-  and transferring control, and creating Splits, liquid Splits, Waterfalls
-  and Swappers.
+  and transferring control, and creating Splits, liquid Splits, Waterfalls,
+  Swappers and Diversifiers.
 
 The hosted Explorer had more. This copy leaves out sign-in, teams, saved
 labels and the address book, watched wallets, statements, the admin pages,
-featured accounts, link-preview images, creating Diversifiers, and swapping
-the balances of Swappers and Diversifiers. Their balances still display,
-quoted by their oracle.
+featured accounts, link-preview images, and swapping the balances of
+Swappers and Diversifiers. Their balances still display, quoted by their
+oracle.
 
 USD values come from the data store: the indexer publishes one price file
 per chain that is not a testnet (`v1/{chain}/prices`), and the browser asks

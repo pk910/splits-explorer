@@ -1,8 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 
 import { getSplitMainAddress } from '@0xsplits/splits-sdk/constants'
-import { recoupFactoryAbi } from '@0xsplits/splits-sdk/constants/abi'
 import {
+  diversifierFactoryAbi,
+  recoupFactoryAbi,
+} from '@0xsplits/splits-sdk/constants/abi'
+import {
+  useCreateDiversifier as sdkCreateDiversifierHook,
   useCreateRecoup as sdkCreateRecoupHook,
   usePassThroughWalletExecCalls as sdkExecCallsHook,
 } from '@0xsplits/splits-sdk-react'
@@ -172,6 +176,130 @@ export const useCreateRecoup = (): {
   )
 
   return { createRecoup, isProcessing, isCreated }
+}
+
+// What a new Diversifier is created with. Percentages as the forms hold
+// them: 25 for a quarter of the income, 1 for a discount of 1%.
+export type NewDiversifier = {
+  owner: string
+  paused: boolean
+  // The contract that names the prices for the swaps; an existing one.
+  oracle: string
+  // The discount of every Swapper the Diversifier is created with.
+  defaultScaledOfferFactor: number
+  recipients: {
+    beneficiary: string
+    ownership: number
+    // The token the share is swapped into; without one the share is
+    // passed on as it comes.
+    outputToken?: string
+  }[]
+}
+
+export const useCreateDiversifier = (): {
+  createDiversifier: (diversifier: NewDiversifier) => Promise<void>
+  isProcessing: boolean
+  isCreated: boolean
+} => {
+  const [isProcessing, setIsProcessing] = useState(false)
+  const [isCreated, setIsCreated] = useState(false)
+  const { data: walletClient } = useWalletClient()
+
+  const isCanceled = useRef<boolean>(false)
+  useEffect(() => {
+    return () => {
+      isCanceled.current = true
+    }
+  }, [])
+
+  const toastId = useRef<string | number>('')
+  const toastMessage = 'Creating Diversifier'
+  const {
+    createDiversifier: sdkCreateDiversifier,
+    error,
+    txHash,
+  } = sdkCreateDiversifierHook()
+  useTransactionPending({
+    txHash,
+    toastId: toastId.current,
+    toastMessage,
+  })
+  useTransactionError({
+    error,
+    toastMessage,
+    toastId: toastId.current,
+    isProcessing,
+  })
+
+  const createDiversifier = useCallback(
+    async (diversifier: NewDiversifier) => {
+      if (!walletClient) {
+        toast.error('Wallet not connected')
+        return
+      }
+
+      toastId.current = toast.loading(
+        <WalletApprovalPendingMessage message={`${toastMessage}...`} />,
+      )
+      setIsProcessing(true)
+      try {
+        const result = await sdkCreateDiversifier({
+          owner: diversifier.owner,
+          paused: diversifier.paused,
+          oracleParams: { address: diversifier.oracle },
+          recipients: diversifier.recipients.map((recipient) =>
+            recipient.outputToken
+              ? {
+                  swapperParams: {
+                    beneficiary: recipient.beneficiary,
+                    tokenToBeneficiary: recipient.outputToken,
+                    defaultScaledOfferFactorPercent:
+                      diversifier.defaultScaledOfferFactor,
+                    scaledOfferFactorOverrides: [],
+                  },
+                  percentAllocation: recipient.ownership,
+                }
+              : {
+                  address: recipient.beneficiary,
+                  percentAllocation: recipient.ownership,
+                },
+          ),
+          transactionOverrides: getTransactionOverrides(),
+        })
+        const event = result?.[0]
+        const decodedLog = event
+          ? decodeEventLog({
+              abi: diversifierFactoryAbi,
+              data: event.data,
+              topics: event.topics,
+            })
+          : undefined
+        const diversifierId = decodedLog?.args?.diversifier
+
+        if (event?.blockNumber && diversifierId) {
+          toast.success(
+            <TransactionConfirmedMessage
+              chainId={walletClient.chain.id}
+              message="Diversifier created"
+              transactionId={event.transactionHash}
+              address={diversifierId}
+            />,
+            { id: toastId.current, ...UNTIL_DISMISSED },
+          )
+          setIsCreated(true)
+        } else {
+          toast.error(`Error ${lowercaseFirstLetter(toastMessage)}`, {
+            id: toastId.current,
+          })
+        }
+      } finally {
+        if (!isCanceled.current) setIsProcessing(false)
+      }
+    },
+    [walletClient, sdkCreateDiversifier],
+  )
+
+  return { createDiversifier, isProcessing, isCreated }
 }
 
 export type EditDiversifierConfig = {

@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react'
 
 import {
+  DIVERSIFIER_CHAIN_IDS,
   ORACLE_CHAIN_IDS,
   SWAPPER_CHAIN_IDS,
 } from '@0xsplits/splits-sdk/constants'
@@ -40,8 +41,11 @@ export default function NewContract(): JSX.Element {
   const supportsWaterfall = CHAIN_INFO[selectedChainId].supportsWaterfall
   const supportsLiquidSplits = CHAIN_INFO[selectedChainId].supportsLiquidSplits
 
-  // Needs its factory and, for prices, the oracle of the network.
+  // Both need their factory and, for prices, the oracle of the network.
   const supportsSwapper = SWAPPER_CHAIN_IDS.includes(selectedChainId)
+  const supportsDiversifier =
+    DIVERSIFIER_CHAIN_IDS.includes(selectedChainId) &&
+    ORACLE_CHAIN_IDS.includes(selectedChainId)
 
   const contracts = [
     {
@@ -71,6 +75,14 @@ export default function NewContract(): JSX.Element {
       link: '/new/swapper',
       icon: <AccountType type="swapper" size={20} />,
       isEnabled: supportsSwapper && ORACLE_CHAIN_IDS.includes(selectedChainId),
+      disabledTooltip: 'Not available on this network',
+    },
+    {
+      title: 'Diversifier',
+      description: 'Split income and swap each share into a token of choice',
+      link: '/new/diversifier',
+      icon: <AccountType type="passThroughWallet" size={20} />,
+      isEnabled: supportsDiversifier,
       disabledTooltip: 'Not available on this network',
     },
   ]
