@@ -52,12 +52,14 @@ export const getExplorerTransactionLinkChainId: (
   return `${explorerLink}tx/${transactionId}`
 }
 
+// "0x" and six characters of each end of an address: 0x123456...abcdef.
+// `length` is how much of the start is kept.
 export const shortenAddress: (arg0: string, arg1?: number) => string = (
   address,
-  length = 6,
+  length = 8,
 ) => {
   const start = address.slice(0, length)
-  const end = address.slice(address.length - 4)
+  const end = address.slice(address.length - 6)
   return `${start}...${end}`
 }
 

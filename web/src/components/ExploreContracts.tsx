@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 
 import AccountType from '~/components/AccountType'
-import AddressLink from '~/components/AddressLink'
 import ChainLogo from '~/components/ChainLogo'
+import Link from '~/components/Link'
 import LoadMore from '~/components/LoadMore'
 import LoadingSpinner from '~/components/LoadingSpinner'
 import SplitsAvatar from '~/components/SplitsAvatar'
 import Tooltip from '~/components/Tooltip'
+import AccountPopover from '~/components/account-preview/AccountPopover'
 import SelectInput from '~/components/inputs/SelectInput'
 import { CHAIN_INFO, SupportedChainId } from '~/constants/chains'
 import {
@@ -16,7 +17,10 @@ import {
   openContractList,
   storedContractList,
 } from '~/data/contracts'
+import { useDisplayName } from '~/hooks/useENS'
 import { useAllChainIds } from '~/hooks/utils'
+import { IAddress } from '~/types'
+import { getAddress } from '~/utils/addresses'
 import { displayTimeSince } from '~/utils/display'
 import { captureException } from '~/utils/errors'
 
@@ -62,6 +66,37 @@ const TYPE_FILTERS: {
 
 const ALL = 'all'
 
+// The contract as a link: its name if it has one, otherwise its address
+// in full where the row has the room and shortened where it has not.
+const ContractAddress = ({
+  address,
+  chainId,
+}: {
+  address: IAddress
+  chainId: SupportedChainId
+}): JSX.Element => {
+  const full = useDisplayName(address, chainId, false)
+  const short = useDisplayName(getAddress(address), chainId)
+  const hasName = full.toLowerCase() !== address.toLowerCase()
+  return (
+    <AccountPopover account={{ address, chainId }}>
+      <Link
+        path={`/accounts/${address}?chainId=${chainId}`}
+        className="whitespace-nowrap hover:underline"
+      >
+        {hasName ? (
+          short
+        ) : (
+          <>
+            <span className="hidden xl:inline">{getAddress(address)}</span>
+            <span className="xl:hidden">{short}</span>
+          </>
+        )}
+      </Link>
+    </AccountPopover>
+  )
+}
+
 const ContractRow = ({
   contract,
   hasNetwork,
@@ -79,9 +114,9 @@ const ContractRow = ({
             chainId={chainId}
             fallbackType={contract.type}
             size={24}
-            className="shrink-0"
+            className="hidden shrink-0 sm:block"
           />
-          <AddressLink address={contract.address} chainId={chainId} />
+          <ContractAddress address={contract.address} chainId={chainId} />
         </div>
       </td>
       <td className="p-2">
@@ -257,11 +292,11 @@ const ExploreContracts = (): JSX.Element => {
                       Contract
                     </th>
                     <th className="border-b border-black/10 p-2 font-normal dark:border-white/10">
-                      Type
+                      <span className="sr-only sm:not-sr-only">Type</span>
                     </th>
                     {hasNetwork && (
                       <th className="border-b border-black/10 p-2 font-normal dark:border-white/10">
-                        Network
+                        <span className="sr-only sm:not-sr-only">Network</span>
                       </th>
                     )}
                     <th className="border-b border-black/10 p-2 text-right font-normal dark:border-white/10">

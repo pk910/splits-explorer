@@ -67,7 +67,8 @@ export const FeedItem = ({ event }: { event: IAccountEvent }) => {
       <SplitsAvatar address={event.account} size={40} />
       <div className="flex min-w-0 flex-grow justify-between space-x-4 overflow-hidden text-sm">
         <div className="min-w-0 space-y-1 overflow-hidden">
-          <div className="inline space-x-1">
+          {/* Two lines at most: a row has room for them and the time. */}
+          <div className="line-clamp-2 space-x-1">
             <AddressLink
               multichain
               address={event.account}
