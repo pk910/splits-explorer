@@ -410,6 +410,44 @@ func TestRefusedReportsAreBounded(t *testing.T) {
 	assert.True(t, cs.has(addr(maxRefused), addr(1)))
 }
 
+// A problem that lasts is a warning when it starts, hourly while it lasts
+// and a line when it is over, not a warning at every turn.
+func TestLastingTroubleIsNotLoggedAtEveryTurn(t *testing.T) {
+	log := logrus.New()
+	log.SetOutput(io.Discard)
+	log.SetLevel(logrus.DebugLevel)
+
+	levels := make([]logrus.Level, 0, 8)
+	log.AddHook(levelHook(func(level logrus.Level) { levels = append(levels, level) }))
+
+	var lasting trouble
+
+	start := time.Unix(1_700_000_000, 0)
+	down := []string{"receiver: the receiver answered 502"}
+
+	lasting.report(log, start, nil, "down", "up again")
+	lasting.report(log, start.Add(time.Minute), down, "down", "up again")
+	lasting.report(log, start.Add(2*time.Minute), down, "down", "up again")
+	lasting.report(log, start.Add(59*time.Minute), down, "down", "up again")
+	lasting.report(log, start.Add(62*time.Minute), down, "down", "up again")
+	lasting.report(log, start.Add(63*time.Minute), nil, "down", "up again")
+	lasting.report(log, start.Add(64*time.Minute), nil, "down", "up again")
+
+	assert.Equal(t, []logrus.Level{
+		logrus.WarnLevel, logrus.DebugLevel, logrus.DebugLevel, logrus.WarnLevel, logrus.InfoLevel,
+	}, levels)
+}
+
+type levelHook func(level logrus.Level)
+
+func (levelHook) Levels() []logrus.Level { return logrus.AllLevels }
+
+func (h levelHook) Fire(entry *logrus.Entry) error {
+	h(entry.Level)
+
+	return nil
+}
+
 func TestConfig(t *testing.T) {
 	cfg := Config{}.WithDefaults()
 	assert.False(t, cfg.Enabled)

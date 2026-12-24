@@ -71,6 +71,10 @@ type Service struct {
 	// cursor says which chain is checked next.
 	cursor int
 
+	// lasting is the problem of taking reports over while it lasts; it
+	// belongs to the goroutine of the loop.
+	lasting trouble
+
 	counted counters
 }
 
@@ -244,9 +248,12 @@ func (s *Service) poll(ctx context.Context) {
 		problems = append(problems, fmt.Sprintf("receiver: %v", err))
 	}
 
-	if len(problems) > 0 && ctx.Err() == nil {
-		s.log.WithField("problems", problems).Warn("could not take over all reports of held tokens")
+	if ctx.Err() != nil {
+		return
 	}
+
+	s.lasting.report(s.log, s.now(), problems, "could not take over all reports of held tokens",
+		"reports of held tokens are taken over again")
 }
 
 // refresh reads the stored state of a chain once, and its registry.
@@ -820,4 +827,42 @@ func (s *Service) Stats() Stats {
 	}
 
 	return out
+}
+
+// trouble keeps a problem that lasts from being logged at every turn: it
+// is a warning when it starts, once an hour while it lasts, and a line when
+// it is over. It is used by one goroutine.
+type trouble struct {
+	since, logged time.Time
+}
+
+// repeatEvery is how often a problem that lasts is logged again.
+const repeatEvery = time.Hour
+
+// report logs the problems of a turn, or that an earlier problem is over.
+func (t *trouble) report(log logrus.FieldLogger, now time.Time, problems []string, what, over string) {
+	if len(problems) == 0 {
+		if !t.since.IsZero() {
+			log.WithField("lasted", now.Sub(t.since).Round(time.Second).String()).Info(over)
+		}
+
+		*t = trouble{}
+
+		return
+	}
+
+	entry := log.WithField("problems", problems)
+
+	switch {
+	case t.since.IsZero():
+		t.since, t.logged = now, now
+
+		entry.Warn(what)
+	case now.Sub(t.logged) >= repeatEvery:
+		t.logged = now
+
+		entry.WithField("for", now.Sub(t.since).Round(time.Second).String()).Warn(what)
+	default:
+		entry.Debug(what)
+	}
 }

@@ -63,6 +63,10 @@ type Service struct {
 	// pageBits is how the last files of a chain were split.
 	pageBits map[uint64]uint32
 
+	// lasting is the problem of the rounds while it lasts; it belongs to
+	// the goroutine of the rounds.
+	lasting trouble
+
 	counted counters
 }
 
@@ -284,13 +288,12 @@ func (s *Service) round(ctx context.Context) {
 		"requests": requests, "failed": failures, "took": s.now().Sub(started).Round(time.Second).String(),
 	}
 
-	if len(problems) > 0 && ctx.Err() == nil {
-		s.log.WithFields(fields).WithField("problems", problems).Warn("round of prices with problems")
-
+	if ctx.Err() != nil {
 		return
 	}
 
 	s.log.WithFields(fields).Debug("round of prices")
+	s.lasting.report(s.log, s.now(), problems, "round of prices with problems", "the rounds of prices are without problems again")
 }
 
 // spread sends the requests of a round to one service, evenly over the
@@ -1022,4 +1025,42 @@ func (s *Service) Stats() Stats {
 	}
 
 	return out
+}
+
+// trouble keeps a problem that lasts from being logged at every turn: it
+// is a warning when it starts, once an hour while it lasts, and a line when
+// it is over. It is used by one goroutine.
+type trouble struct {
+	since, logged time.Time
+}
+
+// repeatEvery is how often a problem that lasts is logged again.
+const repeatEvery = time.Hour
+
+// report logs the problems of a turn, or that an earlier problem is over.
+func (t *trouble) report(log logrus.FieldLogger, now time.Time, problems []string, what, over string) {
+	if len(problems) == 0 {
+		if !t.since.IsZero() {
+			log.WithField("lasted", now.Sub(t.since).Round(time.Second).String()).Info(over)
+		}
+
+		*t = trouble{}
+
+		return
+	}
+
+	entry := log.WithField("problems", problems)
+
+	switch {
+	case t.since.IsZero():
+		t.since, t.logged = now, now
+
+		entry.Warn(what)
+	case now.Sub(t.logged) >= repeatEvery:
+		t.logged = now
+
+		entry.WithField("for", now.Sub(t.since).Round(time.Second).String()).Warn(what)
+	default:
+		entry.Debug(what)
+	}
 }
