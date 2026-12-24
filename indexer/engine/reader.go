@@ -56,7 +56,8 @@ func (r fileReader) Read(_ context.Context, key string) ([]byte, bool, error) {
 // is written once and not read by the indexer (the details of events, in
 // packs or in files of their own, and the journals) and without what is
 // written outside a batch and read once at a start (the state of the
-// prices and of the reports of held tokens, the prices and the token list). What spans chains (the status, the feed over all
+// prices and of the reports of held tokens, the prices, the token list and the
+// lists of contracts). What spans chains (the status, the feed over all
 // chains) is derived anew for every write.
 func Cacheable(key string) bool {
 	rest, ok := strings.CutPrefix(key, files.Prefix)
@@ -74,7 +75,7 @@ func Cacheable(key string) bool {
 	case strings.HasPrefix(rest, "x/j/"), strings.HasPrefix(rest, "p/"), strings.Contains(rest, "/d/"):
 		return false
 	case rest == "x/hints", rest == "x/prices", rest == "prices", strings.HasPrefix(rest, "prices/"),
-		rest == "tokens", strings.HasPrefix(rest, "tokens/"):
+		rest == "tokens", strings.HasPrefix(rest, "tokens/"), rest == "x/lists", strings.HasPrefix(rest, "c/"):
 		// Written outside a batch, so no journal brings a cached copy up
 		// to date after a write that the process did not survive.
 		return false

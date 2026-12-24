@@ -54,6 +54,10 @@ type Catalog struct {
 	// the store.
 	list *tokenList
 
+	// lists is what the public lists of the contracts reflect, once the
+	// store was asked.
+	lists *contractLists
+
 	// read is when this process last read what a token says of itself,
 	// by address.
 	read map[string]time.Time

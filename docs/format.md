@@ -36,6 +36,8 @@ numbers without padding.
 | `v1/{chain}/a/{addr}/m/{n}` | 5 | `MembersPage` | when members or what they earned change | 30 s |
 | `v1/{chain}/a/{addr}/r/{n}` | 6 | `RelationsChunk` | when a relation in it is added, ends or changes its share | 30 s |
 | `v1/{chain}/a/{addr}/t/{n}` | 7 | `TotalsPage` | when a total in it changes | 30 s |
+| `v1/{chain}/c/{series}` | 13 | `ContractList`, section 5c | when a contract of the series is created | 30 s |
+| `v1/{chain}/c/{series}/{n}` | 14 | `ContractPage`, section 5c | until it is full | 30 s, then never-changing |
 | `v1/{chain}/tokens` | 12 | `Tokens`, section 5b | when the indexer meets a new token | 5 min |
 | `v1/{chain}/tokens/{n}` | 12 | `Tokens`, section 5b | the same | 5 min |
 | `v1/{chain}/prices` | 11 | `Prices`, section 5a | after a round of price requests, if it differs | 5 min |
@@ -373,6 +375,48 @@ The indexer writes the files that differ from the store when it starts and after
 batch in which it met a new token. With `v1/{chain}/prices`, which is ordered and paged
 the same way, the list gives every known token and its price where it has one.
 
+## 5c. Contract lists
+
+`v1/{chain}/c/{series}` lists the contracts of a chain in the order they were created,
+for every chain, testnets and frozen ones included. There is one series for all
+contracts, `all`, and one for each type the store tells apart:
+
+| Series | Type (`AccountType`) |
+|---|---|
+| `split` | 2, a split of SplitMain (v1) |
+| `split-v2`, `split-v2o1`, `split-v2o2` | 3, 4, 5: a v2 split wallet of the 2.0, 2.1 and 2.2 factories. Push and pull splits are not told apart |
+| `vesting` | 6 |
+| `waterfall` | 7 |
+| `liquid-split` | 8 |
+| `swapper` | 9 |
+| `pass-through-wallet` | 10; a diversifier is a pass-through wallet and not told apart |
+
+Oracles are in no list. A series without a contract has no files (403).
+
+The index `ContractList` holds `count`, the number of contracts of the series,
+`page_size` (1000) and `pages`. The contracts are in pages `c/{series}/{n}`: page 0
+holds the oldest `page_size` contracts, the last page, `pages - 1`, the newest and
+fewer than a full page unless it just filled. A page that is full is never written
+again and is served as never-changing; only the last page and the index change. So a
+reader that wants the newest contracts reads the index, then page `pages - 1`, then the
+pages before it.
+
+A `ContractPage` lists its contracts the newest first, each with `address`, `type` and
+`created_block`. `newest_time` and `oldest_time` are the times of the blocks of its
+first and its last entry, in Unix seconds; the time of an entry between them is
+reckoned from its block's place between those two blocks. The times of the pages of
+`all` are read from the chain, those of a type's pages are reckoned from them and can
+be off by minutes. Both are zero for a chain the indexer has no endpoint for (a frozen
+chain): there the block is all there is.
+
+The order is that of the blocks for the contracts the lists were first made from, and
+the order in which the indexer met them for all later ones, which is that of their
+blocks as well. An address is listed once, with the type it was first given.
+
+The indexer writes the lists from its registry when it starts and after a batch that
+created a contract: the last page and the index of `all` and of each type that got a
+contract, and one more page for every thousand contracts a batch created.
+
 ## 6. Size limits
 
 Sizes are those of the stored file. "Aimed at" is where the layout moves entries on to
@@ -390,7 +434,7 @@ read; the indexer reports each such file in its log and counts them in the statu
 | members page, totals page | 64 KiB | 256 KiB |
 | detail, activity index, feed | | 256 KiB |
 | detail pack | | 4 MiB |
-| prices, token list | 64 KiB | 256 KiB |
+| prices, token list, contract page | 64 KiB | 256 KiB |
 
 ## 7. What an event writes
 

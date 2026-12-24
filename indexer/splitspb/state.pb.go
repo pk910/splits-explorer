@@ -301,6 +301,64 @@ func (x *HintState) GetRefused() []*HintState_Hint {
 	return nil
 }
 
+// ContractListState is v1/{chain}/x/lists: how much of the contract registry
+// the lists of the chain's contracts reflect.
+type ContractListState struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Number of registry entries the lists were first made from. Those are
+	// listed in the order of their blocks; what the registry took in later
+	// follows in the order it was taken in.
+	Initial uint64 `protobuf:"varint,1,opt,name=initial,proto3" json:"initial,omitempty"`
+	// Number of registry entries the lists reflect.
+	Listed        uint64 `protobuf:"varint,2,opt,name=listed,proto3" json:"listed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ContractListState) Reset() {
+	*x = ContractListState{}
+	mi := &file_splits_v1_state_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ContractListState) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ContractListState) ProtoMessage() {}
+
+func (x *ContractListState) ProtoReflect() protoreflect.Message {
+	mi := &file_splits_v1_state_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ContractListState.ProtoReflect.Descriptor instead.
+func (*ContractListState) Descriptor() ([]byte, []int) {
+	return file_splits_v1_state_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *ContractListState) GetInitial() uint64 {
+	if x != nil {
+		return x.Initial
+	}
+	return 0
+}
+
+func (x *ContractListState) GetListed() uint64 {
+	if x != nil {
+		return x.Listed
+	}
+	return 0
+}
+
 // Journal is v1/{chain}/x/j/{batch}: everything one batch writes. It is
 // stored before any of its objects, so that a batch that was interrupted
 // can be applied again. Every entry replaces a whole object, which makes
@@ -320,7 +378,7 @@ type Journal struct {
 
 func (x *Journal) Reset() {
 	*x = Journal{}
-	mi := &file_splits_v1_state_proto_msgTypes[5]
+	mi := &file_splits_v1_state_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -332,7 +390,7 @@ func (x *Journal) String() string {
 func (*Journal) ProtoMessage() {}
 
 func (x *Journal) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_state_proto_msgTypes[5]
+	mi := &file_splits_v1_state_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -345,7 +403,7 @@ func (x *Journal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Journal.ProtoReflect.Descriptor instead.
 func (*Journal) Descriptor() ([]byte, []int) {
-	return file_splits_v1_state_proto_rawDescGZIP(), []int{5}
+	return file_splits_v1_state_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *Journal) GetChain() uint64 {
@@ -421,7 +479,7 @@ type PriceState_Token struct {
 
 func (x *PriceState_Token) Reset() {
 	*x = PriceState_Token{}
-	mi := &file_splits_v1_state_proto_msgTypes[6]
+	mi := &file_splits_v1_state_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -433,7 +491,7 @@ func (x *PriceState_Token) String() string {
 func (*PriceState_Token) ProtoMessage() {}
 
 func (x *PriceState_Token) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_state_proto_msgTypes[6]
+	mi := &file_splits_v1_state_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -544,7 +602,7 @@ type HintState_Hint struct {
 
 func (x *HintState_Hint) Reset() {
 	*x = HintState_Hint{}
-	mi := &file_splits_v1_state_proto_msgTypes[7]
+	mi := &file_splits_v1_state_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -556,7 +614,7 @@ func (x *HintState_Hint) String() string {
 func (*HintState_Hint) ProtoMessage() {}
 
 func (x *HintState_Hint) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_state_proto_msgTypes[7]
+	mi := &file_splits_v1_state_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -626,7 +684,7 @@ type Journal_Put struct {
 
 func (x *Journal_Put) Reset() {
 	*x = Journal_Put{}
-	mi := &file_splits_v1_state_proto_msgTypes[8]
+	mi := &file_splits_v1_state_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -638,7 +696,7 @@ func (x *Journal_Put) String() string {
 func (*Journal_Put) ProtoMessage() {}
 
 func (x *Journal_Put) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_state_proto_msgTypes[8]
+	mi := &file_splits_v1_state_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -651,7 +709,7 @@ func (x *Journal_Put) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Journal_Put.ProtoReflect.Descriptor instead.
 func (*Journal_Put) Descriptor() ([]byte, []int) {
-	return file_splits_v1_state_proto_rawDescGZIP(), []int{5, 0}
+	return file_splits_v1_state_proto_rawDescGZIP(), []int{6, 0}
 }
 
 func (x *Journal_Put) GetKey() string {
@@ -729,7 +787,10 @@ const file_splits_v1_state_proto_rawDesc = "" +
 	"\x05token\x18\x02 \x01(\fR\x05token\x12\x12\n" +
 	"\x04time\x18\x03 \x01(\x04R\x04time\x12\x14\n" +
 	"\x05block\x18\x04 \x01(\x04R\x05block\x12&\n" +
-	"\x05known\x18\x05 \x01(\v2\x10.splits.v1.TokenR\x05known\"\xb1\x02\n" +
+	"\x05known\x18\x05 \x01(\v2\x10.splits.v1.TokenR\x05known\"E\n" +
+	"\x11ContractListState\x12\x18\n" +
+	"\ainitial\x18\x01 \x01(\x04R\ainitial\x12\x16\n" +
+	"\x06listed\x18\x02 \x01(\x04R\x06listed\"\xb1\x02\n" +
 	"\aJournal\x12\x14\n" +
 	"\x05chain\x18\x01 \x01(\x04R\x05chain\x12\x14\n" +
 	"\x05batch\x18\x02 \x01(\x04R\x05batch\x12\x1d\n" +
@@ -758,34 +819,35 @@ func file_splits_v1_state_proto_rawDescGZIP() []byte {
 	return file_splits_v1_state_proto_rawDescData
 }
 
-var file_splits_v1_state_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_splits_v1_state_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_splits_v1_state_proto_goTypes = []any{
-	(*Contract)(nil),         // 0: splits.v1.Contract
-	(*ContractsChunk)(nil),   // 1: splits.v1.ContractsChunk
-	(*TokensChunk)(nil),      // 2: splits.v1.TokensChunk
-	(*PriceState)(nil),       // 3: splits.v1.PriceState
-	(*HintState)(nil),        // 4: splits.v1.HintState
-	(*Journal)(nil),          // 5: splits.v1.Journal
-	(*PriceState_Token)(nil), // 6: splits.v1.PriceState.Token
-	(*HintState_Hint)(nil),   // 7: splits.v1.HintState.Hint
-	(*Journal_Put)(nil),      // 8: splits.v1.Journal.Put
-	(AccountType)(0),         // 9: splits.v1.AccountType
-	(OracleKind)(0),          // 10: splits.v1.OracleKind
-	(*Token)(nil),            // 11: splits.v1.Token
-	(PriceSource)(0),         // 12: splits.v1.PriceSource
+	(*Contract)(nil),          // 0: splits.v1.Contract
+	(*ContractsChunk)(nil),    // 1: splits.v1.ContractsChunk
+	(*TokensChunk)(nil),       // 2: splits.v1.TokensChunk
+	(*PriceState)(nil),        // 3: splits.v1.PriceState
+	(*HintState)(nil),         // 4: splits.v1.HintState
+	(*ContractListState)(nil), // 5: splits.v1.ContractListState
+	(*Journal)(nil),           // 6: splits.v1.Journal
+	(*PriceState_Token)(nil),  // 7: splits.v1.PriceState.Token
+	(*HintState_Hint)(nil),    // 8: splits.v1.HintState.Hint
+	(*Journal_Put)(nil),       // 9: splits.v1.Journal.Put
+	(AccountType)(0),          // 10: splits.v1.AccountType
+	(OracleKind)(0),           // 11: splits.v1.OracleKind
+	(*Token)(nil),             // 12: splits.v1.Token
+	(PriceSource)(0),          // 13: splits.v1.PriceSource
 }
 var file_splits_v1_state_proto_depIdxs = []int32{
-	9,  // 0: splits.v1.Contract.type:type_name -> splits.v1.AccountType
-	10, // 1: splits.v1.Contract.oracle:type_name -> splits.v1.OracleKind
+	10, // 0: splits.v1.Contract.type:type_name -> splits.v1.AccountType
+	11, // 1: splits.v1.Contract.oracle:type_name -> splits.v1.OracleKind
 	0,  // 2: splits.v1.ContractsChunk.contracts:type_name -> splits.v1.Contract
-	11, // 3: splits.v1.TokensChunk.tokens:type_name -> splits.v1.Token
-	6,  // 4: splits.v1.PriceState.tokens:type_name -> splits.v1.PriceState.Token
-	7,  // 5: splits.v1.HintState.pending:type_name -> splits.v1.HintState.Hint
-	7,  // 6: splits.v1.HintState.verified:type_name -> splits.v1.HintState.Hint
-	7,  // 7: splits.v1.HintState.refused:type_name -> splits.v1.HintState.Hint
-	8,  // 8: splits.v1.Journal.puts:type_name -> splits.v1.Journal.Put
-	12, // 9: splits.v1.PriceState.Token.source:type_name -> splits.v1.PriceSource
-	11, // 10: splits.v1.HintState.Hint.known:type_name -> splits.v1.Token
+	12, // 3: splits.v1.TokensChunk.tokens:type_name -> splits.v1.Token
+	7,  // 4: splits.v1.PriceState.tokens:type_name -> splits.v1.PriceState.Token
+	8,  // 5: splits.v1.HintState.pending:type_name -> splits.v1.HintState.Hint
+	8,  // 6: splits.v1.HintState.verified:type_name -> splits.v1.HintState.Hint
+	8,  // 7: splits.v1.HintState.refused:type_name -> splits.v1.HintState.Hint
+	9,  // 8: splits.v1.Journal.puts:type_name -> splits.v1.Journal.Put
+	13, // 9: splits.v1.PriceState.Token.source:type_name -> splits.v1.PriceSource
+	12, // 10: splits.v1.HintState.Hint.known:type_name -> splits.v1.Token
 	11, // [11:11] is the sub-list for method output_type
 	11, // [11:11] is the sub-list for method input_type
 	11, // [11:11] is the sub-list for extension type_name
@@ -805,7 +867,7 @@ func file_splits_v1_state_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_splits_v1_state_proto_rawDesc), len(file_splits_v1_state_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   9,
+			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

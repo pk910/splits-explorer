@@ -95,6 +95,11 @@ func TestKeys(t *testing.T) {
 	assert.Equal(t, "v1/10/x/contracts/0", ContractsKey(10, 0))
 	assert.Equal(t, "v1/10/x/tokens/2", TokensKey(10, 2))
 	assert.Equal(t, "v1/10/x/j/77", JournalKey(10, 77))
+	assert.Equal(t, "v1/10/c/all", ContractListKey(10, "all"))
+	assert.Equal(t, "v1/10/c/vesting/3", ContractPageKey(10, "vesting", 3))
+	assert.Equal(t, "v1/10/x/lists", ContractListStateKey(10))
+	assert.True(t, IsPrivate(ContractListStateKey(10)))
+	assert.False(t, IsPrivate(ContractListKey(10, "all")))
 
 	assert.True(t, IsPrivate(JournalKey(10, 77)))
 	assert.True(t, IsPrivate(CursorKey(10)))

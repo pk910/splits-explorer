@@ -36,12 +36,17 @@ const (
 	KindDetailPack Kind = 10
 	KindPrices     Kind = 11
 	KindTokenList  Kind = 12
+	// KindContractList and KindContractPage are the index and the pages of
+	// a list of a chain's contracts.
+	KindContractList Kind = 13
+	KindContractPage Kind = 14
 
 	KindContracts  Kind = 16
 	KindTokens     Kind = 17
 	KindJournal    Kind = 18
 	KindPriceState Kind = 19
 	KindHintState  Kind = 20
+	KindListState  Kind = 21
 )
 
 func (k Kind) String() string {
@@ -70,6 +75,12 @@ func (k Kind) String() string {
 		return "prices"
 	case KindTokenList:
 		return "token list"
+	case KindContractList:
+		return "contract list"
+	case KindContractPage:
+		return "contract page"
+	case KindListState:
+		return "list state"
 	case KindPriceState:
 		return "price state"
 	case KindHintState:
@@ -91,6 +102,7 @@ func Kinds() []Kind {
 	return []Kind{
 		KindHead, KindActivityChunk, KindActivityIndex, KindDetail, KindMembersPage,
 		KindRelationsChunk, KindTotalsPage, KindFeed, KindFeedChunk, KindPrices, KindTokenList,
+		KindContractList, KindContractPage,
 	}
 }
 
@@ -124,9 +136,9 @@ func LimitOf(kind Kind) Limit {
 		return Limit{Target: 32 * KiB, Hard: 64 * KiB}
 	case KindActivityChunk, KindFeedChunk, KindRelationsChunk:
 		return Limit{Target: 32 * KiB, Hard: 256 * KiB}
-	case KindMembersPage, KindTotalsPage, KindPrices, KindTokenList:
+	case KindMembersPage, KindTotalsPage, KindPrices, KindTokenList, KindContractPage:
 		return Limit{Target: 64 * KiB, Hard: 256 * KiB}
-	case KindDetail, KindActivityIndex, KindFeed:
+	case KindDetail, KindActivityIndex, KindFeed, KindContractList:
 		return Limit{Hard: 256 * KiB}
 	case KindDetailPack:
 		return Limit{Hard: 4096 * KiB}

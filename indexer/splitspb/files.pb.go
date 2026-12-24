@@ -4095,6 +4095,139 @@ func (x *Tokens) GetTokens() []*Token {
 	return nil
 }
 
+// ContractList is v1/{chain}/c/{series}: how many contracts a list of a
+// chain's contracts holds. A series is "all" or the name of one type; its
+// contracts are in the order they were created, in pages of page_size.
+type ContractList struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Number of contracts in the series.
+	Count uint32 `protobuf:"varint,1,opt,name=count,proto3" json:"count,omitempty"`
+	// Number of contracts in every page but the last.
+	PageSize uint32 `protobuf:"varint,2,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	// Number of pages: page 0 is the oldest, page pages-1 the newest and the
+	// only one that is still written.
+	Pages         uint32 `protobuf:"varint,3,opt,name=pages,proto3" json:"pages,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ContractList) Reset() {
+	*x = ContractList{}
+	mi := &file_splits_v1_files_proto_msgTypes[43]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ContractList) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ContractList) ProtoMessage() {}
+
+func (x *ContractList) ProtoReflect() protoreflect.Message {
+	mi := &file_splits_v1_files_proto_msgTypes[43]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ContractList.ProtoReflect.Descriptor instead.
+func (*ContractList) Descriptor() ([]byte, []int) {
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{43}
+}
+
+func (x *ContractList) GetCount() uint32 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+func (x *ContractList) GetPageSize() uint32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ContractList) GetPages() uint32 {
+	if x != nil {
+		return x.Pages
+	}
+	return 0
+}
+
+// ContractPage is v1/{chain}/c/{series}/{n}: the contracts of one page, the
+// newest first.
+type ContractPage struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Contracts []*ContractPage_Entry  `protobuf:"bytes,1,rep,name=contracts,proto3" json:"contracts,omitempty"`
+	// Times of the blocks the newest and the oldest contract of the page were
+	// created in, Unix seconds, for dating the others by their blocks; zero
+	// where the indexer has no endpoint of the chain to ask. A time is read
+	// from the chain or reckoned from times read for neighbouring blocks.
+	NewestTime    uint64 `protobuf:"varint,2,opt,name=newest_time,json=newestTime,proto3" json:"newest_time,omitempty"`
+	OldestTime    uint64 `protobuf:"varint,3,opt,name=oldest_time,json=oldestTime,proto3" json:"oldest_time,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ContractPage) Reset() {
+	*x = ContractPage{}
+	mi := &file_splits_v1_files_proto_msgTypes[44]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ContractPage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ContractPage) ProtoMessage() {}
+
+func (x *ContractPage) ProtoReflect() protoreflect.Message {
+	mi := &file_splits_v1_files_proto_msgTypes[44]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ContractPage.ProtoReflect.Descriptor instead.
+func (*ContractPage) Descriptor() ([]byte, []int) {
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{44}
+}
+
+func (x *ContractPage) GetContracts() []*ContractPage_Entry {
+	if x != nil {
+		return x.Contracts
+	}
+	return nil
+}
+
+func (x *ContractPage) GetNewestTime() uint64 {
+	if x != nil {
+		return x.NewestTime
+	}
+	return 0
+}
+
+func (x *ContractPage) GetOldestTime() uint64 {
+	if x != nil {
+		return x.OldestTime
+	}
+	return 0
+}
+
 type ActivityIndex_Entry struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Lowest event number and its timestamp.
@@ -4106,7 +4239,7 @@ type ActivityIndex_Entry struct {
 
 func (x *ActivityIndex_Entry) Reset() {
 	*x = ActivityIndex_Entry{}
-	mi := &file_splits_v1_files_proto_msgTypes[43]
+	mi := &file_splits_v1_files_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4118,7 +4251,7 @@ func (x *ActivityIndex_Entry) String() string {
 func (*ActivityIndex_Entry) ProtoMessage() {}
 
 func (x *ActivityIndex_Entry) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[43]
+	mi := &file_splits_v1_files_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4163,7 +4296,7 @@ type Distribution_Payment struct {
 
 func (x *Distribution_Payment) Reset() {
 	*x = Distribution_Payment{}
-	mi := &file_splits_v1_files_proto_msgTypes[44]
+	mi := &file_splits_v1_files_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4175,7 +4308,7 @@ func (x *Distribution_Payment) String() string {
 func (*Distribution_Payment) ProtoMessage() {}
 
 func (x *Distribution_Payment) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[44]
+	mi := &file_splits_v1_files_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4231,7 +4364,7 @@ type SplitChange_Entry struct {
 
 func (x *SplitChange_Entry) Reset() {
 	*x = SplitChange_Entry{}
-	mi := &file_splits_v1_files_proto_msgTypes[45]
+	mi := &file_splits_v1_files_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4243,7 +4376,7 @@ func (x *SplitChange_Entry) String() string {
 func (*SplitChange_Entry) ProtoMessage() {}
 
 func (x *SplitChange_Entry) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[45]
+	mi := &file_splits_v1_files_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4298,7 +4431,7 @@ type Calls_Call struct {
 
 func (x *Calls_Call) Reset() {
 	*x = Calls_Call{}
-	mi := &file_splits_v1_files_proto_msgTypes[46]
+	mi := &file_splits_v1_files_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4310,7 +4443,7 @@ func (x *Calls_Call) String() string {
 func (*Calls_Call) ProtoMessage() {}
 
 func (x *Calls_Call) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[46]
+	mi := &file_splits_v1_files_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4361,7 +4494,7 @@ type Swaps_Swap struct {
 
 func (x *Swaps_Swap) Reset() {
 	*x = Swaps_Swap{}
-	mi := &file_splits_v1_files_proto_msgTypes[47]
+	mi := &file_splits_v1_files_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4373,7 +4506,7 @@ func (x *Swaps_Swap) String() string {
 func (*Swaps_Swap) ProtoMessage() {}
 
 func (x *Swaps_Swap) ProtoReflect() protoreflect.Message {
-	mi := &file_splits_v1_files_proto_msgTypes[47]
+	mi := &file_splits_v1_files_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4422,6 +4555,67 @@ func (x *Swaps_Swap) GetOutputAmount() []byte {
 		return x.OutputAmount
 	}
 	return nil
+}
+
+type ContractPage_Entry struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Address []byte                 `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
+	Type    AccountType            `protobuf:"varint,2,opt,name=type,proto3,enum=splits.v1.AccountType" json:"type,omitempty"`
+	// Block the contract was created in.
+	CreatedBlock  uint64 `protobuf:"varint,3,opt,name=created_block,json=createdBlock,proto3" json:"created_block,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ContractPage_Entry) Reset() {
+	*x = ContractPage_Entry{}
+	mi := &file_splits_v1_files_proto_msgTypes[50]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ContractPage_Entry) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ContractPage_Entry) ProtoMessage() {}
+
+func (x *ContractPage_Entry) ProtoReflect() protoreflect.Message {
+	mi := &file_splits_v1_files_proto_msgTypes[50]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ContractPage_Entry.ProtoReflect.Descriptor instead.
+func (*ContractPage_Entry) Descriptor() ([]byte, []int) {
+	return file_splits_v1_files_proto_rawDescGZIP(), []int{44, 0}
+}
+
+func (x *ContractPage_Entry) GetAddress() []byte {
+	if x != nil {
+		return x.Address
+	}
+	return nil
+}
+
+func (x *ContractPage_Entry) GetType() AccountType {
+	if x != nil {
+		return x.Type
+	}
+	return AccountType_ACCOUNT_TYPE_UNSPECIFIED
+}
+
+func (x *ContractPage_Entry) GetCreatedBlock() uint64 {
+	if x != nil {
+		return x.CreatedBlock
+	}
+	return 0
 }
 
 var File_splits_v1_files_proto protoreflect.FileDescriptor
@@ -4718,7 +4912,21 @@ const file_splits_v1_files_proto_rawDesc = "" +
 	"\x06Tokens\x12\x1b\n" +
 	"\tpage_bits\x18\x01 \x01(\rR\bpageBits\x12\x14\n" +
 	"\x05count\x18\x02 \x01(\rR\x05count\x12(\n" +
-	"\x06tokens\x18\x03 \x03(\v2\x10.splits.v1.TokenR\x06tokens*\xdd\x02\n" +
+	"\x06tokens\x18\x03 \x03(\v2\x10.splits.v1.TokenR\x06tokens\"W\n" +
+	"\fContractList\x12\x14\n" +
+	"\x05count\x18\x01 \x01(\rR\x05count\x12\x1b\n" +
+	"\tpage_size\x18\x02 \x01(\rR\bpageSize\x12\x14\n" +
+	"\x05pages\x18\x03 \x01(\rR\x05pages\"\x81\x02\n" +
+	"\fContractPage\x12;\n" +
+	"\tcontracts\x18\x01 \x03(\v2\x1d.splits.v1.ContractPage.EntryR\tcontracts\x12\x1f\n" +
+	"\vnewest_time\x18\x02 \x01(\x04R\n" +
+	"newestTime\x12\x1f\n" +
+	"\voldest_time\x18\x03 \x01(\x04R\n" +
+	"oldestTime\x1ar\n" +
+	"\x05Entry\x12\x18\n" +
+	"\aaddress\x18\x01 \x01(\fR\aaddress\x12*\n" +
+	"\x04type\x18\x02 \x01(\x0e2\x16.splits.v1.AccountTypeR\x04type\x12#\n" +
+	"\rcreated_block\x18\x03 \x01(\x04R\fcreatedBlock*\xdd\x02\n" +
 	"\vAccountType\x12\x1c\n" +
 	"\x18ACCOUNT_TYPE_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11ACCOUNT_TYPE_USER\x10\x01\x12\x16\n" +
@@ -4840,7 +5048,7 @@ func file_splits_v1_files_proto_rawDescGZIP() []byte {
 }
 
 var file_splits_v1_files_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
-var file_splits_v1_files_proto_msgTypes = make([]protoimpl.MessageInfo, 48)
+var file_splits_v1_files_proto_msgTypes = make([]protoimpl.MessageInfo, 51)
 var file_splits_v1_files_proto_goTypes = []any{
 	(AccountType)(0),             // 0: splits.v1.AccountType
 	(ParentKind)(0),              // 1: splits.v1.ParentKind
@@ -4893,11 +5101,14 @@ var file_splits_v1_files_proto_goTypes = []any{
 	(*Price)(nil),                // 48: splits.v1.Price
 	(*Prices)(nil),               // 49: splits.v1.Prices
 	(*Tokens)(nil),               // 50: splits.v1.Tokens
-	(*ActivityIndex_Entry)(nil),  // 51: splits.v1.ActivityIndex.Entry
-	(*Distribution_Payment)(nil), // 52: splits.v1.Distribution.Payment
-	(*SplitChange_Entry)(nil),    // 53: splits.v1.SplitChange.Entry
-	(*Calls_Call)(nil),           // 54: splits.v1.Calls.Call
-	(*Swaps_Swap)(nil),           // 55: splits.v1.Swaps.Swap
+	(*ContractList)(nil),         // 51: splits.v1.ContractList
+	(*ContractPage)(nil),         // 52: splits.v1.ContractPage
+	(*ActivityIndex_Entry)(nil),  // 53: splits.v1.ActivityIndex.Entry
+	(*Distribution_Payment)(nil), // 54: splits.v1.Distribution.Payment
+	(*SplitChange_Entry)(nil),    // 55: splits.v1.SplitChange.Entry
+	(*Calls_Call)(nil),           // 56: splits.v1.Calls.Call
+	(*Swaps_Swap)(nil),           // 57: splits.v1.Swaps.Swap
+	(*ContractPage_Entry)(nil),   // 58: splits.v1.ContractPage.Entry
 }
 var file_splits_v1_files_proto_depIdxs = []int32{
 	5,  // 0: splits.v1.Line.kind:type_name -> splits.v1.EventKind
@@ -4945,7 +5156,7 @@ var file_splits_v1_files_proto_depIdxs = []int32{
 	32, // 42: splits.v1.Oracle.pairs:type_name -> splits.v1.OraclePair
 	8,  // 43: splits.v1.ActivityChunk.tokens:type_name -> splits.v1.Token
 	11, // 44: splits.v1.ActivityChunk.lines:type_name -> splits.v1.Line
-	51, // 45: splits.v1.ActivityIndex.chunks:type_name -> splits.v1.ActivityIndex.Entry
+	53, // 45: splits.v1.ActivityIndex.chunks:type_name -> splits.v1.ActivityIndex.Entry
 	8,  // 46: splits.v1.MembersPage.tokens:type_name -> splits.v1.Token
 	17, // 47: splits.v1.MembersPage.rows:type_name -> splits.v1.Member
 	19, // 48: splits.v1.RelationsChunk.rows:type_name -> splits.v1.Relation
@@ -4957,12 +5168,12 @@ var file_splits_v1_files_proto_depIdxs = []int32{
 	42, // 54: splits.v1.Detail.amounts:type_name -> splits.v1.Amounts
 	43, // 55: splits.v1.Detail.calls:type_name -> splits.v1.Calls
 	44, // 56: splits.v1.Detail.swaps:type_name -> splits.v1.Swaps
-	52, // 57: splits.v1.Distribution.payments:type_name -> splits.v1.Distribution.Payment
-	53, // 58: splits.v1.SplitChange.added:type_name -> splits.v1.SplitChange.Entry
-	53, // 59: splits.v1.SplitChange.removed:type_name -> splits.v1.SplitChange.Entry
+	54, // 57: splits.v1.Distribution.payments:type_name -> splits.v1.Distribution.Payment
+	55, // 58: splits.v1.SplitChange.added:type_name -> splits.v1.SplitChange.Entry
+	55, // 59: splits.v1.SplitChange.removed:type_name -> splits.v1.SplitChange.Entry
 	9,  // 60: splits.v1.Amounts.amounts:type_name -> splits.v1.TokenAmount
-	54, // 61: splits.v1.Calls.calls:type_name -> splits.v1.Calls.Call
-	55, // 62: splits.v1.Swaps.swaps:type_name -> splits.v1.Swaps.Swap
+	56, // 61: splits.v1.Calls.calls:type_name -> splits.v1.Calls.Call
+	57, // 62: splits.v1.Swaps.swaps:type_name -> splits.v1.Swaps.Swap
 	0,  // 63: splits.v1.FeedLine.contract_type:type_name -> splits.v1.AccountType
 	11, // 64: splits.v1.FeedLine.line:type_name -> splits.v1.Line
 	8,  // 65: splits.v1.Feed.tokens:type_name -> splits.v1.Token
@@ -4972,13 +5183,15 @@ var file_splits_v1_files_proto_depIdxs = []int32{
 	7,  // 69: splits.v1.Price.source:type_name -> splits.v1.PriceSource
 	48, // 70: splits.v1.Prices.prices:type_name -> splits.v1.Price
 	8,  // 71: splits.v1.Tokens.tokens:type_name -> splits.v1.Token
-	0,  // 72: splits.v1.Distribution.Payment.recipient_type:type_name -> splits.v1.AccountType
-	0,  // 73: splits.v1.SplitChange.Entry.type:type_name -> splits.v1.AccountType
-	74, // [74:74] is the sub-list for method output_type
-	74, // [74:74] is the sub-list for method input_type
-	74, // [74:74] is the sub-list for extension type_name
-	74, // [74:74] is the sub-list for extension extendee
-	0,  // [0:74] is the sub-list for field type_name
+	58, // 72: splits.v1.ContractPage.contracts:type_name -> splits.v1.ContractPage.Entry
+	0,  // 73: splits.v1.Distribution.Payment.recipient_type:type_name -> splits.v1.AccountType
+	0,  // 74: splits.v1.SplitChange.Entry.type:type_name -> splits.v1.AccountType
+	0,  // 75: splits.v1.ContractPage.Entry.type:type_name -> splits.v1.AccountType
+	76, // [76:76] is the sub-list for method output_type
+	76, // [76:76] is the sub-list for method input_type
+	76, // [76:76] is the sub-list for extension type_name
+	76, // [76:76] is the sub-list for extension extendee
+	0,  // [0:76] is the sub-list for field type_name
 }
 
 func init() { file_splits_v1_files_proto_init() }
@@ -5011,7 +5224,7 @@ func file_splits_v1_files_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_splits_v1_files_proto_rawDesc), len(file_splits_v1_files_proto_rawDesc)),
 			NumEnums:      8,
-			NumMessages:   48,
+			NumMessages:   51,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

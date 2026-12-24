@@ -80,6 +80,24 @@ func FeedChunkKey(chain uint64, n uint32) string {
 	return FeedKey(chain) + "/" + strconv.FormatUint(uint64(n), 10)
 }
 
+// ContractListKey is the key of the index of a list of a chain's contracts.
+// series is "all" or the name of a type of contract.
+func ContractListKey(chain uint64, series string) string {
+	return chainPrefix(chain) + "c/" + series
+}
+
+// ContractPageKey is the key of page n of a list of a chain's contracts;
+// page 0 is the oldest.
+func ContractPageKey(chain uint64, series string, n uint32) string {
+	return ContractListKey(chain, series) + "/" + strconv.FormatUint(uint64(n), 10)
+}
+
+// ContractListStateKey is the key of what the lists of a chain's contracts
+// reflect of the registry.
+func ContractListStateKey(chain uint64) string {
+	return PrivatePrefix(chain) + "lists"
+}
+
 // TokenListKey is the key of the list of a chain's tokens.
 func TokenListKey(chain uint64) string {
 	return chainPrefix(chain) + "tokens"

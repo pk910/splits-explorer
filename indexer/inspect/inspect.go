@@ -62,6 +62,12 @@ func messageOf(kind files.Kind) (proto.Message, error) {
 		return &splitspb.Prices{}, nil
 	case files.KindTokenList:
 		return &splitspb.Tokens{}, nil
+	case files.KindContractList:
+		return &splitspb.ContractList{}, nil
+	case files.KindContractPage:
+		return &splitspb.ContractPage{}, nil
+	case files.KindListState:
+		return &splitspb.ContractListState{}, nil
 	case files.KindPriceState:
 		return &splitspb.PriceState{}, nil
 	case files.KindHintState:
@@ -163,6 +169,8 @@ func number(arg string, bits int) (uint64, error) {
 //	                                  their page n
 //	<chain> tokens [n]                the list of a chain's tokens, or its
 //	                                  page n
+//	<chain> contracts <series> [n]    a list of a chain's contracts ("all"
+//	                                  or the name of a type), or its page n
 //	<chain> price-state               what the indexer remembers about them
 //	<chain> <address>                 the head of an address
 //	<chain> <address> ei              the index of its activity chunks
@@ -227,6 +235,21 @@ func Key(args []string, chainID func(name string) (uint64, error)) (string, erro
 		}
 
 		return files.TokenListPageKey(chain, uint32(n)), nil
+	case "contracts":
+		if len(rest) == 0 || len(rest) > 2 {
+			return "", fmt.Errorf("%w: contracts takes a series and at most a page number", ErrUsage)
+		}
+
+		if len(rest) == 1 {
+			return files.ContractListKey(chain, rest[0]), nil
+		}
+
+		n, err := number(rest[1], 32)
+		if err != nil {
+			return "", err
+		}
+
+		return files.ContractPageKey(chain, rest[0], uint32(n)), nil
 	case "price-state":
 		if len(rest) != 0 {
 			return "", fmt.Errorf("%w: price-state takes no argument", ErrUsage)

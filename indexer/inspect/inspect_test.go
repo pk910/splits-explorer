@@ -53,6 +53,8 @@ func TestKey(t *testing.T) {
 		{[]string{"xdai", "prices"}, "v1/100/prices"},
 		{[]string{"xdai", "prices", "3"}, "v1/100/prices/3"},
 		{[]string{"xdai", "price-state"}, "v1/100/x/prices"},
+		{[]string{"xdai", "contracts", "all"}, "v1/100/c/all"},
+		{[]string{"xdai", "contracts", "vesting", "2"}, "v1/100/c/vesting/2"},
 		{[]string{"xdai", hexAddress}, head},
 		{[]string{"xdai", "0x" + hexAddress}, head},
 		{[]string{"xdai", hexAddress, "ei"}, head + "/ei"},
@@ -155,7 +157,8 @@ func TestFile(t *testing.T) {
 
 // Every kind of file has its message.
 func TestDecodeKinds(t *testing.T) {
-	kinds := append(files.Kinds(), files.KindContracts, files.KindTokens, files.KindJournal, files.KindPriceState, files.KindHintState)
+	kinds := append(files.Kinds(), files.KindContracts, files.KindTokens, files.KindJournal, files.KindPriceState, files.KindHintState,
+		files.KindListState)
 
 	for _, kind := range kinds {
 		message, err := messageOf(kind)

@@ -89,6 +89,17 @@ message HintState {
   repeated Hint refused = 3;
 }
 
+// ContractListState is v1/{chain}/x/lists: how much of the contract registry
+// the lists of the chain's contracts reflect.
+message ContractListState {
+  // Number of registry entries the lists were first made from. Those are
+  // listed in the order of their blocks; what the registry took in later
+  // follows in the order it was taken in.
+  uint64 initial = 1;
+  // Number of registry entries the lists reflect.
+  uint64 listed = 2;
+}
+
 // Journal is v1/{chain}/x/j/{batch}: everything one batch writes. It is
 // stored before any of its objects, so that a batch that was interrupted
 // can be applied again. Every entry replaces a whole object, which makes

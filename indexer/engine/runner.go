@@ -287,6 +287,10 @@ func (r *runner) run(ctx context.Context) {
 	}
 }
 
+// derivedTimeout bounds the writing of the files derived from the registry
+// after a batch.
+const derivedTimeout = 30 * time.Second
+
 // oversizedEvery is how often the same oversized file is reported again.
 const oversizedEvery = time.Hour
 
@@ -815,7 +819,11 @@ func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 	// The catalog and the feed stand as the files that were committed.
 	r.ready = true
 
-	r.syncTokenList(ctx)
+	// What is derived from the registry follows the batch also when the
+	// service is stopping, within a short time: it is a few small files.
+	listCtx, cancelLists := context.WithTimeout(context.WithoutCancel(ctx), derivedTimeout)
+	r.syncTokenList(listCtx)
+	cancelLists()
 
 	if len(listed)+len(refused) > 0 {
 		r.chain.Hints.Settled(r.chain.Info.ID, listed, refused)

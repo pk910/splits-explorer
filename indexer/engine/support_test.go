@@ -192,6 +192,12 @@ func seedChain(t *testing.T, st store.Store, chainID uint64) *status.Cursor {
 	require.NoError(t, err)
 	apply(t, st, out)
 
+	// The lists of the chain's contracts, as a start of the indexer leaves
+	// them.
+	require.NoError(t, contracts.SyncContractLists(ctx, st, func(_ context.Context, block uint64) (uint64, error) {
+		return blockTime(block), nil
+	}))
+
 	cursor := &status.Cursor{
 		Block: 100, BlockTime: blockTime(100), Time: fixedUnix, Catalog: contracts.Size(),
 	}

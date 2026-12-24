@@ -781,3 +781,39 @@ message Tokens {
   // Ordered by address, byte by byte.
   repeated Token tokens = 3;
 }
+
+// ---------------------------------------------------------------------------
+// Contract lists: v1/{chain}/c/{series} and v1/{chain}/c/{series}/{n}
+// ---------------------------------------------------------------------------
+
+// ContractList is v1/{chain}/c/{series}: how many contracts a list of a
+// chain's contracts holds. A series is "all" or the name of one type; its
+// contracts are in the order they were created, in pages of page_size.
+message ContractList {
+  // Number of contracts in the series.
+  uint32 count = 1;
+  // Number of contracts in every page but the last.
+  uint32 page_size = 2;
+  // Number of pages: page 0 is the oldest, page pages-1 the newest and the
+  // only one that is still written.
+  uint32 pages = 3;
+}
+
+// ContractPage is v1/{chain}/c/{series}/{n}: the contracts of one page, the
+// newest first.
+message ContractPage {
+  message Entry {
+    bytes address = 1;
+    AccountType type = 2;
+    // Block the contract was created in.
+    uint64 created_block = 3;
+  }
+
+  repeated Entry contracts = 1;
+  // Times of the blocks the newest and the oldest contract of the page were
+  // created in, Unix seconds, for dating the others by their blocks; zero
+  // where the indexer has no endpoint of the chain to ask. A time is read
+  // from the chain or reckoned from times read for neighbouring blocks.
+  uint64 newest_time = 2;
+  uint64 oldest_time = 3;
+}
