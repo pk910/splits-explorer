@@ -36,9 +36,12 @@ import {
 } from '~/components/account-preview/AccountPreview'
 import DebouncedInput from '~/components/inputs/DebouncedInput'
 import { loadAccountPreview } from '~/data'
+import { loadPriceEntries } from '~/data/prices'
+import { useAppDispatch, useAppSelector } from '~/hooks/redux'
 import { useDisplayNames } from '~/hooks/useENS'
 import { useHasScrolled, useOnScreen } from '~/hooks/useOnScreen'
 import useParseTokens from '~/hooks/useParseTokens'
+import { selectTokensMultichain, tokensActions } from '~/store/tokensSlice'
 import { IAccount, IAccountType } from '~/types'
 import { customStringify } from '~/utils'
 import {
@@ -125,6 +128,8 @@ const ContractsTable = ({
   const [globalFilter, setGlobalFilter] = useState('')
 
   const { parseTokensToCurrency } = useParseTokens()
+  // The sums are worked out again when a price arrives.
+  const prices = useAppSelector(selectTokensMultichain)
 
   const columnHelper = createColumnHelper<ContractsTableData>()
 
@@ -150,15 +155,38 @@ const ContractsTable = ({
   }>({})
   const requested = useRef(new Set<string>())
   const hasScrolled = useHasScrolled()
+  const appDispatch = useAppDispatch()
   const loadRow = useCallback((account: IAccount) => {
     const key = accountKey(account)
     if (requested.current.has(key)) return
     requested.current.add(key)
     loadAccountPreview(account.address, account.chainId)
       .then((loaded) => {
-        if (loaded) setLoadedAccounts((known) => ({ ...known, [key]: loaded }))
+        if (!loaded) return
+        setLoadedAccounts((known) => ({ ...known, [key]: loaded }))
+        // The row shows what the contract earned in dollars. Nothing else
+        // on the page asks for the prices of its tokens. Only tokens that
+        // have a price are asked for: the others add nothing to the sum.
+        const held = [
+          ...Object.keys(getAccountEarnings(loaded)),
+          ...Object.keys(getAccountBalances(loaded) ?? {}),
+        ]
+        return loadPriceEntries(account.chainId).then((prices) => {
+          const priced = new Set<string>(
+            prices?.prices.map((price) => price.token),
+          )
+          const tokens = held.filter((token) => priced.has(token.toLowerCase()))
+          if (tokens.length > 0)
+            appDispatch(
+              tokensActions.addPricingCall({
+                chainId: account.chainId,
+                tokens: [...new Set(tokens)],
+              }),
+            )
+        })
       })
       .catch(captureException)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const contractsTableData: ContractsTableData[] = useMemo(() => {
@@ -194,7 +222,7 @@ const ContractsTable = ({
       }
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [relatedContracts, accountDisplayNamesString, loadedAccounts])
+  }, [relatedContracts, accountDisplayNamesString, loadedAccounts, prices])
 
   const columns = useMemo(() => {
     return [
