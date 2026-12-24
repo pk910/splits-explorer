@@ -9,6 +9,9 @@ export function displaySearchResultType(type: IAccountType['type']) {
     case 'user':
       return 'Users/EOAs'
     case 'split':
+    case 'splitV2':
+    case 'splitV2o1':
+    case 'splitV2o2':
       return 'Splits'
     case 'waterfall':
       return 'Waterfalls'
