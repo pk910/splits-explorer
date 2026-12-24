@@ -395,6 +395,21 @@ func TestReportsWaitForAnEndpoint(t *testing.T) {
 	assert.Len(t, svc.Verified(1), 1)
 }
 
+// The refused reports a chain remembers are bounded by their number, not
+// only by their age.
+func TestRefusedReportsAreBounded(t *testing.T) {
+	cs := &chainState{}
+
+	for n := uint32(0); n < maxRefused+25; n++ {
+		cs.refuse(&splitspb.HintState_Hint{Contract: addr(n), Token: addr(1)})
+	}
+
+	require.Len(t, cs.refused, maxRefused)
+	assert.Equal(t, addr(25), cs.refused[0].GetContract(), "the oldest are forgotten")
+	assert.False(t, cs.has(addr(3), addr(1)))
+	assert.True(t, cs.has(addr(maxRefused), addr(1)))
+}
+
 func TestConfig(t *testing.T) {
 	cfg := Config{}.WithDefaults()
 	assert.False(t, cfg.Enabled)

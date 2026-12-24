@@ -33,6 +33,12 @@ const (
 	// maxAttempts is how often a report is tried, each time at the next
 	// endpoint, before it is given up.
 	maxAttempts = 5
+	// maxRefused is the number of refused reports a chain remembers. The
+	// time they are remembered for does not bound them: reports can come
+	// in faster than they grow old, and every one would stay in memory and
+	// in the stored state. Beyond the number the oldest are forgotten, and
+	// such a pair is simply checked again when it is reported again.
+	maxRefused = 10000
 	// finalizedFor is how long the finalized block of a chain is taken as
 	// read before it is asked for again.
 	finalizedFor = time.Minute
@@ -347,7 +353,11 @@ func (s *Service) pull(ctx context.Context) error {
 
 		// The oldest make room.
 		if over := len(cs.pending) - s.cfg.MaxPending; over > 0 {
-			cs.pending = cs.pending[over:]
+			for _, gone := range cs.pending[:over] {
+				delete(cs.attempts, pair(gone.GetContract(), gone.GetToken()))
+			}
+
+			cs.pending = append([]*splitspb.HintState_Hint(nil), cs.pending[over:]...)
 
 			s.counted.dropped.Add(uint64(over))
 		}
@@ -371,6 +381,16 @@ func address(text string) []byte {
 	}
 
 	return raw
+}
+
+// refuse remembers a refused report, forgetting the oldest beyond what a
+// chain remembers.
+func (cs *chainState) refuse(hint *splitspb.HintState_Hint) {
+	cs.refused = append(cs.refused, hint)
+
+	if over := len(cs.refused) - maxRefused; over > 0 {
+		cs.refused = append([]*splitspb.HintState_Hint(nil), cs.refused[over:]...)
+	}
 }
 
 // has reports whether the chain knows the pair in any of its lists.
@@ -511,7 +531,7 @@ func (s *Service) checkNext(ctx context.Context) bool {
 	case isFalse:
 		hint.Time = uint64(s.now().Unix())
 		hint.Block, hint.Known = 0, nil
-		cs.refused = append(cs.refused, hint)
+		cs.refuse(hint)
 
 		s.counted.refused.Add(1)
 	default:
@@ -725,7 +745,7 @@ func (s *Service) Settled(chainID uint64, listed, refused []engine.Hint) {
 
 	for _, hint := range refused {
 		done[pair(hint.Contract, hint.Token)] = true
-		cs.refused = append(cs.refused, &splitspb.HintState_Hint{Contract: hint.Contract, Token: hint.Token, Time: now})
+		cs.refuse(&splitspb.HintState_Hint{Contract: hint.Contract, Token: hint.Token, Time: now})
 	}
 
 	kept := make([]*splitspb.HintState_Hint, 0, len(cs.verified))
