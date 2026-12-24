@@ -22,12 +22,15 @@ export const ControllerSelector = <FormType extends FieldValues>({
   setValue,
   setError,
   className,
+  emptyText = 'None (immutable)',
 }: {
   control: Control<FormType>
   inputName: Path<FormType>
   setValue: UseFormSetValue<FormType>
   setError: UseFormSetError<FormType>
   className?: string
+  // Shown while nothing is chosen.
+  emptyText?: string
 }): JSX.Element => {
   const connectedAddress = useAppSelector(selectWeb3ConnectedAddress)
 
@@ -52,7 +55,7 @@ export const ControllerSelector = <FormType extends FieldValues>({
             ]
           : []),
       ]}
-      emptyText={'None (immutable)'}
+      emptyText={emptyText}
       setValue={setValue}
       setError={setError}
       className={className}

@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 
 import { SWAPPER_CHAIN_IDS } from '@0xsplits/splits-sdk/constants'
 import { InformationCircleIcon } from '@heroicons/react/20/solid'
@@ -35,7 +35,10 @@ import {
 import { useAppSelector } from '~/hooks/redux'
 import { useCreateSwapper } from '~/hooks/useSwapperActions'
 import { useTokenMetadata } from '~/hooks/useTokens'
-import { selectWeb3Chain } from '~/store/splitsSlice'
+import {
+  selectWeb3Chain,
+  selectWeb3ConnectedAddress,
+} from '~/store/splitsSlice'
 import { DEFAULT_SCALED_OFFER_FACTOR } from '~/utils/swapper'
 
 type SwapperForm = {
@@ -93,7 +96,7 @@ const CreateSwapperForm = (): JSX.Element => {
     defaultValues: {
       tokenToBeneficiary: '',
       beneficiary: '',
-      owner: ADDRESS_ZERO,
+      owner: '',
       oracle: getSplitsUniV3OracleAddress(chain?.id ?? 1),
       defaultScaledOfferFactor: DEFAULT_SCALED_OFFER_FACTOR,
       paused: false,
@@ -118,6 +121,16 @@ const CreateSwapperForm = (): JSX.Element => {
   } = useFieldArray({ name: 'pairOverrides', control: overridesControl })
 
   const [isAdvancedExpanded, setIsAdvancedExpanded] = useState(false)
+
+  // The owner is the connected wallet unless another choice is made.
+  // Without a wallet it has to be chosen.
+  const connectedAddress = useAppSelector(selectWeb3ConnectedAddress)
+  const hasOwnerDefault = useRef(false)
+  useEffect(() => {
+    if (!connectedAddress || hasOwnerDefault.current) return
+    hasOwnerDefault.current = true
+    setValue('owner', connectedAddress)
+  }, [connectedAddress, setValue])
 
   const tokenToBeneficiary = watch('tokenToBeneficiary')
   const beneficiary = watch('beneficiary')
@@ -229,6 +242,7 @@ const CreateSwapperForm = (): JSX.Element => {
                   inputName={'owner'}
                   setValue={setValue}
                   setError={setError}
+                  emptyText="Choose an owner"
                 />
               }
             />
@@ -245,6 +259,10 @@ const CreateSwapperForm = (): JSX.Element => {
             />
           </Group>
 
+          <div className="px-3 text-xs text-gray-500">
+            Without an owner, a token the oracle has no price for can never be
+            recovered.
+          </div>
           <OracleNote oracle={oracle} />
 
           <button

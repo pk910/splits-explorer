@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 
 import {
   DIVERSIFIER_CHAIN_IDS,
@@ -39,7 +39,10 @@ import {
 import { SPLIT_RECIPIENT_MAX_DECIMALS } from '~/constants/splits'
 import { useAppSelector } from '~/hooks/redux'
 import { useCreateDiversifier } from '~/hooks/useTemplateAction'
-import { selectWeb3Chain } from '~/store/splitsSlice'
+import {
+  selectWeb3Chain,
+  selectWeb3ConnectedAddress,
+} from '~/store/splitsSlice'
 import { DEFAULT_SCALED_OFFER_FACTOR } from '~/utils/swapper'
 
 type DiversifierSettingsForm = {
@@ -118,7 +121,7 @@ const CreateDiversifierForm = (): JSX.Element => {
   } = useForm<DiversifierSettingsForm>({
     mode: 'onChange',
     defaultValues: {
-      owner: ADDRESS_ZERO,
+      owner: '',
       oracle: getSplitsUniV3OracleAddress(chain?.id ?? 1),
       defaultScaledOfferFactor: DEFAULT_SCALED_OFFER_FACTOR,
       paused: false,
@@ -126,6 +129,16 @@ const CreateDiversifierForm = (): JSX.Element => {
   })
 
   const [isAdvancedExpanded, setIsAdvancedExpanded] = useState(false)
+
+  // The owner is the connected wallet unless another choice is made.
+  // Without a wallet it has to be chosen.
+  const connectedAddress = useAppSelector(selectWeb3ConnectedAddress)
+  const hasOwnerDefault = useRef(false)
+  useEffect(() => {
+    if (!connectedAddress || hasOwnerDefault.current) return
+    hasOwnerDefault.current = true
+    setSettingsValue('owner', connectedAddress)
+  }, [connectedAddress, setSettingsValue])
 
   // The oracle the swaps use unless another is entered is the one of the
   // network.
@@ -263,11 +276,16 @@ const CreateDiversifierForm = (): JSX.Element => {
                   inputName={'owner'}
                   setValue={setSettingsValue}
                   setError={setSettingsError}
+                  emptyText="Choose an owner"
                 />
               }
             />
           </Group>
 
+          <div className="px-3 text-xs text-gray-500">
+            Without an owner, a token the oracle has no price for can never be
+            recovered.
+          </div>
           <OracleNote oracle={oracle} />
 
           <button
