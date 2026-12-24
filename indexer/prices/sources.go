@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -284,7 +285,8 @@ func (s *sources) askCoinGecko(ctx context.Context, t token) (price, volume floa
 
 	for address, entry := range answer {
 		if strings.EqualFold(address, t.hex()) && usable(entry.USD) {
-			if !usable(entry.Volume) {
+			// The volume is no price: any finite amount above zero is one.
+			if !(entry.Volume > 0 && entry.Volume <= math.MaxFloat64) {
 				entry.Volume = 0
 			}
 
@@ -295,7 +297,14 @@ func (s *sources) askCoinGecko(ctx context.Context, t token) (price, volume floa
 	return 0, 0, false, nil
 }
 
-// usable reports whether a number is a price: finite and above zero.
+// maxPrice is the most one whole token may cost, in US dollars, for a
+// number to be taken as a price. Nothing traded comes near it; a service
+// that returns more has an error in its data, and a balance times such a
+// number is no sum to show.
+const maxPrice = 1e12
+
+// usable reports whether a number is a price: finite, above zero and not
+// absurd.
 func usable(price float64) bool {
-	return price > 0 && price <= 1e300
+	return price > 0 && price <= maxPrice
 }

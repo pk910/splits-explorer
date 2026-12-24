@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -557,6 +558,13 @@ func TestConfig(t *testing.T) {
 
 	cfg.DemoteAfter = time.Minute
 	require.Error(t, cfg.Validate())
+
+	for value, want := range map[float64]bool{
+		1: true, 1e-18: true, maxPrice: true, 0: false, -1: false, maxPrice * 10: false,
+		math.Inf(1): false, math.NaN(): false,
+	} {
+		assert.Equal(t, want, usable(value), "%g", value)
+	}
 
 	batches := defiLlamaBatches(make([]token, 250), DefaultDefiLlamaURL)
 	require.Greater(t, len(batches), 1)

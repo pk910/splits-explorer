@@ -339,7 +339,7 @@ that names them.
 
 A token is asked about at DefiLlama, then DexScreener, then CoinGecko, at the next only
 when the one before has no price for it. A listed price has passed these checks: it is
-a finite number above zero; a price from DefiLlama comes with a confidence of at least
+a finite number above zero and not above 10^12; a price from DefiLlama comes with a confidence of at least
 0.9 (below that DefiLlama itself doubts it); a price from DexScreener is that of a pool
 holding at least 25,000 US dollars (the indexer's setting) that trades the token
 against one DefiLlama or CoinGecko prices, since anyone can open a pool for a made-up
