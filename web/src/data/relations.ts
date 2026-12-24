@@ -192,15 +192,15 @@ export const relatedOf = (
           type: 'liquidSplit',
           splitId: ADDRESS_ZERO,
           distributorFee: 0,
-          // Holdings as a share of the whole, on the scale the app uses.
+          // The holding and the whole it is a part of, as whole numbers:
+          // amounts are worked out from them without a fraction.
           holders: [
             {
               address: viewer,
-              ownership:
-                total > 0 ? (Number(relation.share ?? 0n) * SCALE) / total : 0,
+              ownership: total > 0 ? Number(relation.share ?? 0n) : 0,
             },
           ],
-          totalOwnership: SCALE,
+          totalOwnership: total > 0 ? total : SCALE,
           isFactoryGenerated: false,
           balanceTokens,
         } as ILiquidSplit)
