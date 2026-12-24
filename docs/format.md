@@ -372,10 +372,15 @@ the same way, the list gives every known token and its price where it has one.
 
 ## 6. Size limits
 
-Sizes are those of the stored file. Writing a file above the hard limit fails with its
-key and size.
+Sizes are those of the stored file. "Aimed at" is where the layout moves entries on to
+the next file. The limit is the size no file of a kind should have: the layout stays
+below it in every case it foresees, and a reader may count on it in the normal case.
+It is not a guarantee. A file that exceeds it all the same (a list inside a head that
+nobody bounded, a detail carrying very large call data) is written and must still be
+read; the indexer reports each such file in its log and counts them in the status
+(`oversized`). Refusing to write it would stop the whole chain.
 
-| File | Aimed at | Hard limit |
+| File | Aimed at | Limit |
 |---|---|---|
 | head | 32 KiB | 64 KiB |
 | activity chunk, feed chunk, relations chunk | 32 KiB | 256 KiB |

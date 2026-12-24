@@ -3,12 +3,16 @@ package engine
 import (
 	"sync"
 	"testing"
+	"time"
+
+	logrustest "github.com/sirupsen/logrus/hooks/test"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/pk910/splits-explorer/indexer/chain"
 	"github.com/pk910/splits-explorer/indexer/files"
+	"github.com/pk910/splits-explorer/indexer/ledger"
 	"github.com/pk910/splits-explorer/indexer/splitspb"
 )
 
@@ -92,4 +96,30 @@ func TestServiceListsHintedTokens(t *testing.T) {
 	}
 
 	assert.True(t, found)
+}
+
+// A file above the size its kind should have is counted every time it is
+// written and reported at most once an hour.
+func TestOversizedFilesAreCountedAndReportedHourly(t *testing.T) {
+	now := fixedTime
+	log, hook := logrustest.NewNullLogger()
+
+	r := &runner{svc: &service{now: func() time.Time { return now }}, log: log}
+
+	big := ledger.Output{Key: files.HeadKey(testChainID, addr(1)), Kind: files.KindHead, Body: make([]byte, 70<<10)}
+	small := ledger.Output{Key: files.HeadKey(testChainID, addr(2)), Kind: files.KindHead, Body: make([]byte, 100)}
+	own := ledger.Output{Key: files.ContractsKey(testChainID, 0), Kind: files.KindContracts, Body: make([]byte, 1<<20)}
+
+	r.noteOversized([]ledger.Output{big, small, own})
+	r.noteOversized([]ledger.Output{big})
+	assert.Equal(t, int64(2), r.stats().Oversized)
+	require.Len(t, hook.AllEntries(), 1)
+	assert.Equal(t, big.Key, hook.LastEntry().Data["key"])
+	assert.Equal(t, 65536, hook.LastEntry().Data["limit"])
+
+	now = now.Add(61 * time.Minute)
+
+	r.noteOversized([]ledger.Output{big})
+	assert.Len(t, hook.AllEntries(), 2)
+	assert.Len(t, r.oversized, 1)
 }

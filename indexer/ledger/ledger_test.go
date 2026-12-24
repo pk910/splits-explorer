@@ -668,7 +668,9 @@ func TestMembersPagesBySize(t *testing.T) {
 	}
 }
 
-func TestFileAboveItsLimitFails(t *testing.T) {
+// A head that grows beyond the size a head should have is written all the
+// same: a chain that cannot write a batch stands still.
+func TestFileAboveItsLimitIsWritten(t *testing.T) {
 	account := load(t, newMemory())
 
 	settings := &splitspb.Vesting{Beneficiary: addr(2)}
@@ -680,9 +682,11 @@ func TestFileAboveItsLimitFails(t *testing.T) {
 
 	account.SetContract(settings)
 
-	_, err := account.Files(context.Background(), symbols{}, nil)
-	require.ErrorIs(t, err, files.ErrTooLarge)
-	assert.Contains(t, err.Error(), files.HeadKey(testChain, addr(1)))
+	outputs, err := account.Files(context.Background(), symbols{}, nil)
+	require.NoError(t, err)
+	require.Len(t, outputs, 1)
+	assert.Equal(t, files.HeadKey(testChain, addr(1)), outputs[0].Key)
+	assert.True(t, files.Oversized(outputs[0].Kind, len(outputs[0].Body)))
 }
 
 func TestAmounts(t *testing.T) {

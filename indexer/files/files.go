@@ -109,7 +109,11 @@ const KiB = 1 << 10
 type Limit struct {
 	// Target is the size the layout aims to stay below; zero: none.
 	Target int
-	// Hard is the size at which writing fails.
+	// Hard is the size no file of the kind should have; zero: none. The
+	// layout keeps files below it in every case that was foreseen. A file
+	// above it is written all the same, since the alternative is a chain
+	// that cannot write a batch and stands still, and whoever writes it
+	// reports it (Oversized).
 	Hard int
 }
 
@@ -133,8 +137,6 @@ func LimitOf(kind Kind) Limit {
 
 // Errors of this package.
 var (
-	// ErrTooLarge: a file would be larger than its kind allows.
-	ErrTooLarge = errors.New("files: file exceeds its size limit")
 	// ErrMalformed: the bytes are not a file of the expected kind.
 	ErrMalformed = errors.New("files: malformed file")
 )
@@ -153,9 +155,8 @@ var deflaters = sync.Pool{
 
 var marshal = proto.MarshalOptions{Deterministic: true}
 
-// Encode returns the file of a message. key is used in the error only: the
-// call fails with ErrTooLarge, naming the key and the size, when the file
-// would exceed the hard limit of its kind.
+// Encode returns the file of a message. key is used in errors only. The
+// size of the file is not judged here: see Oversized.
 func Encode(kind Kind, key string, message proto.Message) ([]byte, error) {
 	raw, err := marshal.Marshal(message)
 	if err != nil {
@@ -178,12 +179,15 @@ func Encode(kind Kind, key string, message proto.Message) ([]byte, error) {
 
 	deflaters.Put(writer)
 
-	if limit := LimitOf(kind); limit.Hard != 0 && out.Len() > limit.Hard {
-		return nil, fmt.Errorf("%w: %s %s is %d bytes, the limit is %d",
-			ErrTooLarge, kind, key, out.Len(), limit.Hard)
-	}
-
 	return out.Bytes(), nil
+}
+
+// Oversized reports whether a file of the given size is above the size no
+// file of its kind should have.
+func Oversized(kind Kind, size int) bool {
+	limit := LimitOf(kind).Hard
+
+	return limit != 0 && size > limit
 }
 
 // KindOf returns the kind a file says it is.

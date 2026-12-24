@@ -73,6 +73,8 @@ type runner struct {
 	feed     *ledger.Feed
 
 	counted chainCounters
+	// oversized is when each oversized file was last reported.
+	oversized map[string]time.Time
 	// stage is what the pass in progress is doing; the goroutine that
 	// reports slow passes reads it.
 	stage atomic.Pointer[stage]
@@ -282,6 +284,48 @@ func (r *runner) run(ctx context.Context) {
 
 		sleep(ctx, pause)
 		pause = min(pause*2, max(maxRetryPause, r.svc.cfg.RetryInterval))
+	}
+}
+
+// oversizedEvery is how often the same oversized file is reported again.
+const oversizedEvery = time.Hour
+
+// noteOversized counts the files of a batch that are above the size no file
+// of their kind should have, and warns about each, at most once an hour
+// per file. Such a file is written: the layout keeps files small in every
+// case it foresaw, and one it did not foresee must not stop the chain.
+func (r *runner) noteOversized(batch []ledger.Output) {
+	now := r.svc.now()
+
+	for i := range batch {
+		file := &batch[i]
+		if file.Remove || !files.Oversized(file.Kind, len(file.Body)) {
+			continue
+		}
+
+		r.counted.oversized.Add(1)
+
+		if last, ok := r.oversized[file.Key]; ok && now.Sub(last) < oversizedEvery {
+			continue
+		}
+
+		if r.oversized == nil {
+			r.oversized = make(map[string]time.Time, 4)
+		}
+
+		// The map holds the files reported within the last hour.
+		for key, last := range r.oversized {
+			if now.Sub(last) >= oversizedEvery {
+				delete(r.oversized, key)
+			}
+		}
+
+		r.oversized[file.Key] = now
+
+		r.log.WithFields(logrus.Fields{
+			"key": file.Key, "kind": file.Kind.String(), "bytes": len(file.Body),
+			"limit": files.LimitOf(file.Kind).Hard,
+		}).Warn("a file is above the size its kind should have, writing it all the same")
 	}
 }
 
@@ -689,6 +733,8 @@ func (r *runner) pass(ctx, stopCtx context.Context) (outcome, error) {
 	if err != nil {
 		return 0, err
 	}
+
+	r.noteOversized(written)
 
 	loaded, changed := txn.Accounts()
 	fields := logrus.Fields{

@@ -52,7 +52,7 @@ func TestEncodeDecode(t *testing.T) {
 
 // A file above the hard limit of its kind is refused, and the error names
 // the key and the size.
-func TestEncodeRefusesAFileAboveItsLimit(t *testing.T) {
+func TestAFileAboveItsLimitIsEncodedAndSaidToBeOversized(t *testing.T) {
 	// Hashes do not compress.
 	head := &splitspb.Head{Activity: &splitspb.Activity{}}
 
@@ -61,10 +61,16 @@ func TestEncodeRefusesAFileAboveItsLimit(t *testing.T) {
 		head.Activity.Lines = append(head.Activity.Lines, &splitspb.Line{TxHash: sum[:]})
 	}
 
-	_, err := Encode(KindHead, "v1/1/a/big", head)
-	require.ErrorIs(t, err, ErrTooLarge)
-	assert.Contains(t, err.Error(), "v1/1/a/big")
-	assert.Contains(t, err.Error(), "the limit is 65536")
+	big, err := Encode(KindHead, "v1/1/a/big", head)
+	require.NoError(t, err)
+	assert.True(t, Oversized(KindHead, len(big)))
+	assert.False(t, Oversized(KindActivityChunk, len(big)), "a chunk may be larger")
+	assert.False(t, Oversized(KindContracts, 1<<30), "the indexer's own files have no limit")
+
+	// It is read like any file.
+	var back splitspb.Head
+	require.NoError(t, Decode(KindHead, big, &back))
+	assert.Len(t, back.GetActivity().GetLines(), 2200)
 
 	// The same lines fit a chunk, whose limit is higher.
 	_, err = Encode(KindActivityChunk, "v1/1/a/big/e/0", &splitspb.ActivityChunk{Lines: head.Activity.Lines})

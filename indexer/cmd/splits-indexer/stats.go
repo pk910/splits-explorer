@@ -219,6 +219,7 @@ func chainLine(now, before engine.ChainStats) logrus.Fields {
 		"logs":              delta.Logs,
 		"files":             delta.Files,
 		"blocks":            delta.Blocks,
+		"oversizedFiles":    delta.Oversized,
 		"passesTotal":       now.Passes,
 		"passesFailedTotal": now.PassesFailed,
 		"batchesTotal":      now.Batches,

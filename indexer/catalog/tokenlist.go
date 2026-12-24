@@ -76,11 +76,11 @@ func (c *Catalog) listFiles() ([]listFile, uint32, error) {
 	for bits := uint32(0); bits <= maxListBits; bits++ {
 		if bits == 0 {
 			body, err := files.Encode(files.KindTokenList, first, &splitspb.Tokens{Count: count, Tokens: tokens})
-			if err != nil && !errors.Is(err, files.ErrTooLarge) {
+			if err != nil {
 				return nil, 0, err
 			}
 
-			if err == nil && len(body) <= target {
+			if len(body) <= target {
 				return []listFile{{key: first, body: body}}, 0, nil
 			}
 
@@ -96,11 +96,11 @@ func (c *Catalog) listFiles() ([]listFile, uint32, error) {
 			key := files.TokenListPageKey(c.chain, n)
 
 			body, err := files.Encode(files.KindTokenList, key, &splitspb.Tokens{Count: count, Tokens: rest[:end]})
-			if err != nil && !errors.Is(err, files.ErrTooLarge) {
+			if err != nil {
 				return nil, 0, err
 			}
 
-			if err != nil || len(body) > target {
+			if len(body) > target {
 				fits = false
 
 				break

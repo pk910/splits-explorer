@@ -15,6 +15,9 @@ type ChainStats struct {
 	Batches, Logs, Files int64
 	// Blocks are the blocks the chain advanced by, with and without logs.
 	Blocks int64
+	// Oversized counts the files written although they were above the
+	// size no file of their kind should have.
+	Oversized int64
 	// Block is the last block indexed and Finalized the finalized block
 	// the chain was told last; zero if it was not told one yet.
 	Block, Finalized uint64
@@ -29,6 +32,7 @@ func (s ChainStats) Since(earlier ChainStats) ChainStats {
 	s.Logs -= earlier.Logs
 	s.Files -= earlier.Files
 	s.Blocks -= earlier.Blocks
+	s.Oversized -= earlier.Oversized
 
 	return s
 }
@@ -55,6 +59,7 @@ type chainCounters struct {
 	passes, passesFailed atomic.Int64
 	batches, logs, files atomic.Int64
 	blocks               atomic.Int64
+	oversized            atomic.Int64
 	block, finalized     atomic.Uint64
 }
 
@@ -63,8 +68,8 @@ func (r *runner) stats() ChainStats {
 		Name: r.chain.Info.Name, ID: r.chain.Info.ID,
 		Passes: r.counted.passes.Load(), PassesFailed: r.counted.passesFailed.Load(),
 		Batches: r.counted.batches.Load(), Logs: r.counted.logs.Load(), Files: r.counted.files.Load(),
-		Blocks: r.counted.blocks.Load(),
-		Block:  r.counted.block.Load(), Finalized: r.counted.finalized.Load(),
+		Blocks: r.counted.blocks.Load(), Oversized: r.counted.oversized.Load(),
+		Block: r.counted.block.Load(), Finalized: r.counted.finalized.Load(),
 	}
 }
 
