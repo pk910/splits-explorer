@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"sync/atomic"
 	"time"
 
@@ -225,7 +226,7 @@ func (r *runner) run(ctx context.Context) {
 			r.watch(passCtx)
 		}()
 
-		result, err := r.pass(passCtx, ctx)
+		result, err := r.guardedPass(passCtx, ctx)
 
 		cancel()
 		<-watched
@@ -282,6 +283,25 @@ func (r *runner) run(ctx context.Context) {
 		sleep(ctx, pause)
 		pause = min(pause*2, max(maxRetryPause, r.svc.cfg.RetryInterval))
 	}
+}
+
+// guardedPass runs one pass and turns a panic in it into a failure of the
+// pass. A fault in the handling of one chain's data is then that chain's
+// alone: without this it would end the process, and with it every other
+// chain, again at every restart. What the pass left half done is unknown,
+// so the chain's state is loaded again; a batch is in the store as a whole
+// or not at all.
+func (r *runner) guardedPass(ctx, stopCtx context.Context) (result outcome, err error) {
+	defer func() {
+		if cause := recover(); cause != nil {
+			r.ready = false
+			err = fmt.Errorf("engine: the pass panicked: %v", cause)
+
+			r.log.WithField("stack", string(debug.Stack())).Error("a pass panicked")
+		}
+	}()
+
+	return r.pass(ctx, stopCtx)
 }
 
 // shutdown runs when the service stops: it stores the cursor if empty ranges

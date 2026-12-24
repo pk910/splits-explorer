@@ -995,6 +995,41 @@ func (f *hangingFetcher) Fetch(ctx context.Context, _, _ uint64, _ int, _ chain.
 	return nil, 0, ctx.Err()
 }
 
+// panickingFetcher panics at its first call and fetches afterwards.
+type panickingFetcher struct {
+	chain.LogFetcher
+	panicked atomic.Bool
+}
+
+func (f *panickingFetcher) Fetch(ctx context.Context, from, to uint64, limit int, tracked chain.Tracked) ([]chain.Log, uint64, error) {
+	if f.panicked.CompareAndSwap(false, true) {
+		panic("a fault in the handling of a chain's data")
+	}
+
+	return f.LogFetcher.Fetch(ctx, from, to, limit, tracked)
+}
+
+// A panic in a pass is a failed pass: the chain tries again and ends with
+// the same store as without it, and the process lives.
+func TestServiceSurvivesAPanicInAPass(t *testing.T) {
+	want, _ := reference(t)
+
+	st := newStore(t)
+	seed(t, st)
+
+	h := newHarness(t, st, scenarioConfig(), scenarioLogs(), 250)
+	fetcher := &panickingFetcher{LogFetcher: h.fetcher}
+	h.svc.chains[0].Fetcher = fetcher
+
+	require.NoError(t, h.run(t))
+	require.True(t, fetcher.panicked.Load())
+	requireSameStore(t, want, dump(t, st))
+
+	stats := h.svc.ChainStats()
+	require.Len(t, stats, 1)
+	assert.Equal(t, int64(1), stats[0].PassesFailed)
+}
+
 func TestServiceKeepsTrying(t *testing.T) {
 	t.Run("a chain that keeps failing is tried again and writes nothing", func(t *testing.T) {
 		st := newStore(t)

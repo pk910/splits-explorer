@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"sync"
@@ -151,13 +152,19 @@ func (s *Service) Run(ctx context.Context) {
 
 	for ctx.Err() == nil {
 		if now := s.now(); !now.Before(nextPoll) {
-			s.poll(ctx)
-			s.persist(ctx)
+			s.guarded("taking over reports", func() {
+				s.poll(ctx)
+				s.persist(ctx)
+			})
 
 			nextPoll = now.Add(s.cfg.PollInterval)
 		}
 
-		if s.checkNext(ctx) {
+		checked := false
+
+		s.guarded("checking a report", func() { checked = s.checkNext(ctx) })
+
+		if checked {
 			continue
 		}
 
@@ -174,6 +181,20 @@ func (s *Service) Run(ctx context.Context) {
 	defer cancel()
 
 	s.persist(writeCtx)
+}
+
+// guarded runs a part of the loop and keeps a panic in it from ending the
+// process: the reports are an extra, and a fault in them must not stop the
+// chains. A report that was being checked is lost with it.
+func (s *Service) guarded(what string, part func()) {
+	defer func() {
+		if cause := recover(); cause != nil {
+			s.log.WithFields(logrus.Fields{"cause": fmt.Sprint(cause), "stack": string(debug.Stack())}).
+				Error(what + " panicked")
+		}
+	}()
+
+	part()
 }
 
 // turn waits until the next read from a public endpoint may go out.

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -128,15 +129,20 @@ func (s *Service) Run(ctx context.Context) {
 	go func() {
 		defer close(done)
 
-		if s.cfg.CoinGecko {
-			s.coinGecko(ctx)
+		// It ends with ctx; after a panic it starts again.
+		for s.cfg.CoinGecko && ctx.Err() == nil {
+			s.guarded("asking CoinGecko", func() { s.coinGecko(ctx) })
+
+			if !s.wait(ctx, time.Minute) {
+				return
+			}
 		}
 	}()
 
 	for ctx.Err() == nil {
 		started := s.now()
 
-		s.round(ctx)
+		s.guarded("a round of prices", func() { s.round(ctx) })
 
 		if !s.wait(ctx, s.cfg.RoundInterval-s.now().Sub(started)) {
 			break
@@ -153,6 +159,20 @@ func (s *Service) Run(ctx context.Context) {
 			s.log.WithError(err).WithField("chain", info.Name).Warn("could not store the state of the prices")
 		}
 	}
+}
+
+// guarded runs a part of the loop and keeps a panic in it from ending the
+// process: the prices are an extra, and a fault in them must not stop the
+// chains. The part is run again at its next turn.
+func (s *Service) guarded(what string, part func()) {
+	defer func() {
+		if cause := recover(); cause != nil {
+			s.log.WithFields(logrus.Fields{"cause": fmt.Sprint(cause), "stack": string(debug.Stack())}).
+				Error(what + " panicked")
+		}
+	}()
+
+	part()
 }
 
 // sleep waits for a duration; false if ctx ended first.
@@ -692,34 +712,40 @@ func (s *Service) coinGecko(ctx context.Context) {
 
 		pause = 0
 
-		s.mu.Lock()
-		entry := s.state[t.chain][t.address]
-		at := uint64(s.now().Unix())
-		entry.AskedCoingecko = at
+		s.noteCoinGecko(t, price, volume, found)
+	}
+}
 
-		delete(s.failed, t)
+// noteCoinGecko notes what CoinGecko said of a token.
+func (s *Service) noteCoinGecko(t token, price, volume float64, found bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
-		fromHere := entry.GetPriced() && entry.GetSource() == splitspb.PriceSource_PRICE_SOURCE_COINGECKO
+	entry := s.state[t.chain][t.address]
+	at := uint64(s.now().Unix())
+	entry.AskedCoingecko = at
 
-		switch {
-		case found && volume >= s.cfg.CoinGeckoMinVolume:
-			s.priced(entry, price, at, splitspb.PriceSource_PRICE_SOURCE_COINGECKO)
+	delete(s.failed, t)
+
+	fromHere := entry.GetPriced() && entry.GetSource() == splitspb.PriceSource_PRICE_SOURCE_COINGECKO
+
+	switch {
+	case found && volume >= s.cfg.CoinGeckoMinVolume:
+		s.priced(entry, price, at, splitspb.PriceSource_PRICE_SOURCE_COINGECKO)
+		entry.Volume = volume
+	case found:
+		// A price nobody trades at is none, and is not waited out.
+		s.counted.thinVolume.Add(1)
+
+		if fromHere {
+			entry.Priced = false
+			entry.Misses = 0
 			entry.Volume = volume
-		case found:
-			// A price nobody trades at is none, and is not waited out.
-			s.counted.thinVolume.Add(1)
 
-			if fromHere {
-				entry.Priced = false
-				entry.Misses = 0
-				entry.Volume = volume
-
-				s.counted.demoted.Add(1)
-			}
-		case fromHere:
-			s.missed(entry)
+			s.counted.demoted.Add(1)
 		}
-		s.mu.Unlock()
+	case fromHere:
+		s.missed(entry)
 	}
 }
 
