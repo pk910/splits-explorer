@@ -113,3 +113,19 @@ export type ChainStatus = {
   // True when the chain is no longer read; its data stays as it is.
   frozen: boolean
 }
+
+// What the status says that is not about a chain. Every part is there only
+// if the indexer that wrote the status has it. Times are in seconds since
+// 1970; zero means not since the indexer started.
+export type ServiceStatus = {
+  indexer?: { version: string; started: number; time: number }
+  prices?: {
+    time: number
+    defiLlama?: number
+    dexScreener?: number
+    coinGecko?: number
+  }
+  hints?: { pulled: number; checked: number; pending: number; waiting: number }
+  cache?: { writeFailures: number }
+  oversized?: number
+}

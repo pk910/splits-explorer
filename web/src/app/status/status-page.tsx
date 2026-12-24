@@ -12,7 +12,7 @@ import LoadingSpinner from '~/components/LoadingSpinner'
 import OneColumnLayout from '~/components/page-layouts/OneColumnLayout'
 import Button from '~/components/ui/button'
 import { CHAIN_INFO, SUPPORTED_CHAINS } from '~/constants/chains'
-import { loadStatus } from '~/data'
+import { loadServices, loadStatus } from '~/data'
 import { ChainStatus } from '~/data/types'
 import { isSupportedChainId, isTestnet } from '~/utils'
 import { describeAge } from '~/utils/indexedAge'
@@ -20,6 +20,7 @@ import {
   INDEXER_STATE_LABELS,
   IndexerState,
   indexerStateOf,
+  serviceLinesOf,
 } from '~/utils/indexerState'
 import { cn } from '~/utils/tailwind-utils'
 
@@ -105,6 +106,49 @@ const ChainRow = ({
   )
 }
 
+// The indexer itself and the work it does beside reading the chains, as far
+// as the status names them. Nothing is shown for a status without them.
+const Services = ({ now }: { now: number }): JSX.Element | null => {
+  const { data: services } = useQuery({
+    queryKey: ['status', 'services'],
+    queryFn: loadServices,
+    staleTime: REFRESH_MS,
+    refetchInterval: REFRESH_MS,
+  })
+  const lines = services ? serviceLinesOf(services, now) : []
+  if (lines.length === 0) return null
+  return (
+    <div className="space-y-2">
+      <div className="text-sm font-medium">Services</div>
+      <div className="no-scrollbar overflow-x-scroll">
+        <table className="w-full">
+          <tbody>
+            {lines.map(({ name, facts, warning }) => (
+              <tr
+                key={name}
+                className="align-top text-xs even:bg-gray-100/40 dark:even:bg-white/[3%]"
+              >
+                <td className="whitespace-nowrap p-2">{name}</td>
+                <td className="p-2 text-gray-500 dark:text-gray-400">
+                  {facts.join(' · ')}
+                </td>
+                <td
+                  className={cn(
+                    'whitespace-nowrap p-2 text-right',
+                    warning && 'text-red-500',
+                  )}
+                >
+                  {warning ?? 'OK'}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
 // How far the stored data of every chain reaches, from the status file of
 // the store alone.
 const IndexerTab = (): JSX.Element => {
@@ -165,6 +209,7 @@ const IndexerTab = (): JSX.Element => {
       ) : (
         <LoadingSpinner />
       )}
+      {sorted && <Services now={now} />}
     </div>
   )
 }

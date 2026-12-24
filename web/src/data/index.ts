@@ -42,6 +42,7 @@ import {
   AccountView,
   ActivityLine,
   ChainStatus,
+  ServiceStatus,
   FeedLine,
   Member,
   Relation,
@@ -467,7 +468,7 @@ type StatusFile = {
     commitTime: number
     frozen: boolean
   }[]
-}
+} & ServiceStatus
 
 const STATUS_TTL_MS = 10_000
 
@@ -482,6 +483,19 @@ export const loadStatus = async (): Promise<ChainStatus[]> => {
     updated: chain.commitTime,
     frozen: chain.frozen,
   }))
+}
+
+// What the status says about the indexer itself and the work it does
+// beside reading the chains. The same file as loadStatus reads.
+export const loadServices = async (): Promise<ServiceStatus> => {
+  const status = await readJson<StatusFile>(keys.status(), STATUS_TTL_MS)
+  return {
+    indexer: status?.indexer,
+    prices: status?.prices,
+    hints: status?.hints,
+    cache: status?.cache,
+    oversized: status?.oversized,
+  }
 }
 
 const feedLines = (
