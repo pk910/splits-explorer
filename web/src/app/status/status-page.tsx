@@ -10,7 +10,7 @@ import { mainnet } from 'viem/chains'
 import TokensTab from '~/app/status/tokens-tab'
 import LoadingSpinner from '~/components/LoadingSpinner'
 import OneColumnLayout from '~/components/page-layouts/OneColumnLayout'
-import Button from '~/components/ui/button'
+import { PanelTab, PanelTabs } from '~/components/ui/panel-tabs'
 import { CHAIN_INFO, SUPPORTED_CHAINS } from '~/constants/chains'
 import { loadServices, loadStatus } from '~/data'
 import { ChainStatus } from '~/data/types'
@@ -239,36 +239,27 @@ export default function Status(): JSX.Element {
 
   return (
     <OneColumnLayout>
-      <div className="space-y-6 rounded-3xl bg-white p-6 dark:bg-black">
-        <div className="flex items-center justify-between">
+      <PanelTabs
+        label="Status"
+        value={tab}
+        onValueChange={(next) =>
+          open({ tab: next, ...(next === 'tokens' && { network: chainId }) })
+        }
+        options={TABS.map(({ id, label }) => ({ value: id, display: label }))}
+      >
+        <div className="space-y-6">
           <div className="text-xl font-medium">Status</div>
-          <div className="flex items-center gap-2">
-            {TABS.map(({ id, label }) => (
-              <Button
-                key={id}
-                size="xs"
-                variant={tab === id ? 'default' : 'secondary'}
-                onClick={() =>
-                  open({
-                    tab: id,
-                    ...(id === 'tokens' && { network: chainId }),
-                  })
-                }
-              >
-                {label}
-              </Button>
-            ))}
-          </div>
+          <PanelTab value="indexer">
+            <IndexerTab />
+          </PanelTab>
+          <PanelTab value="tokens">
+            <TokensTab
+              chainId={chainId}
+              setChainId={(next) => open({ tab: 'tokens', network: next })}
+            />
+          </PanelTab>
         </div>
-        {tab === 'tokens' ? (
-          <TokensTab
-            chainId={chainId}
-            setChainId={(next) => open({ tab: 'tokens', network: next })}
-          />
-        ) : (
-          <IndexerTab />
-        )}
-      </div>
+      </PanelTabs>
     </OneColumnLayout>
   )
 }

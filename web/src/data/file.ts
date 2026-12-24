@@ -13,6 +13,8 @@ import { DATA_URL } from '~/config'
 import {
   ActivityChunkSchema,
   ActivityIndexSchema,
+  ContractListSchema,
+  ContractPageSchema,
   DetailSchema,
   FeedChunkSchema,
   FeedSchema,
@@ -39,6 +41,8 @@ export const KIND = {
   feedChunk: { id: 9, schema: FeedChunkSchema },
   prices: { id: 11, schema: PricesSchema },
   tokens: { id: 12, schema: TokensSchema },
+  contractList: { id: 13, schema: ContractListSchema },
+  contractPage: { id: 14, schema: ContractPageSchema },
 } as const
 
 export type Kind<S extends DescMessage = DescMessage> = {
@@ -76,6 +80,11 @@ export const keys = {
   pricesPage: (chainId: number, n: number) => `${chainId}/prices/${n}`,
   tokens: (chainId: number) => `${chainId}/tokens`,
   tokensPage: (chainId: number, n: number) => `${chainId}/tokens/${n}`,
+  // The contracts of a chain in the order of their creation: `series` is
+  // "all" or the name of a type.
+  contractList: (chainId: number, series: string) => `${chainId}/c/${series}`,
+  contractPage: (chainId: number, series: string, n: number) =>
+    `${chainId}/c/${series}/${n}`,
 }
 
 export class FileError extends Error {

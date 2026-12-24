@@ -1888,6 +1888,106 @@ export declare type Tokens = Message<'splits.v1.Tokens'> & {
 export declare const TokensSchema: GenMessage<Tokens>
 
 /**
+ * ContractList is v1/{chain}/c/{series}: how many contracts a list of a
+ * chain's contracts holds. A series is "all" or the name of one type; its
+ * contracts are in the order they were created, in pages of page_size.
+ *
+ * @generated from message splits.v1.ContractList
+ */
+export declare type ContractList = Message<'splits.v1.ContractList'> & {
+  /**
+   * Number of contracts in the series.
+   *
+   * @generated from field: uint32 count = 1;
+   */
+  count: number
+
+  /**
+   * Number of contracts in every page but the last.
+   *
+   * @generated from field: uint32 page_size = 2;
+   */
+  pageSize: number
+
+  /**
+   * Number of pages: page 0 is the oldest, page pages-1 the newest and the
+   * only one that is still written.
+   *
+   * @generated from field: uint32 pages = 3;
+   */
+  pages: number
+}
+
+/**
+ * Describes the message splits.v1.ContractList.
+ * Use `create(ContractListSchema)` to create a new message.
+ */
+export declare const ContractListSchema: GenMessage<ContractList>
+
+/**
+ * ContractPage is v1/{chain}/c/{series}/{n}: the contracts of one page, the
+ * newest first.
+ *
+ * @generated from message splits.v1.ContractPage
+ */
+export declare type ContractPage = Message<'splits.v1.ContractPage'> & {
+  /**
+   * @generated from field: repeated splits.v1.ContractPage.Entry contracts = 1;
+   */
+  contracts: ContractPage_Entry[]
+
+  /**
+   * Times of the blocks the newest and the oldest contract of the page were
+   * created in, Unix seconds, for dating the others by their blocks; zero
+   * where the indexer has no endpoint of the chain to ask. A time is read
+   * from the chain or reckoned from times read for neighbouring blocks.
+   *
+   * @generated from field: uint64 newest_time = 2;
+   */
+  newestTime: bigint
+
+  /**
+   * @generated from field: uint64 oldest_time = 3;
+   */
+  oldestTime: bigint
+}
+
+/**
+ * Describes the message splits.v1.ContractPage.
+ * Use `create(ContractPageSchema)` to create a new message.
+ */
+export declare const ContractPageSchema: GenMessage<ContractPage>
+
+/**
+ * @generated from message splits.v1.ContractPage.Entry
+ */
+export declare type ContractPage_Entry =
+  Message<'splits.v1.ContractPage.Entry'> & {
+    /**
+     * @generated from field: bytes address = 1;
+     */
+    address: Uint8Array
+
+    /**
+     * @generated from field: splits.v1.AccountType type = 2;
+     */
+    type: AccountType
+
+    /**
+     * Block the contract was created in.
+     *
+     * @generated from field: uint64 created_block = 3;
+     */
+    createdBlock: bigint
+  }
+
+/**
+ * Describes the message splits.v1.ContractPage.Entry.
+ * Use `create(ContractPage_EntrySchema)` to create a new message.
+ */
+export declare const ContractPage_EntrySchema: GenMessage<ContractPage_Entry>
+
+/**
  * @generated from enum splits.v1.AccountType
  */
 export enum AccountType {
