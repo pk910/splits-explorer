@@ -179,8 +179,31 @@ func (c *Catalog) Token(address []byte) (*splitspb.Token, bool) {
 	return token, ok
 }
 
+// MaxSymbol is the number of characters of a token's symbol the catalog
+// keeps. A token may answer symbol() with anything, thousands of characters
+// included, and every file that mentions the token carries its symbol: a
+// few such tokens would take the head of an address over the size a head
+// may have, and the chain could not write it. A longer symbol is kept by
+// its beginning, followed by an ellipsis.
+const MaxSymbol = 32
+
+// shortSymbol returns a token whose symbol is no longer than MaxSymbol: the
+// token itself where it is not.
+func shortSymbol(token *splitspb.Token) *splitspb.Token {
+	symbol := []rune(token.GetSymbol())
+	if len(symbol) <= MaxSymbol {
+		return token
+	}
+
+	short := string(symbol[:MaxSymbol]) + "…"
+
+	return &splitspb.Token{Address: token.GetAddress(), Symbol: &short, Decimals: token.Decimals}
+}
+
 // SetToken records what is known about a token.
 func (c *Catalog) SetToken(token *splitspb.Token) {
+	token = shortSymbol(token)
+
 	if proto.Equal(c.tokens[string(token.GetAddress())], token) {
 		return
 	}

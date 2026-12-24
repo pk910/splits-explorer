@@ -172,3 +172,33 @@ func TestTokenList(t *testing.T) {
 	assert.Equal(t, files.TokenListKey(listChain), st.keys[len(st.keys)-1])
 	assert.Equal(t, uint32(9003), readList(t, st, files.TokenListPageKey(listChain, 0)).GetCount())
 }
+
+// A symbol of any length is kept by its beginning, as it comes from the
+// chain and as it comes from the store.
+func TestSymbolsAreKeptShort(t *testing.T) {
+	known := New(listChain)
+
+	long := listToken(7)
+	symbol := strings.Repeat("9", 15000)
+	long.Symbol = &symbol
+	known.SetToken(long)
+
+	kept, ok := known.Token(long.GetAddress())
+	require.True(t, ok)
+	assert.Equal(t, strings.Repeat("9", MaxSymbol)+"…", kept.GetSymbol())
+	assert.Equal(t, int32(18), kept.GetDecimals())
+
+	// Setting it again changes nothing: one entry to store.
+	known.SetToken(long)
+
+	written, err := known.Files()
+	require.NoError(t, err)
+	require.Len(t, written, 1)
+	assert.Less(t, len(written[0].Body), 200)
+
+	short := listToken(8)
+	known.SetToken(short)
+
+	same, _ := known.Token(short.GetAddress())
+	assert.Same(t, short, same)
+}
