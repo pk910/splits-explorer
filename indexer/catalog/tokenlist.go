@@ -133,7 +133,9 @@ func (c *Catalog) listFiles() ([]listFile, uint32, error) {
 // The list is no part of a batch: it is derived from the registry and
 // written whole, so a write that is lost is made good by the next call.
 func (c *Catalog) SyncTokenList(ctx context.Context, st store.Store) error {
-	current := len(c.tokens)
+	// Entries, not tokens: a token that changed its symbol is one more
+	// entry and a list to write.
+	current := len(c.tokenOrder)
 	if c.native != nil {
 		current++
 	}

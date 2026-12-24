@@ -69,7 +69,10 @@ Unix seconds; enum value 0 means "unspecified".
 Every file has a table `tokens` with the address, symbol and decimals of each token it
 mentions. Everywhere else in the file a token is the position of its entry in that
 table, from 0. Positions mean nothing outside the file. Symbol and decimals are absent
-where the token contract does not answer.
+where the token contract does not answer. A symbol is the first 32
+characters of what the token answers. The indexer reads a token it knows again about
+once a month, when the token appears in a batch, so a token that was renamed gets its
+new symbol; a file written before keeps the old one until it is next written.
 
 ### Order
 

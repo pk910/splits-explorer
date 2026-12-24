@@ -60,6 +60,8 @@ type Txn struct {
 	added map[string]chain.Kind
 
 	finished bool
+	// rereads is the number of known tokens the batch read again.
+	rereads int
 	// written is the number of accounts the batch changed.
 	written int
 }
@@ -203,22 +205,26 @@ func (t *Txn) Followed() bool { return len(t.added) > 0 }
 // Token returns symbol and decimals of a token. On a miss in the catalog it
 // reads symbol() and decimals() from the chain and records the token.
 //
-// A token is recorded once and never updated; a call that reverts leaves
-// its field unset and the token is recorded all the same. The calls read at
-// the latest block. A failing RPC call is an error and records nothing, so
-// that the batch is tried again.
+// A call that reverts leaves its field unset and the token is recorded all
+// the same. The calls read at the latest block. A failing RPC call is an
+// error and records nothing, so that the batch is tried again.
+//
+// A token the catalog knows is read again now and then (see reread), so
+// that a token that was renamed gets its new symbol.
 func (t *Txn) Token(ctx context.Context, address []byte) (*splitspb.Token, error) {
 	if t.finished {
 		return nil, errTxnFinished
 	}
 
 	if token, ok := t.params.Catalog.Token(address); ok {
-		return token, nil
+		return t.reread(ctx, token), nil
 	}
 
 	if err := checkAddress(address); err != nil {
 		return nil, err
 	}
+
+	t.params.Catalog.TokenRead(address)
 
 	token := &splitspb.Token{Address: slices.Clone(address)}
 
@@ -247,6 +253,60 @@ func (t *Txn) Token(ctx context.Context, address []byte) (*splitspb.Token, error
 	t.params.Catalog.SetToken(token)
 
 	return token, nil
+}
+
+// maxRereads is the number of known tokens one batch reads again.
+const maxRereads = 4
+
+// reread reads symbol() and decimals() of a token the catalog knows once
+// more, if the token is due and the batch has not read its share yet, and
+// records what changed. The files written from then on carry the new
+// values; those written before keep theirs until they are written again.
+//
+// It is a courtesy, not part of the accounting: a call that fails or
+// reverts changes nothing and the token is tried with a later batch.
+func (t *Txn) reread(ctx context.Context, known *splitspb.Token) *splitspb.Token {
+	address := known.GetAddress()
+
+	if t.rereads >= maxRereads || !t.params.Catalog.TokenDue(address) ||
+		chain.IsNativeAlias(t.params.Contracts.ChainID(), address) {
+		return known
+	}
+
+	t.rereads++
+
+	symbol, hasSymbol, err := erc20Symbol(ctx, t.params.Caller, address)
+	if err != nil {
+		return known
+	}
+
+	decimals, hasDecimals, err := erc20Decimals(ctx, t.params.Caller, address)
+	if err != nil {
+		return known
+	}
+
+	t.params.Catalog.TokenRead(address)
+
+	current := &splitspb.Token{Address: address, Symbol: known.Symbol, Decimals: known.Decimals}
+
+	if hasSymbol {
+		current.Symbol = &symbol
+	}
+
+	if hasDecimals {
+		current.Decimals = &decimals
+	}
+
+	t.params.Catalog.SetToken(current)
+
+	token, _ := t.params.Catalog.Token(address)
+	if token.GetSymbol() != known.GetSymbol() || token.GetDecimals() != known.GetDecimals() {
+		t.log.WithFields(logrus.Fields{
+			"token": "0x" + hex.EncodeToString(address), "was": known.GetSymbol(), "is": token.GetSymbol(),
+		}).Info("a token says something else of itself than before")
+	}
+
+	return token
 }
 
 // Call runs eth_call against the latest block.

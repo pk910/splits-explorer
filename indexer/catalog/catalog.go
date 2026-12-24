@@ -12,6 +12,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -52,6 +53,10 @@ type Catalog struct {
 	// list is the public list of the tokens, once it was compared with
 	// the store.
 	list *tokenList
+
+	// read is when this process last read what a token says of itself,
+	// by address.
+	read map[string]time.Time
 }
 
 // NativeToken returns the token entry of a chain's own currency: the zero
@@ -198,6 +203,34 @@ func shortSymbol(token *splitspb.Token) *splitspb.Token {
 	short := string(symbol[:MaxSymbol]) + "…"
 
 	return &splitspb.Token{Address: token.GetAddress(), Symbol: &short, Decimals: token.Decimals}
+}
+
+// RereadTokenAfter is how long what a token says of itself is taken as
+// read. Tokens are renamed now and then, and a symbol read once would
+// stay for good.
+const RereadTokenAfter = 30 * 24 * time.Hour
+
+// TokenRead notes that what a token says of itself was read from the chain
+// just now.
+func (c *Catalog) TokenRead(address []byte) {
+	if c.read == nil {
+		c.read = make(map[string]time.Time, 64)
+	}
+
+	c.read[string(address)] = time.Now()
+}
+
+// TokenDue reports whether a token should be read from the chain again: it
+// was not read by this process, or longer ago than RereadTokenAfter. The
+// native token is never due: no contract answers for it.
+func (c *Catalog) TokenDue(address []byte) bool {
+	if zeroAddress(address) {
+		return false
+	}
+
+	read, ok := c.read[string(address)]
+
+	return !ok || time.Since(read) >= RereadTokenAfter
 }
 
 // SetToken records what is known about a token.

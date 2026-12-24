@@ -202,3 +202,35 @@ func TestSymbolsAreKeptShort(t *testing.T) {
 	same, _ := known.Token(short.GetAddress())
 	assert.Same(t, short, same)
 }
+
+// A token that changed its symbol is a list to write, though the number of
+// tokens is the same.
+func TestTokenListFollowsARename(t *testing.T) {
+	ctx := context.Background()
+
+	backing, err := store.NewFS(t.TempDir())
+	require.NoError(t, err)
+
+	st := &writes{Store: backing}
+	known := New(listChain)
+	token := listToken(1)
+	known.SetToken(token)
+
+	require.NoError(t, known.SyncTokenList(ctx, st))
+	require.Len(t, st.keys, 1)
+	assert.True(t, known.TokenDue(token.GetAddress()), "not read by this process yet")
+
+	renamed := "NEW"
+	known.SetToken(&splitspb.Token{Address: token.GetAddress(), Symbol: &renamed, Decimals: token.Decimals})
+	known.TokenRead(token.GetAddress())
+	assert.False(t, known.TokenDue(token.GetAddress()))
+	assert.False(t, known.TokenDue(make([]byte, 20)), "the native token is never read")
+
+	require.NoError(t, known.SyncTokenList(ctx, st))
+	require.Len(t, st.keys, 2)
+
+	list := readList(t, st, files.TokenListKey(listChain))
+	require.Len(t, list.GetTokens(), 1)
+	assert.Equal(t, "NEW", list.GetTokens()[0].GetSymbol())
+	assert.Equal(t, uint32(1), list.GetCount())
+}

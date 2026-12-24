@@ -605,3 +605,60 @@ func TestCacheable(t *testing.T) {
 		assert.Equal(t, want, Cacheable(key), key)
 	}
 }
+
+// A token the catalog knows is read from the chain again when this process
+// has not read it, so that a renamed token gets its new symbol: a few per
+// batch, once each, and a call that fails changes nothing.
+func TestTxnRereadsKnownTokens(t *testing.T) {
+	ctx := context.Background()
+	st := newStore(t)
+	seed(t, st)
+
+	old, decimals := "TKO", int32(18)
+	renamed, flaky := addr(0x501), addr(0x502)
+
+	caller := &fakeCaller{
+		answers: map[string][]byte{
+			callKey(renamed, symbolCall):   abiString("TAIKO"),
+			callKey(renamed, decimalsCall): abiNumber(18),
+		},
+		errs: map[string]error{callKey(flaky, symbolCall): errors.New("rpc is down")},
+	}
+
+	txn, contracts, _ := newTestTxn(t, st, caller)
+	contracts.SetToken(&splitspb.Token{Address: renamed, Symbol: &old, Decimals: &decimals})
+	contracts.SetToken(&splitspb.Token{Address: flaky, Symbol: &old, Decimals: &decimals})
+
+	token, err := txn.Token(ctx, renamed)
+	require.NoError(t, err)
+	assert.Equal(t, "TAIKO", token.GetSymbol())
+	assert.Equal(t, int32(18), token.GetDecimals())
+	assert.Equal(t, 2, caller.called())
+
+	// Read once: the next lookup asks nothing.
+	_, err = txn.Token(ctx, renamed)
+	require.NoError(t, err)
+	assert.Equal(t, 2, caller.called())
+
+	// A call that fails leaves the token as it was, and the batch goes on.
+	token, err = txn.Token(ctx, flaky)
+	require.NoError(t, err)
+	assert.Equal(t, "TKO", token.GetSymbol())
+
+	stored, _ := contracts.Token(renamed)
+	assert.Equal(t, "TAIKO", stored.GetSymbol())
+
+	// No more than a few a batch: a registry of thousands is read again
+	// over many batches, not in one.
+	before := caller.called()
+
+	for n := uint32(0); n < 10; n++ {
+		known := addr(0x600 + n)
+		contracts.SetToken(&splitspb.Token{Address: known, Symbol: &old, Decimals: &decimals})
+
+		_, err := txn.Token(ctx, known)
+		require.NoError(t, err)
+	}
+
+	assert.Equal(t, 2*(maxRereads-2), caller.called()-before, "two of the batch's share were used above")
+}
