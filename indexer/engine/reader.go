@@ -53,8 +53,10 @@ func (r fileReader) Read(_ context.Context, key string) ([]byte, bool, error) {
 // Cacheable is the filter of the local cache the indexer keeps in front of
 // its store (store.NewCached): it accepts what a batch reads again after it
 // was written. Those are the files of a chain and its cursor, without what
-// is written once and not read by the indexer: the details of events, in
-// packs or in files of their own, and the journals. What spans chains (the status, the feed over all
+// is written once and not read by the indexer (the details of events, in
+// packs or in files of their own, and the journals) and without what is
+// written outside a batch and read once at a start (the state of the
+// prices and of the reports of held tokens, the prices and the token list). What spans chains (the status, the feed over all
 // chains) is derived anew for every write.
 func Cacheable(key string) bool {
 	rest, ok := strings.CutPrefix(key, files.Prefix)
@@ -68,7 +70,17 @@ func Cacheable(key string) bool {
 		return false
 	}
 
-	return !strings.HasPrefix(rest, "x/j/") && !strings.HasPrefix(rest, "p/") && !strings.Contains(rest, "/d/")
+	switch {
+	case strings.HasPrefix(rest, "x/j/"), strings.HasPrefix(rest, "p/"), strings.Contains(rest, "/d/"):
+		return false
+	case rest == "x/hints", rest == "x/prices", rest == "prices", strings.HasPrefix(rest, "prices/"),
+		rest == "tokens", strings.HasPrefix(rest, "tokens/"):
+		// Written outside a batch, so no journal brings a cached copy up
+		// to date after a write that the process did not survive.
+		return false
+	default:
+		return true
+	}
 }
 
 // reconciler is implemented by a store that keeps local copies of what it
