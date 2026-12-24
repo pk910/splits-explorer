@@ -43,13 +43,13 @@ import { getAddress, shortenAddress } from '~/utils/addresses'
 import { getPercentFromBigNumbers } from '~/utils/numbers'
 import { sortRecipients } from '~/utils/splits'
 import { getAccountsAndPercentAllocations } from '~/utils/splits'
-export const EDIT_DIVERSIFIER_EMPTY_RECIPIENT = {
+const EDIT_DIVERSIFIER_EMPTY_RECIPIENT = {
   ownership: undefined,
   outputToken: PASS_THROUGH_TOKEN_ADDRESS,
   beneficiary: '',
 }
 
-export type EditDiversifierFormType = {
+type EditDiversifierFormType = {
   recipients: {
     swapperAddress?: string
     ownership: number | undefined
@@ -342,7 +342,7 @@ const DiversifierRecipients = ({
   )
 }
 
-export const RecipientOptions = ({
+const RecipientOptions = ({
   control,
   recipientIndex,
   setValue,

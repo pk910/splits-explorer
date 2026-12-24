@@ -52,6 +52,7 @@ import {
   IAccountEvent,
   IAccountType,
   IAddress,
+  IOracle,
   ISubgraphAccount,
   ISwapper,
 } from '~/types'
@@ -293,6 +294,23 @@ const withOracle = async (view: AccountView): Promise<AccountView> => {
       oracle: oracleOf(account.oracle.address, settings, oracle.tokens),
     } satisfies ISwapper,
   }
+}
+
+// The oracle at an address, with its kind and pairs, from its own file.
+// Undefined if the store has no oracle there.
+export const loadOracle = async (
+  chainId: SupportedChainId,
+  address: string,
+): Promise<IOracle | undefined> => {
+  const oracle = await loadHead(chainId, address)
+  if (!oracle || kindOfHead(oracle.head) !== 'oracle') return undefined
+  return oracleOf(
+    address as IAddress,
+    oracle.head.contract.case === 'oracle'
+      ? oracle.head.contract.value
+      : undefined,
+    oracle.tokens,
+  )
 }
 
 // The account of an address, from its file.

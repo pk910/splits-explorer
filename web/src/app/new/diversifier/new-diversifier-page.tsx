@@ -1,14 +1,12 @@
 'use client'
 
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useRef } from 'react'
 
 import {
   DIVERSIFIER_CHAIN_IDS,
   ORACLE_CHAIN_IDS,
 } from '@0xsplits/splits-sdk/constants'
-import { InformationCircleIcon } from '@heroicons/react/20/solid'
 import { round, sumBy } from 'lodash'
-import { ChevronRight } from 'lucide-react'
 import { useFieldArray, useForm } from 'react-hook-form'
 import { isAddress } from 'viem'
 
@@ -16,27 +14,32 @@ import Group, { GroupButton, GroupHeader } from '~/components/Group'
 import SplitsLink from '~/components/Link'
 import Message from '~/components/Message'
 import NewContractHeader from '~/components/NewContractHeader'
-import SplitsToggle from '~/components/SplitsToggle'
 import {
-  OracleNote,
+  DiversifierOutputTokenSelector,
   OracleSelector,
   PASS_THROUGH_TOKEN_ADDRESS,
   ScaleFactorSelector,
 } from '~/components/SwapperDisplay'
-import {
-  EDIT_DIVERSIFIER_EMPTY_RECIPIENT,
-  EditDiversifierFormType,
-  RecipientOptions,
-} from '~/components/account-edit/DiversifierEdit'
+import AddressInput from '~/components/inputs/AddressInput'
 import InputRow from '~/components/inputs/InputRow'
+import NumberInput from '~/components/inputs/NumberInput'
 import OneColumnLayout from '~/components/page-layouts/OneColumnLayout'
 import { ControllerSelector } from '~/components/split-editor/ControllerSelector'
-import TransactionButton from '~/components/wallet/TransactionButton'
 import {
-  ADDRESS_ZERO,
-  getSplitsUniV3OracleAddress,
-} from '~/constants/addresses'
-import { SPLIT_RECIPIENT_MAX_DECIMALS } from '~/constants/splits'
+  AdvancedSettings,
+  DiscountSettings,
+  PairOverridesForm,
+  SAME_TOKEN_SCALED_OFFER_FACTOR,
+  pairIdOf,
+  pairOverridesOf,
+} from '~/components/split-editor/SwapSettings'
+import TransactionButton from '~/components/wallet/TransactionButton'
+import { getSplitsUniV3OracleAddress } from '~/constants/addresses'
+import {
+  MAX_SPLIT_OWNERSHIP,
+  MIN_SPLIT_OWNERSHIP,
+  SPLIT_RECIPIENT_MAX_DECIMALS,
+} from '~/constants/splits'
 import { useAppSelector } from '~/hooks/redux'
 import { useCreateDiversifier } from '~/hooks/useTemplateAction'
 import {
@@ -45,11 +48,25 @@ import {
 } from '~/store/splitsSlice'
 import { DEFAULT_SCALED_OFFER_FACTOR } from '~/utils/swapper'
 
-type DiversifierSettingsForm = {
+type DestinationsForm = {
+  recipients: {
+    ownership: number | undefined
+    // A token, or that the share is passed on as it comes.
+    outputToken: string
+    beneficiary: string
+  }[]
+}
+
+type SettingsForm = {
   owner: string
   oracle: string
   defaultScaledOfferFactor: number
-  paused: boolean
+}
+
+const EMPTY_DESTINATION = {
+  ownership: undefined,
+  outputToken: '',
+  beneficiary: '',
 }
 
 export default function NewDiversifier(): JSX.Element {
@@ -60,10 +77,9 @@ export default function NewDiversifier(): JSX.Element {
           type="Diversifier"
           description={
             <div className="max-w-prose text-sm">
-              Diversifier divides everything it receives among its destinations.
-              Each destination gets its share either as it comes or swapped into
-              a token of its own. It is made of a wallet that passes income on
-              to a Split, and a Swapper for every share that is swapped.{' '}
+              Diversifier automatically splits and swaps an income stream into
+              multiple tokens. You can use this contract to diversify an income
+              stream before it hits your wallet.{' '}
               <SplitsLink
                 path={'https://github.com/0xSplits/protocol'}
                 underline
@@ -84,7 +100,6 @@ const CreateDiversifierForm = (): JSX.Element => {
   const chain = useAppSelector(selectWeb3Chain)
   const { createDiversifier, isProcessing, isCreated } = useCreateDiversifier()
 
-  // The destinations are the list of the page that edits a Diversifier.
   const {
     control,
     watch,
@@ -92,14 +107,9 @@ const CreateDiversifierForm = (): JSX.Element => {
     setValue,
     setError,
     formState: { errors },
-  } = useForm<EditDiversifierFormType>({
+  } = useForm<DestinationsForm>({
     mode: 'onChange',
-    defaultValues: {
-      recipients: [
-        EDIT_DIVERSIFIER_EMPTY_RECIPIENT,
-        EDIT_DIVERSIFIER_EMPTY_RECIPIENT,
-      ],
-    },
+    defaultValues: { recipients: [EMPTY_DESTINATION, EMPTY_DESTINATION] },
   })
   const {
     fields: recipientFields,
@@ -108,7 +118,7 @@ const CreateDiversifierForm = (): JSX.Element => {
   } = useFieldArray({ control, name: 'recipients' })
   useEffect(() => {
     if (recipientFields.length < 2)
-      addRecipient(EDIT_DIVERSIFIER_EMPTY_RECIPIENT, { shouldFocus: false })
+      addRecipient(EMPTY_DESTINATION, { shouldFocus: false })
   }, [addRecipient, recipientFields.length])
 
   const {
@@ -118,30 +128,45 @@ const CreateDiversifierForm = (): JSX.Element => {
     setError: setSettingsError,
     getValues: getSettings,
     formState: { errors: settingsErrors },
-  } = useForm<DiversifierSettingsForm>({
+  } = useForm<SettingsForm>({
     mode: 'onChange',
     defaultValues: {
       owner: '',
       oracle: getSplitsUniV3OracleAddress(chain?.id ?? 1),
       defaultScaledOfferFactor: DEFAULT_SCALED_OFFER_FACTOR,
-      paused: false,
     },
   })
 
-  const [isAdvancedExpanded, setIsAdvancedExpanded] = useState(false)
+  // The discounts for single pairs are a list of their own.
+  const {
+    control: overridesControl,
+    setValue: setOverridesValue,
+    getValues: getOverrides,
+    formState: { errors: overridesErrors },
+  } = useForm<PairOverridesForm>({
+    mode: 'onChange',
+    defaultValues: { pairOverrides: [] },
+  })
+  const {
+    fields: pairOverrideFields,
+    append: addPairOverride,
+    remove: removePairOverride,
+  } = useFieldArray({ name: 'pairOverrides', control: overridesControl })
 
-  // The owner is the connected wallet unless another choice is made.
-  // Without a wallet it has to be chosen.
+  // The owner and the beneficiaries of the first two destinations are the
+  // connected wallet unless another choice is made. Without a wallet they
+  // have to be entered.
   const connectedAddress = useAppSelector(selectWeb3ConnectedAddress)
-  const hasOwnerDefault = useRef(false)
+  const hasWalletDefaults = useRef(false)
   useEffect(() => {
-    if (!connectedAddress || hasOwnerDefault.current) return
-    hasOwnerDefault.current = true
+    if (!connectedAddress || hasWalletDefaults.current) return
+    hasWalletDefaults.current = true
     setSettingsValue('owner', connectedAddress)
-  }, [connectedAddress, setSettingsValue])
+    setValue('recipients.0.beneficiary', connectedAddress)
+    setValue('recipients.1.beneficiary', connectedAddress)
+  }, [connectedAddress, setSettingsValue, setValue])
 
-  // The oracle the swaps use unless another is entered is the one of the
-  // network.
+  // The oracle is the one of the network unless another is entered.
   const chainId = chain?.id
   useEffect(() => {
     if (chainId)
@@ -152,7 +177,31 @@ const CreateDiversifierForm = (): JSX.Element => {
   const owner = watchSettings('owner')
   const oracle = watchSettings('oracle')
   const defaultScaledOfferFactor = watchSettings('defaultScaledOfferFactor')
-  const paused = watchSettings('paused')
+
+  // A token that shares are swapped into for the first time gets the
+  // discount of a token traded into itself.
+  const outputTokens = [
+    ...new Set(
+      recipients
+        .map((recipient) => recipient.outputToken)
+        .filter((token) => isAddress(token)),
+    ),
+  ]
+  const outputTokenKey = outputTokens.join(',')
+  const hadOutputToken = useRef(new Set<string>())
+  useEffect(() => {
+    outputTokenKey
+      .split(',')
+      .filter(Boolean)
+      .forEach((token) => {
+        if (hadOutputToken.current.has(token)) return
+        hadOutputToken.current.add(token)
+        addPairOverride({
+          pairId: pairIdOf(token, token),
+          scaledOfferFactor: SAME_TOKEN_SCALED_OFFER_FACTOR,
+        })
+      })
+  }, [outputTokenKey, addPairOverride])
 
   const totalAllocated = sumBy(recipients, (r) => r.ownership || 0)
   const isValidRecipients =
@@ -187,16 +236,18 @@ const CreateDiversifierForm = (): JSX.Element => {
     defaultScaledOfferFactor < 100 &&
     !settingsErrors.owner &&
     !settingsErrors.oracle &&
-    !settingsErrors.defaultScaledOfferFactor
+    !settingsErrors.defaultScaledOfferFactor &&
+    !overridesErrors.pairOverrides
 
   const onSubmit = useCallback(
-    (data: EditDiversifierFormType) => {
+    (data: DestinationsForm) => {
       const settings = getSettings()
       createDiversifier({
         owner: settings.owner,
-        paused: settings.paused,
+        paused: false,
         oracle: settings.oracle,
         defaultScaledOfferFactor: settings.defaultScaledOfferFactor,
+        pairOverrides: pairOverridesOf(getOverrides('pairOverrides')),
         recipients: data.recipients.map((recipient) => {
           if (!recipient.ownership) throw new Error('Ownership required')
           return {
@@ -209,7 +260,7 @@ const CreateDiversifierForm = (): JSX.Element => {
         }),
       })
     },
-    [createDiversifier, getSettings],
+    [createDiversifier, getSettings, getOverrides],
   )
 
   if (
@@ -234,133 +285,113 @@ const CreateDiversifierForm = (): JSX.Element => {
           {recipientFields.map((recipient, index) => (
             <Group key={recipient.id}>
               <GroupHeader
-                isRemovable={recipientFields.length > 2}
+                isRemovable={index !== 0}
                 buttonProps={{ onClick: () => removeRecipient(index) }}
               >
                 <>Destination {index + 1}</>
               </GroupHeader>
-              <RecipientOptions
-                control={control}
-                recipientIndex={index}
-                setValue={setValue}
-                setError={setError}
-                isSwapper
+              <InputRow
+                label={'Share of income'}
+                tooltip="The amount of total earnings that will be swapped into the output token"
+                input={
+                  <NumberInput
+                    control={control}
+                    inputName={`recipients.${index}.ownership`}
+                    placeholder={'0.00%'}
+                    decimalScale={SPLIT_RECIPIENT_MAX_DECIMALS}
+                    minVal={MIN_SPLIT_OWNERSHIP}
+                    maxVal={MAX_SPLIT_OWNERSHIP}
+                    suffix={'%'}
+                  />
+                }
+              />
+              <InputRow
+                label={'Output token'}
+                tooltip="This is what will be sent to the destination address"
+                input={
+                  <DiversifierOutputTokenSelector
+                    control={control}
+                    inputName={`recipients.${index}.outputToken`}
+                    setValue={setValue}
+                    setError={setError}
+                  />
+                }
+              />
+              <InputRow
+                label={'Beneficiary'}
+                tooltip="This account will receive the output token"
+                input={
+                  <AddressInput
+                    control={control}
+                    inputName={`recipients.${index}.beneficiary`}
+                    placeholder={'Enter address or ENS...'}
+                    setValue={setValue}
+                    setError={setError}
+                  />
+                }
               />
             </Group>
           ))}
           <Group>
-            <GroupButton
-              variant="secondary"
-              type="button"
-              onClick={() => addRecipient(EDIT_DIVERSIFIER_EMPTY_RECIPIENT)}
-            >
+            <GroupButton onClick={() => addRecipient(EMPTY_DESTINATION)}>
               Add Destination
             </GroupButton>
           </Group>
-          <div className="px-3 text-xs text-gray-500">
-            {round(totalAllocated, SPLIT_RECIPIENT_MAX_DECIMALS)}% of 100%
-            allocated
-            {hasRepeatedAccount &&
-              '. An account can receive only one share that is not swapped.'}
-          </div>
         </div>
 
-        <div className="space-y-2">
+        <div>
           <Group>
             <InputRow
               label="Owner"
-              tooltip="If set, this account can change the destinations and their tokens, pause the Diversifier and move the funds it holds. Without an owner the Diversifier can never be changed."
+              tooltip="This account has full control & can withdraw any unswappable tokens"
+              link="https://github.com/0xSplits/protocol"
               input={
                 <ControllerSelector
                   control={settingsControl}
                   inputName={'owner'}
                   setValue={setSettingsValue}
                   setError={setSettingsError}
-                  emptyText="Choose an owner"
+                  emptyText="Select owner"
                 />
               }
             />
-          </Group>
-
-          <div className="px-3 text-xs text-gray-500">
-            Without an owner, a token the oracle has no price for can never be
-            recovered.
-          </div>
-          <OracleNote oracle={oracle} />
-
-          <button
-            type="button"
-            className="mt-3 flex items-center px-3 text-xs text-gray-500 focus:outline-none"
-            onClick={() => setIsAdvancedExpanded(!isAdvancedExpanded)}
-          >
-            <ChevronRight
-              className={`mr-1 h-3.5 w-3.5 transition ${
-                !isAdvancedExpanded ? `rotate-0` : `rotate-90`
-              }`}
+            <OracleSelector
+              control={settingsControl}
+              inputName={'oracle'}
+              setValue={setSettingsValue}
+              setError={setSettingsError}
             />
-            Advanced settings
-          </button>
-          {isAdvancedExpanded && (
-            <div className="space-y-0.5">
-              <Message
-                variant="warning"
-                className="rounded-b-none rounded-t-xl"
-                icon={<InformationCircleIcon className="w-4" />}
-              >
-                <p>
-                  We recommend using these default settings unless you&apos;re
-                  familiar with how Diversifiers work &amp; know what
-                  you&apos;re doing.
-                </p>
-              </Message>
-              <OracleSelector
-                control={settingsControl}
-                inputName={'oracle'}
-                setValue={setSettingsValue}
-                setError={setSettingsError}
-              />
-              <InputRow
-                label="Discount incentive"
-                tooltip="For every share that is swapped: whoever makes the trade gets the tokens this much below the price of the oracle. This allows swaps to happen automatically"
-                input={
-                  <ScaleFactorSelector
-                    control={settingsControl}
-                    inputName={'defaultScaledOfferFactor'}
-                    setValue={setSettingsValue}
-                  />
-                }
-              />
-              <InputRow
-                className="rounded-b-xl"
-                label="Start paused"
-                tooltip="While paused, the Diversifier keeps what it receives. Only the owner can unpause it."
-                input={
-                  <div className="flex items-center p-3">
-                    <SplitsToggle
-                      isEnabled={paused}
-                      setValue={(enabled) =>
-                        setSettingsValue('paused', enabled)
-                      }
+          </Group>
+          <AdvancedSettings>
+            <DiscountSettings
+              defaultInput={
+                <InputRow
+                  label="Discount incentive"
+                  tooltip="This allows swaps to happen automatically"
+                  input={
+                    <ScaleFactorSelector
+                      control={settingsControl}
+                      inputName={'defaultScaledOfferFactor'}
+                      setValue={setSettingsValue}
                     />
-                  </div>
-                }
-              />
-              {paused && owner === ADDRESS_ZERO && (
-                <Message variant="warning">
-                  <p>
-                    A paused Diversifier without an owner can never be unpaused.
-                  </p>
-                </Message>
-              )}
-            </div>
-          )}
+                  }
+                />
+              }
+              control={overridesControl}
+              setValue={setOverridesValue}
+              fields={pairOverrideFields}
+              append={addPairOverride}
+              remove={removePairOverride}
+              outputTokens={outputTokens}
+              isPairChosen
+            />
+          </AdvancedSettings>
         </div>
         <TransactionButton
           fullWidth
           chainId={chain!.id}
           isDisabled={
             !isValidDiversifier ||
-            (paused && owner === ADDRESS_ZERO) ||
             // Created already: a second click would deploy a duplicate.
             isCreated
           }

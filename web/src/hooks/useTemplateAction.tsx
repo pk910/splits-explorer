@@ -187,6 +187,9 @@ export type NewDiversifier = {
   oracle: string
   // The discount of every Swapper the Diversifier is created with.
   defaultScaledOfferFactor: number
+  // Discounts of single pairs. Each goes to the Swappers whose output
+  // token is the pair's quote token.
+  pairOverrides: { base: string; quote: string; scaledOfferFactor: number }[]
   recipients: {
     beneficiary: string
     ownership: number
@@ -255,7 +258,18 @@ export const useCreateDiversifier = (): {
                     tokenToBeneficiary: recipient.outputToken,
                     defaultScaledOfferFactorPercent:
                       diversifier.defaultScaledOfferFactor,
-                    scaledOfferFactorOverrides: [],
+                    scaledOfferFactorOverrides: diversifier.pairOverrides
+                      .filter(
+                        (pairOverride) =>
+                          pairOverride.quote.toLowerCase() ===
+                          recipient.outputToken?.toLowerCase(),
+                      )
+                      .map((pairOverride) => ({
+                        baseToken: pairOverride.base,
+                        quoteToken: pairOverride.quote,
+                        scaledOfferFactorPercent:
+                          pairOverride.scaledOfferFactor,
+                      })),
                   },
                   percentAllocation: recipient.ownership,
                 }

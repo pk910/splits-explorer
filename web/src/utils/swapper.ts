@@ -110,7 +110,7 @@ export const getScaledAmount = (
   return (outputQuoteAmount * BigInt(scaledOfferFactor)) / PERCENTAGE_SCALE
 }
 
-const getSupportedOracleInputTokens = (
+export const getSupportedOracleInputTokens = (
   oracle: IOracle,
   tokenToBeneficiary: string,
   chainId: SupportedChainId,

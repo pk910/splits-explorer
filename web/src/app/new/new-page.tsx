@@ -56,6 +56,14 @@ export default function NewContract(): JSX.Element {
       isEnabled: true,
     },
     {
+      title: 'Swapper',
+      description: 'Turn everything received into one token',
+      link: '/new/swapper',
+      icon: <AccountType type="swapper" size={20} />,
+      isEnabled: supportsSwapper && ORACLE_CHAIN_IDS.includes(selectedChainId),
+      disabledTooltip: 'Not available on this network',
+    },
+    {
       title: 'Waterfall',
       description: 'Set the order & amount each account gets paid',
       link: '/new/waterfall',
@@ -68,14 +76,6 @@ export default function NewContract(): JSX.Element {
       link: '/new/split?type=liquid',
       icon: <AccountType type="liquidSplit" size={20} />,
       isEnabled: supportsLiquidSplits,
-    },
-    {
-      title: 'Swapper',
-      description: 'Turn everything received into one token',
-      link: '/new/swapper',
-      icon: <AccountType type="swapper" size={20} />,
-      isEnabled: supportsSwapper && ORACLE_CHAIN_IDS.includes(selectedChainId),
-      disabledTooltip: 'Not available on this network',
     },
     {
       title: 'Diversifier',
@@ -94,7 +94,8 @@ export default function NewContract(): JSX.Element {
           <div className="text-xl font-medium">New Contract</div>
           <div className="text-sm">
             Create a new smart contract that automatically routes onchain
-            payments to different destinations.
+            payments to different destinations. All contracts are audited and
+            100% free to use.
           </div>
         </div>
         <div className="space-y-2">

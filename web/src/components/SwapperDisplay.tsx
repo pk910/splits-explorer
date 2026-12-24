@@ -74,22 +74,6 @@ export const OracleRowDisplay = ({
   )
 }
 
-// Says under a form that creates a contract which oracle names the prices
-// of its swaps.
-export const OracleNote = ({ oracle }: { oracle: string }): JSX.Element => {
-  const chain = useAppSelector(selectWeb3Chain)
-  const isSplitsOracle = oracle === getSplitsUniV3OracleAddress(chain?.id ?? 1)
-  return (
-    <div className="break-words px-3 text-xs text-gray-500">
-      Prices for the swaps come from{' '}
-      {isSplitsOracle
-        ? `the ${SPLITS_UNI_V3_ORACLE_NAME} of the network`
-        : 'the oracle entered below'}
-      , <span className="font-mono">{oracle}</span>. No oracle is deployed.
-    </div>
-  )
-}
-
 export const RowItem = ({
   label,
   value,
