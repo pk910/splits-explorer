@@ -77,6 +77,10 @@ function database(array $config): PDO
         time INTEGER NOT NULL
     )');
     $db->exec('CREATE INDEX IF NOT EXISTS callers_caller ON callers (caller, time)');
+    // Every report removes what is past its time; without these that is a
+    // read of the whole table per request.
+    $db->exec('CREATE INDEX IF NOT EXISTS callers_time ON callers (time)');
+    $db->exec('CREATE INDEX IF NOT EXISTS hints_time ON hints (time)');
     return $db;
 }
 
