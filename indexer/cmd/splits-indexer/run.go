@@ -18,6 +18,7 @@ import (
 	"github.com/pk910/splits-explorer/indexer/hints"
 	"github.com/pk910/splits-explorer/indexer/prices"
 	"github.com/pk910/splits-explorer/indexer/rpc"
+	"github.com/pk910/splits-explorer/indexer/status"
 	"github.com/pk910/splits-explorer/indexer/store"
 )
 
@@ -179,10 +180,6 @@ func newRunCommand(log *logrus.Logger) *cobra.Command {
 
 			service := engine.NewService(log, loop, st, targets, newHandlers)
 
-			if err := service.Start(ctx); err != nil {
-				return err
-			}
-
 			// The prices are a loop of their own: nothing of the chains waits
 			// for it, and it ends with the same signal.
 			var priceLoop *prices.Service
@@ -206,6 +203,20 @@ func newRunCommand(log *logrus.Logger) *cobra.Command {
 				}()
 			} else {
 				close(pricesDone)
+			}
+
+			// The status says who writes it and how the loops beside the
+			// chains are getting on.
+			if reporter, ok := service.(engine.StatusParts); ok {
+				started := uint64(time.Now().Unix())
+
+				reporter.SetStatusParts(func() status.Parts {
+					return statusParts(started, cache, priceLoop, hintLoop)
+				})
+			}
+
+			if err := service.Start(ctx); err != nil {
+				return err
 			}
 
 			if chains, ok := service.(engine.StatsReader); ok && statsInterval > 0 {
@@ -243,6 +254,33 @@ func newRunCommand(log *logrus.Logger) *cobra.Command {
 		"stop a chain after this block, as <chain>=<block> (repeatable)")
 
 	return cmd
+}
+
+// statusParts returns the parts of the status that are not about a chain,
+// each only if the process has it.
+func statusParts(started uint64, cache cacheStats, priceLoop *prices.Service, hintLoop *hints.Service) status.Parts {
+	parts := status.Parts{Indexer: &status.Indexer{Version: version, Started: started}}
+
+	if cache != nil {
+		parts.Cache = &status.Cache{WriteFailures: cache.WriteFailures()}
+	}
+
+	if priceLoop != nil {
+		now := priceLoop.Stats()
+		parts.Prices = &status.Prices{
+			Time: now.LastRound, DefiLlama: now.LastDefiLlama,
+			DexScreener: now.LastDexScreener, CoinGecko: now.LastCoinGecko,
+		}
+	}
+
+	if hintLoop != nil {
+		now := hintLoop.Stats()
+		parts.Hints = &status.Hints{
+			Pulled: now.LastPull, Checked: now.LastCheck, Pending: now.Pending, Waiting: now.Waiting,
+		}
+	}
+
+	return parts
 }
 
 // syncOtherTokenLists writes the public token lists of the chains the store

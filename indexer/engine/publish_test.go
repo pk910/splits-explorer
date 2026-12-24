@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"sync"
 	"testing"
@@ -353,4 +354,99 @@ func TestServiceReadsThroughTheCache(t *testing.T) {
 	}
 
 	assert.True(t, read, "the wallet's head comes from the store, not from the stale cache")
+}
+
+// The status says who writes it and how the loops beside the chains are
+// getting on, and is written again as a sign of life when nothing changed.
+func TestStatusCarriesItsParts(t *testing.T) {
+	ctx := context.Background()
+	st := newStore(t)
+
+	recording := &crashStore{Store: st}
+	p := newPublisher(quietLog(), recording, nil, time.Millisecond, time.Hour)
+
+	pulled := uint64(111)
+	p.parts = func() status.Parts {
+		return status.Parts{
+			Indexer:   &status.Indexer{Version: "abc1234", Started: 1000},
+			Prices:    &status.Prices{Time: 50, DefiLlama: 49},
+			Hints:     &status.Hints{Pulled: pulled, Pending: 2},
+			Cache:     &status.Cache{WriteFailures: 3},
+			Oversized: 4,
+		}
+	}
+
+	chains := []status.Chain{{ID: 1, Name: "mainnet", Block: 5}}
+
+	statusWrites := func() int {
+		count := 0
+
+		for _, w := range recording.all() {
+			if w.key == files.StatusKey {
+				count++
+			}
+		}
+
+		return count
+	}
+
+	_, err := p.writeStatus(ctx, chains, true)
+	require.NoError(t, err)
+	require.Equal(t, 1, statusWrites())
+
+	body, _, err := st.Get(ctx, files.StatusKey)
+	require.NoError(t, err)
+
+	var stored struct {
+		Version int `json:"version"`
+		Chains  []status.Chain
+		Indexer struct {
+			Version       string
+			Started, Time uint64
+		}
+		Prices struct {
+			Time, DefiLlama uint64
+			CoinGecko       *uint64 `json:"coinGecko"`
+		}
+		Hints     struct{ Pulled, Checked, Pending, Waiting uint64 }
+		Cache     struct{ WriteFailures uint64 }
+		Oversized uint64
+	}
+
+	require.NoError(t, json.Unmarshal(body, &stored))
+	assert.Equal(t, 1, stored.Version)
+	assert.Equal(t, chains, stored.Chains)
+	assert.Equal(t, "abc1234", stored.Indexer.Version)
+	assert.Equal(t, uint64(1000), stored.Indexer.Started)
+	assert.NotZero(t, stored.Indexer.Time)
+	assert.Equal(t, uint64(49), stored.Prices.DefiLlama)
+	assert.Nil(t, stored.Prices.CoinGecko, "a service that has not answered is absent")
+	assert.Equal(t, uint64(111), stored.Hints.Pulled)
+	assert.Equal(t, uint64(2), stored.Hints.Pending)
+	assert.Equal(t, uint64(3), stored.Cache.WriteFailures)
+	assert.Equal(t, uint64(4), stored.Oversized)
+
+	// A reader that knows the chains only reads it as before.
+	decoded, err := status.Decode(body)
+	require.NoError(t, err)
+	assert.Equal(t, chains, decoded.Chains)
+
+	// Nothing changed and the last sign of life is recent: not written.
+	_, err = p.writeStatus(ctx, chains, true)
+	require.NoError(t, err)
+	assert.Equal(t, 1, statusWrites())
+
+	// Something changed: written.
+	pulled = 222
+
+	_, err = p.writeStatus(ctx, chains, true)
+	require.NoError(t, err)
+	assert.Equal(t, 2, statusWrites())
+
+	// Nothing changed for a minute: written, as the sign of life.
+	p.statusAt = time.Now().Add(-2 * statusHeartbeat)
+
+	_, err = p.writeStatus(ctx, chains, false)
+	require.NoError(t, err)
+	assert.Equal(t, 3, statusWrites())
 }

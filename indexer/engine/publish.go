@@ -29,6 +29,9 @@ const (
 	// publishTimeout bounds one round of writes, the last one at a stop
 	// included.
 	publishTimeout = 30 * time.Second
+	// statusHeartbeat is how often a status that says who writes it is
+	// written although nothing in it changed.
+	statusHeartbeat = time.Minute
 )
 
 // feedView is the feed of a chain as its feed file holds it, for the feed
@@ -104,7 +107,11 @@ type publisher struct {
 
 	// loaded: the stored objects were read.
 	loaded bool
-	// statusBody and feedBody are what the store holds.
+	// parts, if set, returns the parts of the status that are not about a
+	// chain.
+	parts func() status.Parts
+	// statusBody is the status the store holds, without the time it was
+	// written at; feedBody the feed over all chains it holds.
 	statusBody []byte
 	feedBody   []byte
 	// statusAt and feedAt are when each was last written, or tried.
@@ -237,6 +244,11 @@ func (p *publisher) publish(now bool) time.Duration {
 		} else if remaining > 0 {
 			later(remaining)
 		}
+
+		// Come back for the next sign of life whatever the chains do.
+		if p.parts != nil {
+			later(statusHeartbeat)
+		}
 	}
 
 	if feeds != nil {
@@ -332,20 +344,47 @@ func (p *publisher) load(ctx context.Context) error {
 // writeStatus writes the status if it differs from the stored one and its
 // interval has passed. remaining is how long it has to wait otherwise.
 func (p *publisher) writeStatus(ctx context.Context, chains []status.Chain, now bool) (remaining time.Duration, err error) {
-	body, err := status.Encode(chains)
+	var parts status.Parts
+	if p.parts != nil {
+		parts = p.parts()
+	}
+
+	// What the status says apart from when it was written decides whether
+	// it differs. A status that says who writes it is also written when
+	// nothing differs, as the sign that the indexer runs.
+	var written *uint64
+
+	if parts.Indexer != nil {
+		indexer := *parts.Indexer
+		parts.Indexer, written = &indexer, &indexer.Time
+		*written = 0
+	}
+
+	stable, err := status.EncodeWith(chains, parts)
 	if err != nil {
 		return 0, err
 	}
 
-	if bytes.Equal(body, p.statusBody) {
+	since := time.Since(p.statusAt)
+
+	if bytes.Equal(stable, p.statusBody) && (written == nil || since < statusHeartbeat) {
 		return 0, nil
 	}
 
-	if since := time.Since(p.statusAt); !now && since < p.statusEvery {
+	if !now && since < p.statusEvery {
 		return p.statusEvery - since, nil
 	}
 
 	p.statusAt = time.Now()
+	body := stable
+
+	if written != nil {
+		*written = uint64(p.statusAt.Unix())
+
+		if body, err = status.EncodeWith(chains, parts); err != nil {
+			return 0, err
+		}
+	}
 
 	_, err = p.store.Put(ctx, files.StatusKey, body,
 		store.PutOptions{Public: true, CacheControl: store.CacheStatus})
@@ -353,7 +392,7 @@ func (p *publisher) writeStatus(ctx context.Context, chains []status.Chain, now 
 		return 0, err
 	}
 
-	p.statusBody = body
+	p.statusBody = stable
 
 	return 0, nil
 }

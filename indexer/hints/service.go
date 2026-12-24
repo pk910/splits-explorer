@@ -84,6 +84,9 @@ type counters struct {
 	pulled, verified, refused, listed atomic.Uint64
 	reads, readFailures, pollFailures atomic.Uint64
 	dropped                           atomic.Uint64
+	// When the receiver last answered and when a report was last checked,
+	// Unix seconds; zero: not since the start.
+	lastPull, lastCheck atomic.Int64
 }
 
 // chainState is the reports of one chain.
@@ -345,6 +348,8 @@ func (s *Service) pull(ctx context.Context) error {
 		return err
 	}
 
+	s.counted.lastPull.Store(s.now().Unix())
+
 	if len(answer.Hints) == 0 {
 		return nil
 	}
@@ -550,6 +555,7 @@ func (s *Service) checkNext(ctx context.Context) bool {
 	}
 
 	delete(cs.attempts, key)
+	s.counted.lastCheck.Store(s.now().Unix())
 
 	switch result {
 	case isTrue:
@@ -807,6 +813,10 @@ type Stats struct {
 	// Pending and Waiting are the reports not checked yet and those
 	// checked that wait for a batch, over all chains.
 	Pending, Waiting int
+	// LastPull is when the receiver last answered a request for reports,
+	// LastCheck when a report was last checked; Unix seconds, zero if not
+	// since the start.
+	LastPull, LastCheck uint64
 }
 
 // Stats returns the figures of the loop.
@@ -816,6 +826,7 @@ func (s *Service) Stats() Stats {
 		Verified: s.counted.verified.Load(), Refused: s.counted.refused.Load(), Listed: s.counted.listed.Load(),
 		Reads: s.counted.reads.Load(), ReadFailures: s.counted.readFailures.Load(),
 		PollFailures: s.counted.pollFailures.Load(),
+		LastPull:     uint64(s.counted.lastPull.Load()), LastCheck: uint64(s.counted.lastCheck.Load()),
 	}
 
 	s.mu.Lock()

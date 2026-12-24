@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"runtime/debug"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -78,6 +79,9 @@ type counters struct {
 	// a token without a price.
 	noPool, smallPool, unpricedQuote     atomic.Uint64
 	coinGeckoRequests, coinGeckoFailures atomic.Uint64
+	// When the files were last written after a round and when each
+	// service last answered, Unix seconds; zero: not since the start.
+	lastRound, lastDefiLlama, lastDexScreener, lastCoinGecko atomic.Int64
 	// thinVolume counts the prices of CoinGecko that did not count because
 	// too little of the token was traded.
 	thinVolume        atomic.Uint64
@@ -284,6 +288,18 @@ func (s *Service) round(ctx context.Context) {
 		}
 	}
 
+	written := true
+
+	for _, problem := range problems {
+		if strings.HasPrefix(problem, "prices of ") {
+			written = false
+		}
+	}
+
+	if written {
+		s.counted.lastRound.Store(s.now().Unix())
+	}
+
 	fields := logrus.Fields{
 		"requests": requests, "failed": failures, "took": s.now().Sub(started).Round(time.Second).String(),
 	}
@@ -340,6 +356,8 @@ func (s *Service) askDefiLlama(ctx context.Context, batch []token) error {
 		return err
 	}
 
+	s.counted.lastDefiLlama.Store(s.now().Unix())
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -371,6 +389,8 @@ func (s *Service) askDexScreener(ctx context.Context, batch []token) error {
 	if err != nil {
 		return err
 	}
+
+	s.counted.lastDexScreener.Store(s.now().Unix())
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -728,6 +748,8 @@ func (s *Service) noteCoinGecko(t token, price, volume float64, found bool) {
 	at := uint64(s.now().Unix())
 	entry.AskedCoingecko = at
 
+	s.counted.lastCoinGecko.Store(int64(at))
+
 	delete(s.failed, t)
 
 	fromHere := entry.GetPriced() && entry.GetSource() == splitspb.PriceSource_PRICE_SOURCE_COINGECKO
@@ -950,10 +972,14 @@ func (s *Service) writeState(ctx context.Context, chainID uint64) error {
 type Stats struct {
 	// DefiLlama, DexScreener and CoinGecko say whether each service is
 	// switched on.
-	DefiLlama, DexScreener, CoinGecko        bool
-	DefiLlamaRequests, DefiLlamaFailures     uint64
-	DexScreenerRequests, DexScreenerFailures uint64
-	CoinGeckoRequests, CoinGeckoFailures     uint64
+	DefiLlama, DexScreener, CoinGecko bool
+	// LastRound is when the files were last written after a round, and
+	// LastDefiLlama, LastDexScreener and LastCoinGecko when each service
+	// last answered a request; Unix seconds, zero if not since the start.
+	LastRound, LastDefiLlama, LastDexScreener, LastCoinGecko uint64
+	DefiLlamaRequests, DefiLlamaFailures                     uint64
+	DexScreenerRequests, DexScreenerFailures                 uint64
+	CoinGeckoRequests, CoinGeckoFailures                     uint64
 	// Answers of DexScreener that gave no price: it knows no pool of the
 	// token, the pool holds less than asked for, or the pool trades
 	// against a token without a price.
@@ -985,6 +1011,10 @@ func (s *Service) Stats() Stats {
 		DefiLlama:           s.cfg.defiLlama(),
 		DexScreener:         s.cfg.DexScreener,
 		CoinGecko:           s.cfg.CoinGecko,
+		LastRound:           uint64(s.counted.lastRound.Load()),
+		LastDefiLlama:       uint64(s.counted.lastDefiLlama.Load()),
+		LastDexScreener:     uint64(s.counted.lastDexScreener.Load()),
+		LastCoinGecko:       uint64(s.counted.lastCoinGecko.Load()),
 		DefiLlamaRequests:   s.counted.defiLlamaRequests.Load(),
 		DefiLlamaFailures:   s.counted.defiLlamaFailures.Load(),
 		DexScreenerRequests: s.counted.dexScreenerRequests.Load(),

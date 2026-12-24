@@ -12,6 +12,7 @@ import (
 	"github.com/pk910/splits-explorer/indexer/chain"
 	"github.com/pk910/splits-explorer/indexer/journal"
 	"github.com/pk910/splits-explorer/indexer/ledger"
+	"github.com/pk910/splits-explorer/indexer/status"
 	"github.com/pk910/splits-explorer/indexer/store"
 )
 
@@ -97,13 +98,23 @@ type Service interface {
 	Wait() error
 }
 
+// StatusParts is implemented by the service: SetStatusParts, called before
+// Start, names the source of the parts of the status that are not about a
+// chain (who writes it, how the prices and the reports are getting on, the
+// cache). The service adds what it counts itself.
+type StatusParts interface {
+	SetStatusParts(source func() status.Parts)
+}
+
 type service struct {
-	log      logrus.FieldLogger
-	cfg      Config
-	store    store.Store
-	reader   ledger.Reader
-	chains   []Chain
-	handlers Handlers
+	log logrus.FieldLogger
+	// statusParts is the source SetStatusParts named, or nil.
+	statusParts func() status.Parts
+	cfg         Config
+	store       store.Store
+	reader      ledger.Reader
+	chains      []Chain
+	handlers    Handlers
 
 	// now is the clock behind the cursor's time and the once-a-minute rule.
 	now func() time.Time
@@ -156,6 +167,10 @@ func NewService(
 		done:        make(chan struct{}),
 	}
 }
+
+// SetStatusParts names the source of the parts of the status that are not
+// about a chain. It must be called before Start.
+func (s *service) SetStatusParts(source func() status.Parts) { s.statusParts = source }
 
 func (s *service) validate() error {
 	if err := s.cfg.Validate(); err != nil {
@@ -227,6 +242,18 @@ func (s *service) Start(ctx context.Context) error {
 	s.started = true
 	s.cancel = cancel
 	s.publisher = newPublisher(s.log, s.store, s.chains, s.statusEvery, s.feedEvery)
+
+	if s.statusParts != nil {
+		s.publisher.parts = func() status.Parts {
+			parts := s.statusParts()
+
+			for _, chain := range s.ChainStats() {
+				parts.Oversized += uint64(max(chain.Oversized, 0))
+			}
+
+			return parts
+		}
+	}
 
 	go s.publisher.run()
 

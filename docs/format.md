@@ -413,6 +413,35 @@ One entry per chain, ordered by id. `block` is the last block the files reflect,
 `blockTime` its time, `commitTime` when the store last took in a batch of the chain.
 A frozen chain is in the store but no longer followed.
 
+A running indexer adds parts that are not about a chain. A reader must expect each of
+them to be absent: a status written by an import has none, and an indexer has only the
+parts it uses. All times are Unix seconds.
+
+```json
+{"version":1,"chains":[...],
+ "indexer":{"version":"e6e5efa","started":1766500000,"time":1766503600},
+ "prices":{"time":1766503500,"defiLlama":1766503480,"dexScreener":1766503470,"coinGecko":1766503490},
+ "hints":{"pulled":1766503560,"checked":1766400000,"pending":0,"waiting":0},
+ "cache":{"writeFailures":0},
+ "oversized":0}
+```
+
+| Field | |
+|---|---|
+| `indexer.version` | the build that writes the status |
+| `indexer.started` | when the process started; one that keeps restarting shows by a start that is always recent |
+| `indexer.time` | when this status was written. A running indexer writes it at least once a minute, also when nothing changed, so a time older than a few minutes says the indexer does not run or cannot write |
+| `prices.time` | when the price files were last written after a round of requests; zero if not since the start. Absent while no prices are kept |
+| `prices.defiLlama`, `prices.dexScreener`, `prices.coinGecko` | when each service last answered a request; absent for a service that is switched off or has not answered since the start |
+| `hints.pulled` | when the receiver of reports of held tokens last answered the indexer; zero if not since the start. Absent while no reports are taken |
+| `hints.checked` | when a report was last checked on chain; zero if none since the start, which is the normal state while nobody reports |
+| `hints.pending`, `hints.waiting` | reports waiting to be checked, and checked reports waiting for the next batch of their chain |
+| `cache.writeFailures` | files the indexer could not write to its local cache since the start; a number that grows says the cache's disk is full. Absent without a cache |
+| `oversized` | files written since the start although they were above the limit of their kind (section 6); absent while zero |
+
+A chain that stands still shows in its own entry: `block` and `blockTime` stop while
+`indexer.time` goes on.
+
 ## 9. The indexer's own state
 
 Keys under `v1/{chain}/x/` are written without the public-read grant. The schema is
