@@ -324,7 +324,7 @@ const DefaultScaledOfferFactorEdit = ({
   )
 }
 
-type PairOverridesForm = {
+export type PairOverridesForm = {
   pairOverrides: {
     pairId: string
     scaledOfferFactor: number
@@ -441,7 +441,7 @@ const PairOverridesEdit = ({ swapper }: { swapper: ISwapper }): JSX.Element => {
   )
 }
 
-const CustomOverrides = ({
+export const CustomOverrides = ({
   control,
   pairOverrideFields,
   tokenToBeneficiary,

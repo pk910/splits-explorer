@@ -2,6 +2,10 @@
 
 import React, { useEffect, useState } from 'react'
 
+import {
+  ORACLE_CHAIN_IDS,
+  SWAPPER_CHAIN_IDS,
+} from '@0xsplits/splits-sdk/constants'
 import { useRouter } from 'next/navigation'
 import { mainnet, sepolia } from 'viem/chains'
 
@@ -36,6 +40,9 @@ export default function NewContract(): JSX.Element {
   const supportsWaterfall = CHAIN_INFO[selectedChainId].supportsWaterfall
   const supportsLiquidSplits = CHAIN_INFO[selectedChainId].supportsLiquidSplits
 
+  // Needs its factory and, for prices, the oracle of the network.
+  const supportsSwapper = SWAPPER_CHAIN_IDS.includes(selectedChainId)
+
   const contracts = [
     {
       title: 'Split',
@@ -57,6 +64,14 @@ export default function NewContract(): JSX.Element {
       link: '/new/split?type=liquid',
       icon: <AccountType type="liquidSplit" size={20} />,
       isEnabled: supportsLiquidSplits,
+    },
+    {
+      title: 'Swapper',
+      description: 'Turn everything received into one token',
+      link: '/new/swapper',
+      icon: <AccountType type="swapper" size={20} />,
+      isEnabled: supportsSwapper && ORACLE_CHAIN_IDS.includes(selectedChainId),
+      disabledTooltip: 'Not available on this network',
     },
   ]
 
@@ -103,7 +118,11 @@ export default function NewContract(): JSX.Element {
             content: c.title,
             image: c.icon,
             isDisabled: !c.isEnabled,
-            tooltip: !c.isEnabled ? 'Coming soon' : undefined,
+            tooltip: !c.isEnabled
+              ? 'disabledTooltip' in c
+                ? c.disabledTooltip
+                : 'Coming soon'
+              : undefined,
             href: {
               path:
                 c.link === '/new/split?type=liquid'

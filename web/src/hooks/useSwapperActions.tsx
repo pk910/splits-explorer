@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 
+import { swapperFactoryAbi } from '@0xsplits/splits-sdk/constants/abi'
 import {
+  useCreateSwapper as sdkCreateSwapperHook,
   useSwapperPause as sdkSwapperPauseHook,
   useSwapperSetBeneficiary as sdkSetBeneficiaryHook,
   useSwapperSetTokenToBeneficiary as sdkSetTokenHook,
@@ -9,15 +11,135 @@ import {
   useSwapperSetScaledOfferFactorOverrides as sdkSetScaledOfferFactorOverridesHook,
 } from '@0xsplits/splits-sdk-react'
 import { toast } from 'sonner'
+import { decodeEventLog } from 'viem'
 import { useWalletClient } from 'wagmi'
 
-import { WalletApprovalPendingMessage } from '~/components/Toast'
+import {
+  TransactionConfirmedMessage,
+  UNTIL_DISMISSED,
+  WalletApprovalPendingMessage,
+} from '~/components/Toast'
 import { useAppSelector } from '~/hooks/redux'
 import { useEventHandlers } from '~/hooks/useEventHandler'
 import { useTransactionError, useTransactionPending } from '~/hooks/utils'
 import { selectWeb3Chain } from '~/store/splitsSlice'
 import { lowercaseFirstLetter } from '~/utils/display'
 import { getTransactionOverrides } from '~/utils/requests'
+
+// What a new Swapper is created with. Percentages as the forms hold them:
+// 1 for a discount of 1%.
+export type NewSwapper = {
+  owner: string
+  paused: boolean
+  beneficiary: string
+  tokenToBeneficiary: string
+  // The contract that names the prices; an existing one.
+  oracle: string
+  defaultScaledOfferFactor: number
+  pairOverrides: { base: string; quote: string; scaledOfferFactor: number }[]
+}
+
+export const useCreateSwapper = (): {
+  createSwapper: (swapper: NewSwapper) => Promise<void>
+  isProcessing: boolean
+  isCreated: boolean
+} => {
+  const [isProcessing, setIsProcessing] = useState(false)
+  const [isCreated, setIsCreated] = useState(false)
+  const { data: walletClient } = useWalletClient()
+
+  const isCanceled = useRef<boolean>(false)
+  useEffect(() => {
+    return () => {
+      isCanceled.current = true
+    }
+  }, [])
+
+  const toastId = useRef<string | number>('')
+  const toastMessage = 'Creating Swapper'
+  const {
+    createSwapper: sdkCreateSwapper,
+    error,
+    txHash,
+  } = sdkCreateSwapperHook()
+  useTransactionPending({
+    txHash,
+    toastId: toastId.current,
+    toastMessage,
+  })
+  useTransactionError({
+    error,
+    toastMessage,
+    toastId: toastId.current,
+    isProcessing,
+  })
+
+  const createSwapper = useCallback(
+    async (swapper: NewSwapper) => {
+      if (!walletClient) {
+        toast.error('Wallet not connected')
+        return
+      }
+
+      toastId.current = toast.loading(
+        <WalletApprovalPendingMessage message={`${toastMessage}...`} />,
+      )
+      setIsProcessing(true)
+      try {
+        const result = await sdkCreateSwapper({
+          owner: swapper.owner,
+          paused: swapper.paused,
+          beneficiary: swapper.beneficiary,
+          tokenToBeneficiary: swapper.tokenToBeneficiary,
+          oracleParams: { address: swapper.oracle },
+          defaultScaledOfferFactorPercent: swapper.defaultScaledOfferFactor,
+          scaledOfferFactorOverrides: swapper.pairOverrides.map(
+            (pairOverride) => ({
+              baseToken: pairOverride.base,
+              quoteToken: pairOverride.quote,
+              scaledOfferFactorPercent: pairOverride.scaledOfferFactor,
+            }),
+          ),
+          transactionOverrides: getTransactionOverrides(),
+        })
+        const event = result?.[0]
+        const decodedLog = event
+          ? decodeEventLog({
+              abi: swapperFactoryAbi,
+              data: event.data,
+              topics: event.topics,
+            })
+          : undefined
+        const swapperId =
+          decodedLog?.eventName === 'CreateSwapper'
+            ? decodedLog.args.swapper
+            : undefined
+
+        if (event?.blockNumber && swapperId) {
+          toast.success(
+            <TransactionConfirmedMessage
+              chainId={walletClient.chain.id}
+              message="Swapper created"
+              transactionId={event.transactionHash}
+              address={swapperId}
+            />,
+            { id: toastId.current, ...UNTIL_DISMISSED },
+          )
+          setIsCreated(true)
+        } else {
+          toast.error(`Error ${lowercaseFirstLetter(toastMessage)}`, {
+            id: toastId.current,
+          })
+        }
+      } finally {
+        if (!isCanceled.current) setIsProcessing(false)
+      }
+    },
+    [walletClient, sdkCreateSwapper],
+  )
+
+  return { createSwapper, isProcessing, isCreated }
+}
 
 export const useSetPaused = (
   swapperId: string,
