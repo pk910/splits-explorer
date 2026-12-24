@@ -45,6 +45,7 @@ const SelectableList = ({
   isFiltered = false,
   isWide = false,
   controls,
+  isOneAtATime,
 }: {
   title: string
   tooltip?: string | JSX.Element
@@ -76,6 +77,9 @@ const SelectableList = ({
   isWide?: boolean
   // Shown beside the action, before it.
   controls?: JSX.Element
+  // The action takes one row at a time, so the rows are not offered to be
+  // ticked together.
+  isOneAtATime?: boolean
 }): JSX.Element => {
   const { parseTokenToCurrency, hasPrice } = useParseTokens()
   const tokens = useAppSelector(selectTokensMultichain)
@@ -169,7 +173,7 @@ const SelectableList = ({
   const listBody =
     displayListItems && displayListItems.length > 0 ? (
       <div className="divide-y divide-dotted divide-gray-200 dark:divide-gray-700">
-        {canSelectItems && (
+        {canSelectItems && !isOneAtATime && (
           <SelectAll
             rows={selectAllRows}
             isDisabled={isActionProcessing}
