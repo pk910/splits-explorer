@@ -11,6 +11,7 @@ import (
 	"github.com/pk910/splits-explorer/indexer/hints"
 	"github.com/pk910/splits-explorer/indexer/prices"
 	"github.com/pk910/splits-explorer/indexer/rpc"
+	"github.com/pk910/splits-explorer/indexer/store"
 )
 
 // defaultStatsInterval is how often the statistics are logged if the
@@ -47,6 +48,9 @@ type statsReporter struct {
 	chains    engine.StatsReader
 	// cache is the local cache, or nil.
 	cache cacheStats
+	// bucket is the bucket behind the store, or nil for a store in a
+	// directory.
+	bucket *store.S3
 	// prices is the price loop, or nil.
 	prices priceStats
 	// hints is the loop of the reports of held tokens, or nil.
@@ -170,6 +174,10 @@ func (s *statsReporter) report() {
 		"heapObjects":   memory.HeapObjects,
 		"gcPauseTotal":  time.Duration(memory.PauseTotalNs).Round(time.Millisecond).String(),
 		"stackInUseMiB": memory.StackInuse >> 20,
+	}
+
+	if s.bucket != nil {
+		fields["storeRetries"], fields["storeSignatureRefusals"] = s.bucket.Retries()
 	}
 
 	if s.cache != nil {

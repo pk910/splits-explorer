@@ -213,6 +213,7 @@ func newRunCommand(log *logrus.Logger) *cobra.Command {
 				defer stopStats()
 
 				reporter := newStatsReporter(log, statsInterval, endpoints, chains, cache)
+				reporter.bucket = store.S3Of(st)
 				if priceLoop != nil {
 					reporter.prices = priceLoop
 				}

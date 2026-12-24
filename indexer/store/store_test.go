@@ -40,6 +40,8 @@ type fakeS3 struct {
 	requests []string
 	// fail returns a status to answer with instead of serving, or 0.
 	fail func(r *http.Request) int
+	// forbidden is the error code of a 403 that fail asks for.
+	forbidden string
 	// pageSize of list answers.
 	pageSize int
 }
@@ -80,9 +82,14 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if f.fail != nil {
 		if status := f.fail(r); status != 0 {
+			code := "SlowDown"
+			if status == http.StatusForbidden {
+				code = f.forbidden
+			}
+
 			w.Header().Set("Content-Type", "application/xml")
 			w.WriteHeader(status)
-			_, _ = io.WriteString(w, "<Error><Code>SlowDown</Code><Message>slow down</Message></Error>")
+			_, _ = fmt.Fprintf(w, "<Error><Code>%s</Code><Message>refused</Message></Error>", code)
 
 			return
 		}
@@ -445,6 +452,7 @@ func TestS3GivesUpAndDoesNotRetryClientErrors(t *testing.T) {
 
 	calls.Store(0)
 	status = http.StatusForbidden
+	fake.forbidden = "AccessDenied"
 
 	_, err = st.Put(context.Background(), "k", []byte("x"), PutOptions{})
 	require.ErrorAs(t, err, &apiErr)
@@ -792,4 +800,44 @@ func TestCachedGoesOnWithoutACacheThatCanBeWritten(t *testing.T) {
 
 	objects, _ := st.Stats()
 	assert.Equal(t, 1, objects)
+}
+
+// A bucket refuses a correctly signed request as wrongly signed now and
+// then. That is tried again and counted; it does not fail the write.
+func TestS3TriesAgainAfterARefusedSignature(t *testing.T) {
+	fake, srv := newFakeS3(t)
+	fake.forbidden = "SignatureDoesNotMatch"
+
+	var calls atomic.Int32
+
+	fake.fail = func(*http.Request) int {
+		if calls.Add(1) <= 2 {
+			return http.StatusForbidden
+		}
+
+		return 0
+	}
+
+	st := newTestS3(t, srv, nil)
+
+	_, err := st.Put(context.Background(), "v1/1/x/cursor", []byte("{}"), PutOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, int32(3), calls.Load())
+
+	all, signatures := st.Retries()
+	assert.Equal(t, uint64(2), all)
+	assert.Equal(t, uint64(2), signatures)
+	assert.Same(t, st, S3Of(st))
+
+	// Keys that are wrong end in the same error after the last attempt.
+	fake.fail = func(*http.Request) int { return http.StatusForbidden }
+
+	wrong := newTestS3(t, srv, func(cfg *S3Config) { cfg.MaxAttempts = 2 })
+
+	_, err = wrong.Put(context.Background(), "v1/1/x/cursor", []byte("{}"), PutOptions{})
+
+	var refused *S3Error
+
+	require.ErrorAs(t, err, &refused)
+	assert.Equal(t, "SignatureDoesNotMatch", refused.Code)
 }

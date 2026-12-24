@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/sirupsen/logrus"
@@ -87,9 +88,36 @@ type S3 struct {
 
 	writes *limiter
 	reads  *limiter
+
+	// retries counts the requests that were sent again; signatures those
+	// among them the bucket had refused as wrongly signed.
+	retries, signatures atomic.Uint64
 }
 
 var _ Store = (*S3)(nil)
+
+// Retries returns how many requests were sent again since the start, and
+// how many of those because the bucket refused a signature. A few are what
+// a bucket does; a number that keeps growing says the bucket is in trouble
+// or the keys or the clock are wrong.
+func (s *S3) Retries() (all, signatures uint64) {
+	return s.retries.Load(), s.signatures.Load()
+}
+
+// S3Of returns the bucket behind a store, looking through a cache in front
+// of it; nil for a store that is none.
+func S3Of(st Store) *S3 {
+	for {
+		switch typed := st.(type) {
+		case *Cached:
+			st = typed.backing
+		case *S3:
+			return typed
+		default:
+			return nil
+		}
+	}
+}
 
 // NewS3 returns a store for the configured bucket. It does not talk to the
 // bucket.
@@ -216,9 +244,15 @@ func (s *S3) do(ctx context.Context, r s3Request, accept ...int) (*s3Response, e
 				}
 			}
 
-			err = parseS3Error(r, resp)
-			if !retryableStatus(resp.status) {
+			refused := parseS3Error(r, resp)
+			err = refused
+
+			if !retryableStatus(resp.status) && !refusedSignature(refused) {
 				return nil, err
+			}
+
+			if refusedSignature(refused) {
+				s.signatures.Add(1)
 			}
 		} else if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -229,6 +263,8 @@ func (s *S3) do(ctx context.Context, r s3Request, accept ...int) (*s3Response, e
 		if attempt == s.cfg.MaxAttempts {
 			break
 		}
+
+		s.retries.Add(1)
 
 		delay := backoff(attempt)
 		if retryAfter > delay {
@@ -303,6 +339,19 @@ func (s *S3) send(
 	}
 
 	return &s3Response{status: resp.StatusCode, header: resp.Header, body: data}, retryAfter, nil
+}
+
+// refusedSignature reports whether the bucket turned a request away as
+// wrongly signed. A request is signed anew for every attempt, with nothing
+// shared between requests, and buckets answer this way now and then to
+// requests that are signed correctly, several at a time and then no more.
+// So it is tried again like a failure of the bucket; wrong keys end the
+// same way after the last attempt.
+func refusedSignature(err error) bool {
+	var refused *S3Error
+
+	return errors.As(err, &refused) && refused.Status == http.StatusForbidden &&
+		refused.Code == "SignatureDoesNotMatch"
 }
 
 func retryableStatus(status int) bool {
