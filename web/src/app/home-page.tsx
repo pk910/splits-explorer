@@ -10,6 +10,7 @@ import OneColumnLayout from '~/components/page-layouts/OneColumnLayout'
 import ActivitySection from '~/components/wallet/ActivitySection'
 import WalletBalances from '~/components/wallet/WalletBalances'
 import { useAppSelector } from '~/hooks/redux'
+import { useLoadConnectedAccounts } from '~/hooks/utils'
 import {
   selectIsLoadingAddress,
   selectWeb3ConnectedAddress,
@@ -27,6 +28,8 @@ export default function Home(): JSX.Element | null {
   const isLoadingConnectedUser = useAppSelector((state) =>
     selectIsLoadingAddress(state, connectedAddress),
   )
+  // This page is about the wallet on every chain.
+  useLoadConnectedAccounts()
   const { status } = useAccount()
   const router = useRouter()
   const searchParams = useSearchParams()

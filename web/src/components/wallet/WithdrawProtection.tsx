@@ -12,6 +12,7 @@ import {
   useWarehouseChains,
   useWithdrawConfigs,
 } from '~/hooks/useWithdrawConfig'
+import { useLoadConnectedAccounts } from '~/hooks/utils'
 import { selectTestnetMode } from '~/store/settingsSlice'
 import { selectWeb3ConnectedAddress } from '~/store/splitsSlice'
 import { IAddress } from '~/types'
@@ -71,6 +72,8 @@ export const WithdrawProtectionStatus = ({
   const isOwn =
     !!connectedAddress &&
     connectedAddress.toLowerCase() === address.toLowerCase()
+  // The chains on which the setting matters are found in the wallet's files.
+  useLoadConnectedAccounts(isOwn && !chainIds)
   const matter = useWarehouseChains(address)
   const shown = chainIds ?? matter
   const states = useWithdrawConfigs(address, shown)

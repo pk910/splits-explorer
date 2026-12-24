@@ -383,8 +383,6 @@ const SplitsDialogContentTransactionAction = ({
         />
       )}
 
-      {gasEstimate}
-
       {connectedAddress ? (
         <TransactionButton
           fullWidth

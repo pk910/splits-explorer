@@ -8,9 +8,7 @@ import { toast } from 'sonner'
 
 import { useAppDispatch, useAppSelector } from '~/hooks/redux'
 import { debouncedReverseENSLookup } from '~/hooks/useENS'
-import { useAllChainIds } from '~/hooks/utils'
 import { ensActions, selectPendingEnsCalls } from '~/store/ensSlice'
-import { selectTestnetMode } from '~/store/settingsSlice'
 import {
   splitsActions,
   fetchAccountsById,
@@ -116,36 +114,19 @@ export default function SplitsContextComp({
     }
   }, [connectedAddress, chain, appDispatch])
 
-  const allChainIds = useAllChainIds()
-  const testnetMode = useAppSelector(selectTestnetMode)
-
-  // Fetch current connected account data
+  // The connected wallet's own file, for the chain the page is on. Its
+  // files on the other chains are read by what shows them
+  // (useLoadConnectedAccounts).
+  const chainId = chain?.id
   useEffect(() => {
-    let isCanceled = false
-    ;(async () => {
-      if (connectedAddress) {
-        try {
-          appDispatch(
-            fetchAccountsById({
-              accounts: allChainIds.map((chainId) => ({
-                chainId,
-                address: connectedAddress,
-              })),
-              allowMissing: true,
-            }),
-          )
-        } catch (e) {
-          captureException(e)
-          if (isCanceled) return
-          toast.error('Error loading connected account')
-        }
-      }
-    })()
-    return () => {
-      isCanceled = true
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [testnetMode, connectedAddress, appDispatch])
+    if (!connectedAddress || !chainId) return
+    appDispatch(
+      fetchAccountsById({
+        accounts: [{ chainId, address: connectedAddress }],
+        allowMissing: true,
+      }),
+    )
+  }, [chainId, connectedAddress, appDispatch])
 
   return (
     <SplitsContext.Provider value={undefined}>

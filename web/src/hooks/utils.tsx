@@ -22,6 +22,7 @@ import { useLookupENS } from '~/hooks/useENS'
 import useParseTokens from '~/hooks/useParseTokens'
 import { selectTestnetMode } from '~/store/settingsSlice'
 import {
+  fetchAccountsById,
   selectAccounts,
   selectWeb3Chain,
   selectWeb3ConnectedAddress,
@@ -313,6 +314,23 @@ export function useConnectedAccounts(): IAccount[] {
         address: connectedAddress,
       }))
     : []
+}
+
+// Reads the connected wallet's own files on every chain. For what shows
+// the wallet across chains: the balances and activity of the home page, the
+// withdraw dialog, the state of the wallet's withdraw settings. Every other
+// page reads the file of its own chain only.
+export function useLoadConnectedAccounts(isAsked = true): void {
+  const appDispatch = useAppDispatch()
+  const accounts = useConnectedAccounts()
+  const key = accounts
+    .map(({ chainId, address }) => `${chainId}:${address}`)
+    .join(',')
+  useEffect(() => {
+    if (!isAsked || accounts.length === 0) return
+    appDispatch(fetchAccountsById({ accounts, allowMissing: true }))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAsked, key, appDispatch])
 }
 
 export function useDashboardAccounts(chainId?: SupportedChainId): IAccount[] {
