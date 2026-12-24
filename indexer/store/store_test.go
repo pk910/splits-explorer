@@ -760,3 +760,36 @@ func TestS3PublicACL(t *testing.T) {
 	assert.Empty(t, fake.acl["pre/v1/1/j/0000000001"])
 	assert.True(t, st.Capabilities().PublicACL)
 }
+
+// A cache that cannot be written does not fail the store: the object is
+// written and read, from the store.
+func TestCachedGoesOnWithoutACacheThatCanBeWritten(t *testing.T) {
+	ctx := context.Background()
+
+	backing, err := NewFS(t.TempDir())
+	require.NoError(t, err)
+
+	cacheDir := t.TempDir()
+
+	st, err := NewCached(ctx, backing, cacheDir, 1<<20, nil)
+	require.NoError(t, err)
+
+	_, err = st.Put(ctx, "v1/1/a/one", []byte("first"), PutOptions{})
+	require.NoError(t, err)
+
+	// From here on nothing can be created in the cache.
+	require.NoError(t, os.Chmod(filepath.Join(cacheDir, "v1"), 0o555))
+
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(cacheDir, "v1"), 0o755) })
+
+	_, err = st.Put(ctx, "v1/2/a/two", []byte("second"), PutOptions{})
+	require.NoError(t, err)
+
+	data, _, err := st.Get(ctx, "v1/2/a/two")
+	require.NoError(t, err)
+	assert.Equal(t, []byte("second"), data)
+	assert.Positive(t, st.WriteFailures())
+
+	objects, _ := st.Stats()
+	assert.Equal(t, 1, objects)
+}

@@ -20,6 +20,7 @@ const defaultStatsInterval = time.Hour
 // cacheStats is the part of the local cache the statistics read.
 type cacheStats interface {
 	Stats() (objects int, bytes int64)
+	WriteFailures() uint64
 }
 
 // priceStats is the part of the price loop the statistics read.
@@ -175,6 +176,7 @@ func (s *statsReporter) report() {
 		objects, bytes := s.cache.Stats()
 		fields["cacheEntries"] = objects
 		fields["cacheBytes"] = bytes
+		fields["cacheWriteFailures"] = s.cache.WriteFailures()
 	}
 
 	s.log.WithFields(fields).Info("process statistics")

@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // Cached wraps a store with a bounded on-disk cache of the objects that
@@ -25,6 +26,10 @@ type Cached struct {
 	backing Store
 	disk    *FS
 	filter  func(key string) bool
+
+	// writeFailures counts the objects that could not be written to the
+	// cache and are read from the store instead.
+	writeFailures atomic.Uint64
 
 	mu       sync.Mutex
 	maxBytes int64
@@ -189,7 +194,25 @@ func (c *Cached) remember(ctx context.Context, key, version string, data []byte)
 	}
 
 	if _, err := c.disk.Put(ctx, key, file, PutOptions{}); err != nil {
-		return fmt.Errorf("store: write cache: %w", err)
+		// A cache that cannot be written (a full disk) must not stop the
+		// indexer: the object is in the store. It only must not be served
+		// from an older copy, so that copy goes; if not even that works,
+		// the failure stands.
+		c.mu.Lock()
+
+		if old, ok := c.entries[key]; ok {
+			c.used -= old.size
+			delete(c.entries, key)
+		}
+		c.mu.Unlock()
+
+		if removeErr := c.disk.Delete(ctx, key); removeErr != nil {
+			return fmt.Errorf("store: write cache: %w", err)
+		}
+
+		c.writeFailures.Add(1)
+
+		return nil
 	}
 
 	c.mu.Lock()
@@ -255,6 +278,11 @@ func (c *Cached) evictLocked(ctx context.Context) error {
 
 	return nil
 }
+
+// WriteFailures returns the number of objects that could not be written to
+// the cache since the start. A number that grows says the cache directory
+// is full or cannot be written: the indexer goes on, reading the store.
+func (c *Cached) WriteFailures() uint64 { return c.writeFailures.Load() }
 
 // Stats returns the number of cached objects and their total size.
 func (c *Cached) Stats() (objects int, bytes int64) {
