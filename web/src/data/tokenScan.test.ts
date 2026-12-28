@@ -145,7 +145,7 @@ test('found tokens are reported once, to the site itself', async () => {
   await reportTokens(1, HOLDER, [token(1), token(2)])
   assert.deepEqual(sent, [
     {
-      url: '/hint',
+      url: '/api/hint',
       method: 'POST',
       body: { chain: 1, contract: HOLDER, tokens: [token(1), token(2)] },
     },

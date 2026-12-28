@@ -11,6 +11,10 @@ export const DATA_URL = (process.env.NEXT_PUBLIC_DATA_URL || '/v1').replace(
   '',
 )
 
+// Where the page sends what it writes: one path on its own origin, which
+// the web server hands to the receiver.
+export const API_URL = '/api'
+
 // The Splits SDK only makes its data client when it is given a server to
 // ask. The data client's calls are answered from the files of the data
 // store (~/data/sdk), so nothing is ever sent to this address and no server

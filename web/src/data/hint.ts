@@ -5,12 +5,13 @@
 // The answer says nothing, so nothing is shown about it: a report that
 // does not get through changes nothing on the page.
 
+import { API_URL } from '~/config'
 import { TESTNETS } from '~/constants/chains'
 
 // The most tokens one report may name.
 export const HINT_MAX_TOKENS = 50
 
-const HINT_URL = '/hint'
+const HINT_URL = `${API_URL}/hint`
 
 const send = (body: string): Promise<Response> =>
   fetch(HINT_URL, {
