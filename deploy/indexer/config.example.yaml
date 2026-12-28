@@ -100,7 +100,7 @@ prices:
 # in this file.
 hints:
   enabled: false
-  # The site's address; /hints and /hints/ack are added to it.
+  # The site's address; /api/hints and /api/hints/ack are added to it.
   url: https://explorer.example.org
   pollInterval: 1m
   # The checks read from these public endpoints, never from the endpoints

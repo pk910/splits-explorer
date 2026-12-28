@@ -1,13 +1,14 @@
 <?php
-// Configuration of the hint receiver. Copy it next to index.php as
-// config.php, or anywhere else and name it in SPLITS_HINTS_CONFIG; never
-// below the document root. Readable by the web server's user only.
+// Configuration of what the site takes under /api/. Copy it next to
+// index.php as config.php, or anywhere else and name it in
+// SPLITS_API_CONFIG; never below the document root. Readable by the web
+// server's user only.
 
 return [
     // The SQLite file. The script creates it. Its directory must exist, be
     // writable by the web server's user (SQLite writes its journal files
     // next to the database) and be outside the document root.
-    'database' => '/path/to/a/writable/directory/hints.sqlite',
+    'database' => '/path/to/a/writable/directory/api.sqlite',
 
     // The mainnet chains of the site: reports for any other id are refused.
     'chains' => [1, 10, 56, 100, 137, 8453, 42161, 7777777],

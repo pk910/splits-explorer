@@ -240,13 +240,17 @@ follows. A visitor's browser that finds such a balance reports it, the indexer c
 the report on chain and lists the token for the contract (`docs/format.md`, sections 4a
 and 11). Two parts, both optional:
 
-1. The receiver, `deploy/api/index.php`, on the web server of the site (PHP 8.1 or
-   later with `pdo_sqlite`, no other dependency). It queues the reports in an SQLite
-   file, holds no credentials of the store and makes no outbound request.
-   - The site's directory has the document root in `www/`; put `index.php` into a
-     sibling directory such as `api/`, never below `www/`.
-     `deploy/apache/splits-explorer-api.conf` maps `/hint`, `/hints` and `/hints/ack`
-     to it and restricts the last two to the indexer's address.
+1. The receiver, `deploy/api`, on the web server of the site (PHP 8.1 or later with
+   `pdo_sqlite`, no other dependency). It queues the reports in an SQLite file, holds
+   no credentials of the store and makes no outbound request.
+   - The site's directory has the document root in `www/`; put the scripts of
+     `deploy/api` into a sibling directory such as `api/`, never below `www/`.
+     `deploy/apache/splits-explorer-api.conf` hands `/api/hint`, `/api/hints` and
+     `/api/hints/ack` to `index.php`, answers the first only for requests that come
+     through the CDN and the other two only for the indexer's address.
+     `deploy/apache/splits-explorer-direct.conf` is an example for a host name that is
+     served without the CDN: it sends visitors on to the main name and keeps the two
+     paths of the indexer.
    - Copy `config.example.php` next to it as `config.php`, readable by the web server's
      user only, and set in it the path of the database, a token of at least 32
      characters and a salt. The script creates the database in the directory you name;
@@ -254,6 +258,8 @@ and 11). Two parts, both optional:
      the document root. Until token and salt are set, every request is refused.
    - Behind a proxy or CDN, make `REMOTE_ADDR` the visitor's address (`mod_remoteip`):
      the pace of 20 reports per 10 minutes is counted per address.
+   - The site posts reports to `/api/hint` and the indexer asks at `/api/hints`, so the
+     scripts, the indexer and the site of one release go out together.
 2. The indexer's loop, `hints.enabled: true` (settings in
    `deploy/indexer/config.example.yaml`): the address of the site, the same token as
    `HINTS_TOKEN` in the env file, and public RPC endpoints per mainnet chain. The checks

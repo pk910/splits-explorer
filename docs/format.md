@@ -536,11 +536,11 @@ the `t/` files.
 
 ## 11. Reporting a held token
 
-The web server of the site takes reports at `POST /hint`, same origin as the pages. The
-script is in `deploy/api/`.
+The web server of the site takes reports at `POST /api/hint`, same origin as the pages.
+The scripts are in `deploy/api/`.
 
 ```
-POST /hint
+POST /api/hint
 Content-Type: application/json
 
 {"chain": 1, "contract": "0x<40 hex digits>", "tokens": ["0x<40 hex digits>", ...]}
@@ -552,7 +552,7 @@ Content-Type: application/json
   dropped because the queue is full: the answer says nothing about the store.
 - `400` malformed body or values, `405` another method, `413` body too large, `415`
   another content type, `429` with `Retry-After` when the caller is over the pace (20
-  reports per 10 minutes per client address).
+  reports per 10 minutes per client address, an IPv6 address counted by its /64).
 
 A report is a claim, not data. The indexer takes the reports over and checks each
 pair, dropping it at the first check that fails: the chain is a mainnet it indexes;
@@ -567,6 +567,6 @@ native token under another name, and listing it would count the native balance t
 a fixed small pace, never to its keyed ones. A pair that fails is not checked again
 for a week.
 
-The indexer reads the queue with `GET /hints?after=<id>&limit=<n>` and removes what it
-has taken with `POST /hints/ack`; both need the shared token of the receiver's
+The indexer reads the queue with `GET /api/hints?after=<id>&limit=<n>` and removes what
+it has taken with `POST /api/hints/ack`; both need the shared token of the receiver's
 configuration and are meant to be reachable from the indexer's host only.

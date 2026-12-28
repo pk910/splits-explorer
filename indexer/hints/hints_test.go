@@ -110,7 +110,7 @@ func newWorld(t *testing.T) *world {
 		}
 
 		switch r.URL.Path {
-		case "/hints":
+		case "/api/hints":
 			rows := make([]map[string]any, 0, len(w.queue))
 
 			for _, row := range w.queue {
@@ -120,7 +120,7 @@ func newWorld(t *testing.T) *world {
 			}
 
 			_ = json.NewEncoder(rw).Encode(map[string]any{"hints": rows})
-		case "/hints/ack":
+		case "/api/hints/ack":
 			var body struct {
 				Upto uint64 `json:"upto"`
 			}

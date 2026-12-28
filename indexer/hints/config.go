@@ -23,8 +23,8 @@ const TokenEnv = "HINTS_TOKEN"
 type Config struct {
 	// Enabled switches the loop on.
 	Enabled bool `yaml:"enabled"`
-	// URL is where the receiver is: the site's address, to which /hints
-	// and /hints/ack are added.
+	// URL is where the receiver is: the site's address, to which
+	// /api/hints and /api/hints/ack are added.
 	URL string `yaml:"url"`
 	// PollInterval is how often the receiver is asked for new reports.
 	PollInterval time.Duration `yaml:"pollInterval"`

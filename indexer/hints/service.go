@@ -344,7 +344,7 @@ func (s *Service) pull(ctx context.Context) error {
 		} `json:"hints"`
 	}
 
-	if err := s.receiver(ctx, http.MethodGet, fmt.Sprintf("/hints?after=0&limit=%d", pullLimit), nil, &answer); err != nil {
+	if err := s.receiver(ctx, http.MethodGet, fmt.Sprintf("/api/hints?after=0&limit=%d", pullLimit), nil, &answer); err != nil {
 		return err
 	}
 
@@ -403,7 +403,7 @@ func (s *Service) pull(ctx context.Context) error {
 		return errors.New("the reports could not be stored, they stay at the receiver")
 	}
 
-	return s.receiver(ctx, http.MethodPost, "/hints/ack", map[string]uint64{"upto": upto}, nil)
+	return s.receiver(ctx, http.MethodPost, "/api/hints/ack", map[string]uint64{"upto": upto}, nil)
 }
 
 // address decodes 0x and 40 hex digits.
