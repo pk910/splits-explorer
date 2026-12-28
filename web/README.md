@@ -98,6 +98,11 @@ pnpm build        # writes the site to out/
 node tools/serve.mjs   # serves out/ like production does, on http://127.0.0.1:4173
 ```
 
+[`deploy/web/deploy.sh`](../deploy/web/deploy.sh) builds the site and copies it
+to a web server with rsync. It takes a settings file
+([`deploy.example.env`](../deploy/web/deploy.example.env)) and refuses to copy
+a build that came out without the WalletConnect project id.
+
 `out/` is plain files for any web server. Three things a static export cannot
 do itself are the web server's job, and
 [`deploy/apache/splits-explorer-rewrites.conf`](../deploy/apache/splits-explorer-rewrites.conf)
