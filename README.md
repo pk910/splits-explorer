@@ -240,12 +240,12 @@ follows. A visitor's browser that finds such a balance reports it, the indexer c
 the report on chain and lists the token for the contract (`docs/format.md`, sections 4a
 and 11). Two parts, both optional:
 
-1. The receiver, `deploy/hints/hint.php`, on the web server of the site (PHP 8.1 or
+1. The receiver, `deploy/api/index.php`, on the web server of the site (PHP 8.1 or
    later with `pdo_sqlite`, no other dependency). It queues the reports in an SQLite
    file, holds no credentials of the store and makes no outbound request.
-   - The site's directory has the document root in `www/`; put `hint.php` into a
-     sibling directory such as `hints/`, never below `www/`.
-     `deploy/apache/splits-explorer-hints.conf` maps `/hint`, `/hints` and `/hints/ack`
+   - The site's directory has the document root in `www/`; put `index.php` into a
+     sibling directory such as `api/`, never below `www/`.
+     `deploy/apache/splits-explorer-api.conf` maps `/hint`, `/hints` and `/hints/ack`
      to it and restricts the last two to the indexer's address.
    - Copy `config.example.php` next to it as `config.php`, readable by the web server's
      user only, and set in it the path of the database, a token of at least 32

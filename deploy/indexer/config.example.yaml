@@ -93,7 +93,7 @@ prices:
   coinGeckoMinVolume: 10000
 
 # Visitors' reports that a contract holds a token it received by a plain
-# transfer. The receiver on the web server (deploy/hints) collects them; this
+# transfer. The receiver on the web server (deploy/api) collects them; this
 # loop fetches them, checks each on chain and has the chain list the token
 # for the contract with its next batch. Off unless enabled. The token the
 # receiver asks for is HINTS_TOKEN in rpcEnvFile or the environment, never

@@ -537,7 +537,7 @@ the `t/` files.
 ## 11. Reporting a held token
 
 The web server of the site takes reports at `POST /hint`, same origin as the pages. The
-script is in `deploy/hints/`.
+script is in `deploy/api/`.
 
 ```
 POST /hint

@@ -1,5 +1,5 @@
 <?php
-// Configuration of the hint receiver. Copy it next to hint.php as
+// Configuration of the hint receiver. Copy it next to index.php as
 // config.php, or anywhere else and name it in SPLITS_HINTS_CONFIG; never
 // below the document root. Readable by the web server's user only.
 
