@@ -71,10 +71,6 @@ func newRunCommand(log *logrus.Logger) *cobra.Command {
 				return err
 			}
 
-			if err := store.CheckWritable(ctx, st); err != nil {
-				return err
-			}
-
 			// A batch reads the files it changes. With the cache it reads
 			// the bucket only for those this process has not seen.
 			var cache cacheStats

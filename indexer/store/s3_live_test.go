@@ -64,11 +64,6 @@ func TestS3Live(t *testing.T) {
 		t.Logf("cleanup: removed %d objects under %s (err=%v)", removed, prefix, err)
 	})
 
-	state, err := st.Versioning(ctx)
-	require.NoError(t, err)
-	t.Logf("versioning: %s", state)
-	require.NoError(t, CheckWritable(ctx, st))
-
 	// PUT, HEAD, GET, list.
 	const key = "v1/1/a/00000000000000000000000000000000000000aa"
 

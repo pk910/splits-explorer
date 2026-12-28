@@ -77,10 +77,6 @@ func (i *importer) Run(ctx context.Context, input io.Reader) (*Report, error) {
 		return nil, fmt.Errorf("importer: create work directory: %w", err)
 	}
 
-	if err := store.CheckWritable(ctx, i.st); err != nil {
-		return nil, err
-	}
-
 	if err := i.findWarehouse(); err != nil {
 		return nil, err
 	}

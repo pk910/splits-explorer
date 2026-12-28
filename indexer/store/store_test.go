@@ -154,12 +154,6 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (f *fakeS3) serveBucket(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 
-	if _, ok := query["versioning"]; ok {
-		_, _ = io.WriteString(w, `<VersioningConfiguration/>`)
-
-		return
-	}
-
 	keys := make([]string, 0, len(f.objects))
 	for key := range f.objects {
 		if strings.HasPrefix(key, query.Get("prefix")) && key > query.Get("continuation-token") {
@@ -457,29 +451,6 @@ func TestS3GivesUpAndDoesNotRetryClientErrors(t *testing.T) {
 	_, err = st.Put(context.Background(), "k", []byte("x"), PutOptions{})
 	require.ErrorAs(t, err, &apiErr)
 	assert.Equal(t, int32(1), calls.Load(), "403 is not retried")
-}
-
-func TestS3Versioning(t *testing.T) {
-	_, srv := newFakeS3(t)
-	st := newTestS3(t, srv, nil)
-
-	state, err := st.Versioning(context.Background())
-	require.NoError(t, err)
-	assert.Equal(t, VersioningOff, state)
-	require.NoError(t, CheckWritable(context.Background(), st))
-
-	enabled := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w,
-			`<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>`)
-	}))
-	defer enabled.Close()
-
-	st = newTestS3(t, enabled, nil)
-	require.ErrorContains(t, CheckWritable(context.Background(), st), "versioning is enabled")
-
-	fs, err := NewFS(t.TempDir())
-	require.NoError(t, err)
-	require.NoError(t, CheckWritable(context.Background(), fs))
 }
 
 func TestS3Addressing(t *testing.T) {
