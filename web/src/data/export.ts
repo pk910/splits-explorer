@@ -30,8 +30,8 @@ export const EXPORT_PACE = {
 // How many chunks of the activity are read side by side.
 const CHUNKS_AT_ONCE = 3
 
-// The chunks begun last say how many files the details of a chunk take:
-// the newest details are kept many to a file, older ones one to a file.
+// The chunks begun last say how many files the details of the chunks still
+// to come take.
 const RECENT_CHUNKS = 6
 
 // Seconds since 1970, both ends included.
@@ -45,14 +45,17 @@ export type ExportPlan = {
   headLines: StoredLine[]
   // The chunks that reach into the range, the newest first.
   chunks: number[]
-  // How many lines the range has: exactly, or at most when chunks reach
-  // beyond its ends.
+  // How many lines the range has: exactly, or at most when a chunk reaches
+  // beyond its ends, for which lines of a chunk are in the range is only
+  // known once the chunk is read.
   lines: number
   isExact: boolean
-  // How many files will be asked for. The details of the lines in chunks
-  // are estimated from the newest lines: at least `files`, if they are
-  // kept many to a file like the newest ones, and at most `filesAtMost`,
-  // if every one is a file of its own.
+  // How many files will be asked for. Those of the address's own file and
+  // the chunks themselves are counted. Which lines of a chunk have a detail
+  // and where it is kept is only known once the chunk is read: `files`
+  // takes them to be kept like the oldest details of the address's own
+  // file, `filesAtMost` takes every line to have a detail in a file of its
+  // own, which is the most the reading can ask for.
   files: number
   filesAtMost: number
   detailFilesPerChunk: number
@@ -73,11 +76,33 @@ const packKey = (stored: StoredLine): string | undefined => {
   return at && keys.detailPack(stored.owner.chainId, at.batch, at.pack)
 }
 
-// How many requests the details of the lines take: one per detail in a
-// file of its own, one per pack.
-const detailRequests = (lines: StoredLine[]): number =>
-  lines.filter((stored) => stored.line.detail).length +
-  new Set(lines.flatMap((stored) => packKey(stored) ?? [])).size
+// The details of the lines that are files of their own, and the packs the
+// others are in. The reading asks for each of these once, and the plan
+// counts them: both go by this.
+const detailSources = (
+  lines: StoredLine[],
+): { single: StoredLine[]; packs: Set<string> } => ({
+  single: lines.filter((stored) => stored.line.detail),
+  packs: new Set(lines.flatMap((stored) => packKey(stored) ?? [])),
+})
+
+const detailRequests = (lines: StoredLine[]): number => {
+  const { single, packs } = detailSources(lines)
+  return single.length + packs.size
+}
+
+// How many requests the detail of a line in a chunk takes, as far as the
+// address's own file can tell. The store kept each detail as a file of its
+// own before it began to keep them in packs, so a line older than a detail
+// in a file of its own never has its detail in a pack: if the oldest
+// detail here is a file, every older one is, one request for each line
+// but the few that have no detail. Otherwise the older ones are taken to
+// share packs as these do.
+const requestsPerOlderLine = (first: StoredLine[]): number => {
+  if (first.length === 0) return 0
+  const oldest = first.filter((stored) => stored.hasDetail).at(-1)
+  return oldest?.line.detail ? 1 : detailRequests(first) / first.length
+}
 
 // The index of the chunks of the activity; empty if there are no chunks.
 export const loadChunkIndex = async (
@@ -125,37 +150,36 @@ export const planExport = (
     const entry = index[n]
     const next = index[n + 1]
     // A chunk the index does not describe may hold anything.
-    if (!entry) return { n, lines: 0, isKnown: false }
+    if (!entry) return { n, lines: 0, isWhole: false }
     const end =
       next?.firstTimestamp ?? oldest?.event.timestamp ?? Number.MAX_VALUE
     const endSeq = next?.firstSeq ?? oldest?.seq ?? activity.total
     return entry.firstTimestamp <= range.to && end >= range.from
-      ? { n, lines: Math.max(0, endSeq - entry.firstSeq), isKnown: true }
+      ? {
+          n,
+          lines: Math.max(0, endSeq - entry.firstSeq),
+          isWhole: entry.firstTimestamp >= range.from && end <= range.to,
+        }
       : undefined
   }).flatMap((chunk) => chunk ?? [])
 
   const chunkLines = reaching.reduce((sum, chunk) => sum + chunk.lines, 0)
-  // The newest lines tell how many requests the details of a line take,
-  // and how many lines have a detail at all.
-  const perLine = first.length > 0 ? detailRequests(first) / first.length : 0
-  const detailShare =
-    first.length > 0
-      ? first.filter((line) => line.hasDetail).length / first.length
-      : 0
+  const perLine = requestsPerOlderLine(first)
   const known = detailRequests(headLines) + reaching.length
   return {
     headLines,
     chunks: reaching.map((chunk) => chunk.n).reverse(),
     lines: headLines.length + chunkLines,
-    isExact: reaching.length === 0,
+    isExact: reaching.every((chunk) => chunk.isWhole),
     files: known + Math.round(chunkLines * perLine),
-    filesAtMost: known + Math.round(chunkLines * detailShare),
+    filesAtMost: known + chunkLines,
     detailFilesPerChunk:
       reaching.length > 0 ? (chunkLines * perLine) / reaching.length : 0,
   }
 }
 
-// How long reading that many files takes at the pace, in seconds.
+// How long reading that many files takes at the pace, in seconds: the pace
+// is what bounds a reading, the store answers faster than it is asked.
 export const exportSeconds = (files: number): number =>
   Math.ceil(files / EXPORT_PACE.maxPerSecond)
 
@@ -285,22 +309,21 @@ export const runExport = async (
   const detailed = (
     stored: StoredLine[],
   ): { files: number; lines: Promise<ActivityLine[]> } => {
-    const spans = new Map<string, { offset: number; end: number }>()
-    stored.forEach((line) => {
-      const at = line.line.detailAt
-      const key = packKey(line)
-      if (!at || !key) return
-      const span = spans.get(key)
-      spans.set(key, {
-        offset: Math.min(span?.offset ?? at.offset, at.offset),
-        end: Math.max(span?.end ?? 0, at.offset + at.length),
-      })
-    })
+    const { single, packs } = detailSources(stored)
     const parts = new Map(
-      [...spans].map(([key, { offset, end }]) => [
-        key,
-        { offset, bytes: request(key, { offset, length: end - offset }) },
-      ]),
+      [...packs].map((key) => {
+        const slices = stored.flatMap((line) =>
+          packKey(line) === key && line.line.detailAt
+            ? [line.line.detailAt]
+            : [],
+        )
+        const offset = Math.min(...slices.map((at) => at.offset))
+        const end = Math.max(...slices.map((at) => at.offset + at.length))
+        return [
+          key,
+          { offset, bytes: request(key, { offset, length: end - offset }) },
+        ]
+      }),
     )
 
     const read = async (line: StoredLine): Promise<Uint8Array | undefined> => {
@@ -314,7 +337,7 @@ export const runExport = async (
       return (await part.bytes).subarray(start, start + at.length)
     }
     return {
-      files: stored.filter((line) => line.line.detail).length + parts.size,
+      files: single.length + packs.size,
       lines: Promise.all(
         stored.map(async (line) => {
           const bytes = await read(line)

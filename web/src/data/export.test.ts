@@ -84,8 +84,10 @@ const files = (): { [key: string]: Uint8Array } => ({
 })
 
 // The store as a map, recording what is asked for; `fail` may refuse.
-const serve = (fail?: (key: string, asked: number) => Error | undefined) => {
-  const store = files()
+const serve = (
+  fail?: (key: string, asked: number) => Error | undefined,
+  store = files(),
+) => {
   const requested: string[] = []
   const asked = new Map<string, number>()
   setFetcher(async (key, range) => {
@@ -154,6 +156,60 @@ test('the plan comes from the index: which chunks, how many lines', async () => 
     [none.plan.chunks, none.plan.lines, none.plan.files],
     [[], 0, 0],
   )
+})
+
+test('the plan counts the files the reading asks for', async () => {
+  // The newest detail in a pack, every older one a file of its own, one
+  // line in each chunk without a detail.
+  const tokens = [{ address: address(0xd0), symbol: 'DAI', decimals: 18 }]
+  const chunk = (seqs: number[], bare: number) =>
+    encodeFile(KIND.activityChunk, {
+      tokens,
+      lines: seqs.map((seq) => line(seq, { detail: seq !== bare })),
+    })
+  const requested = serve(undefined, {
+    ...files(),
+    ...Object.fromEntries(
+      [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((seq) => [
+        `${BASE}/d/${seq}`,
+        detail(BigInt(seq)),
+      ]),
+    ),
+    [BASE]: encodeFile(KIND.head, {
+      account: { type: AccountType.SPLIT, createdBlock: 100n },
+      contract: { case: 'split', value: {} },
+      tokens,
+      activity: {
+        next: 12n,
+        chunks: 2,
+        lines: [
+          line(11, {
+            detailAt: { batch: 3n, pack: 1, offset: 4, length: size },
+          }),
+          ...[10, 9, 8].map((seq) => line(seq, { detail: true })),
+        ],
+      },
+    }),
+    [`${BASE}/e/0`]: chunk([3, 2, 1, 0], 1),
+    [`${BASE}/e/1`]: chunk([7, 6, 5, 4], 6),
+  })
+
+  // Every day: the lines are counted, and no line takes more than the one
+  // request the plan allows it.
+  const all = await read(0, 20)
+  assert.deepEqual([all.plan.lines, all.plan.isExact], [12, true])
+  assert.deepEqual([all.plan.files, all.plan.filesAtMost], [14, 14])
+  await all.run(requested)
+  assert.equal(requested.length, 12)
+  assert.deepEqual(all.progress.at(-1), [12, 12, 12])
+
+  // A range that ends inside a chunk: the whole chunk is the most there
+  // can be.
+  const part = await read(5, 20)
+  assert.deepEqual([part.plan.lines, part.plan.isExact], [8, false])
+  assert.equal(part.plan.filesAtMost, 9)
+  await part.run(requested)
+  assert.equal(requested.length, 7)
 })
 
 test('the lines of the range, newest first, each pack asked once', async () => {

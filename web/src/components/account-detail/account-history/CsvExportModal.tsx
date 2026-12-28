@@ -60,13 +60,19 @@ const duration = (seconds: number): string =>
         ? `${Math.round(seconds / 60)} minutes`
         : `${Math.round(seconds / 3600)} hours`
 
-// "Up to 1,200 lines in about 40 files, about 2 seconds." Where the older
+// "1,200 lines in about 40 files, about 2 seconds." What is said before
+// the reading is what the address's own file and the index of its chunks
+// tell; the count is put right as the chunks are read. Where the older
 // details may be kept one to a file, the files and the time are a span.
+// Where the range ends inside a chunk, the lines, the files and the time
+// are the most there can be.
 const estimateOf = (plan: ExportPlan): string => {
   const lines = `${plan.isExact ? '' : 'Up to '}${plan.lines.toLocaleString()} lines`
-  return plan.filesAtMost > 1.5 * plan.files + 10
-    ? `${lines} in ${plan.files.toLocaleString()} to ${plan.filesAtMost.toLocaleString()} files, ${duration(exportSeconds(plan.files))} to ${duration(exportSeconds(plan.filesAtMost))}: older details are stored one file each.`
-    : `${lines} in about ${plan.files.toLocaleString()} files, about ${duration(exportSeconds(plan.files))}.`
+  if (plan.filesAtMost > 1.5 * plan.files + 10)
+    return `${lines} in ${plan.files.toLocaleString()} to ${plan.filesAtMost.toLocaleString()} files, ${duration(exportSeconds(plan.files))} to ${duration(exportSeconds(plan.filesAtMost))}: older details are stored one file each.`
+  return plan.isExact
+    ? `${lines} in about ${plan.files.toLocaleString()} files, about ${duration(exportSeconds(plan.files))}.`
+    : `${lines} in up to ${plan.filesAtMost.toLocaleString()} files, at most ${duration(exportSeconds(plan.filesAtMost))}.`
 }
 
 const reasonOf = (error: unknown): string =>
